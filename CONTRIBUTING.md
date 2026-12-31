@@ -146,15 +146,18 @@ not in play that milestone; a directory with one owner is that agent's to write.
 | **M0 Foundations** | `src/map/layers/*` (FV-03) — split `layers.ts` into the registry | `src/anim/*`, compositor and encoder (FV-04) | `.github/*`, `CONTRIBUTING.md`, `perf/*` (FV-01); `src/store/*` and the `App.tsx` lift (FV-02) |
 | **M1 Motion feel** | `src/map/layers/*` (FV-07, FV-08, FV-09) | `src/anim/camera.ts` (FV-05), preview/export framerate (FV-06) | — reviews only; `timeline.ts` frozen |
 | **M2 Visual parity** | `src/map/layers/*`, sprites, pills (FV-12, FV-13) | `src/hud/*` (FV-10, FV-11) | `src/ui/*` settings panel (FV-14) |
-| **M3 Output** | `src/ui/*` export surface (FV-17) | export presets and MP4 (FV-15, FV-16) | — reviews only |
-| **M4 Editor** | search (FV-21) — see the note below | — reviews only | `src/store/*`, `src/ui/*`, importers (FV-18, FV-19, FV-20) |
+| **M3 Output** | — reviews only | export surface and presets (FV-15, FV-16, FV-17) | — reviews only |
+| **M4 Editor** | — reviews only | — reviews only | `src/store/*`, `src/ui/*`, `src/geo/*` — importers and search (FV-18, FV-19, FV-20, FV-21) |
 | **M5 Beyond** | arc spike (FV-22) | terrain (FV-23) | share links (FV-24), intro and titles (FV-25) |
 
-> **Known lane overlap, settle it on the issue before starting.** FV-21 (search
-> upgrade) is labelled `agent-a-cartography`, but search lives in
-> `src/geo/geocode.ts`, which lane C owns. CLAUDE.md is explicit that a lane
-> conflict is split or sequenced, **never resolved by a merge** — so decide on
-> issue #21 which agent writes that file, and record the decision there.
+> **Lanes are primary responsibility and the review rotation — not a conflict
+> check.** A third of this board legitimately writes across a layer boundary,
+> because a feature needs both its renderer and its store slice. The rule that
+> actually prevents conflicts is narrower: **no two issues that can run at the
+> same time may write the same file.** `python3 scripts/issues.py` enforces it
+> by intersecting the `Touches` lists of every pair of issues inside a wave and
+> failing if any overlap. Fix a failure with a `blocked_by` edge, or by splitting
+> one issue onto its own file. See `CLAUDE.md` → Agent lanes.
 
 If an issue genuinely needs a write outside your lane, **say so on the issue
 rather than widening the diff.** The file list under _Touches_ is the whole
@@ -262,7 +265,7 @@ table above in the same PR — do not fork a second fixture.
 
 ```bash
 npm run build    # tsc -b && vite build
-npm test         # 19 tests at the M0 baseline
+npm test         # 30 tests as of FV-01 + FV-05; the signal is `# fail 0`
 npm run lint     # oxlint
 ```
 
