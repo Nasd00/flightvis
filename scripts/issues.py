@@ -681,7 +681,7 @@ account and no backend.
 """),
 
     issue("FV-25", "Intro sequence and country titles",
-          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31"], body="""
+          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31", "FV-32"], body="""
 **Objective** — The reference opens with a globe-to-first-stop descent and
 announces each new country. We have an unstyled zoom and no titles.
 
@@ -909,6 +909,71 @@ on how far the next location is.
 - Manual mode: same totals as before; only the zoom curve changes.
 
 **Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/timeline.ts`, `src/anim/timeline.test.ts`
+"""),
+    issue("FV-32", "Camera: hold a constant medium perspective, deviate only when the next leg needs it",
+          "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-31", "FV-26"], body="""
+**Objective** — Product-owner direction, 2026-12-30: *"the perspective should
+try to remain constant and avoid zooming in and out unnecessarily with large
+motions when it can just move laterally. If the following location is very
+close it may zoom in; if it's medium distance it maintains the medium
+perspective; if it's far it zooms out. All of these return to the medium
+perspective."*
+
+This also settles the open question from FV-31: the camera should rest
+**wider** at stops (the reference rests at ≈ distance-zoom + 0.9; we rest at
++2.6), so stops no longer punch in and pull out.
+
+**Model**
+- One **home zoom** `Z_home` (the "medium perspective"), calibrated from the
+  reference — measure its typical resting/cruising scale across the State
+  College ↔ UVA ↔ DC section.
+- For each leg, the zoom needed to keep both ends comfortably framed is
+  `Z_fit(d)` (from `zoomForDistance` and FV-15's `framingFor`, aspect-aware).
+- The camera's target for the leg is: `Z_home` if the leg fits at `Z_home`
+  (pure lateral pan); `Z_fit(d)` < `Z_home` (zoom out) only for legs that do
+  not fit; a modest zoom-in above `Z_home` only for very short legs.
+- **Anticipate the next leg**: while approaching a stop, ease toward what the
+  *following* leg needs, so a short hop after a long flight does not zoom in
+  then out. Always ease back to `Z_home` when nothing requires otherwise.
+- All transitions eased with zero slope at joins (keep FV-27/31's continuity
+  guarantees and the 20 ms arrival hold — **confirmed by owner as one frame**).
+- Pure function of timeline position; no damping state.
+
+**Acceptance criteria**
+- On a trip of mostly medium legs the zoom stays within ±0.15 of `Z_home`
+  throughout (plot zoom vs time in the PR).
+- A short hop zooms in only if it is below a documented threshold; a long leg
+  zooms out and returns.
+- Zoom continuous and C1 at every boundary, both pacing modes.
+- Side-by-side zoom-vs-time plot against the reference's (FV-31 built
+  `zoomtrack.py`) for the same section.
+- Preview and export agree by frame hash.
+
+**Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`
+"""),
+
+    issue("FV-33", "Arrival ring: a thick bright outline only — no fill, no dark border",
+          "M2 Visual parity", "A", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-30"], body="""
+**Objective** — Product-owner feedback, 2026-12-30: the arrival effect should
+be *a thicker ring, not a filled circle, and should not have a black border*.
+
+Today (FV-29 + FV-30 + UI pass #60) the effect is three circle layers: a
+blurred **glow** (reads as a filled disc), a dark **casing** (the black
+border), and the ring. Remove the glow-as-fill and the casing; keep one
+expanding, thick, bright ring stroke. If legibility on light basemaps needs
+help, use the ring's own colour/opacity or a subtle same-colour soft edge on the
+**stroke only** — never a dark outline, never a filled interior.
+
+**Acceptance criteria**
+- Contact sheet on all five basemaps at +80 / +250 / +500 ms: an open ring,
+  hollow centre, no dark edge, legible on each.
+- Ring thickness and radius remain fractions of output height.
+- Scrub-back hash identical; preview and export agree.
+- Layer count drops (registry draw-order test updated).
+
+**Touches** — `src/map/layers/arrivalRing.ts`, `src/map/layers/arrivalRing.test.ts`, `src/map/layers/registry.test.ts`
 """),
 ]
 
