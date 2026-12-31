@@ -123,6 +123,24 @@ export interface StopPayload {
   clock?: PlacementClock;
 }
 
+/**
+ * What to draw between two knot decisions at ease `u`. Same anchor: one pill,
+ * opacity eased (`drawnBetween`). A new anchor is a **swap, never a
+ * crossfade**: the old pill fades out over the first half of the step and the
+ * new one in over the second, so a stop is never on screen twice — two
+ * half-faded copies read as duplicate labels, and with the camera re-framing
+ * on most legs they appeared on almost every one.
+ */
+export function swapBetween(a: LabelPlacement | undefined, b: LabelPlacement | undefined, u: number): DrawnLabel {
+  const x = a ?? b;
+  const y = b ?? a;
+  if (!x || !y || x.anchor === y.anchor) return drawnBetween(x, y, u);
+  const v = Math.min(1, Math.max(0, u));
+  return v < 0.5
+    ? { anchors: [{ anchor: x.anchor, share: 1 }], opacity: x.opacity * (1 - 2 * v) }
+    : { anchors: [{ anchor: y.anchor, share: 1 }], opacity: y.opacity * (2 * v - 1) };
+}
+
 let measuringCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null | undefined;
 /** A 2D context to measure pill text with; null without a canvas (node tests). */
 function measuringContext() {
@@ -482,8 +500,8 @@ export class StopLayer implements MapLayer<StopPayload> {
     }
 
     const [k0, k1] = knotsAround(clock.timeMs, clock.boundaries);
-    const d0 = this.decisionAt(clock, k0, W, H);
-    const d1 = this.decisionAt(clock, k1, W, H);
+    const d0 = this.stableAt(clock, k0, W, H);
+    const d1 = this.stableAt(clock, k1, W, H);
     const u = knotEase(clock.timeMs, k0, k1);
     // The frame as actually drawn: whatever the knots decided, no pill may be
     // cut by the frame edge, so each anchor fades as it nears it.
@@ -492,13 +510,36 @@ export class StopLayer implements MapLayer<StopPayload> {
     const vp: Viewport = { width: W, height: H, fovDeg: this.fovDeg() };
     const grow = labelScale(payload.arrivalAgeMs);
     return shown.map((_, i) => {
-      const d = withRecency(drawnBetween(d0.get(i), d1.get(i), u), i);
+      const d = withRecency(swapBetween(d0.get(i), d1.get(i), u), i);
       const g = this.pillGeometry(i, pose, vp, i === shown.length - 1 ? grow : 1);
       return {
         opacity: d.opacity,
         anchors: d.anchors.map((a) => ({ anchor: a.anchor, share: a.share * clipGuard(capsuleRect(g, a.anchor), { width: W, height: H }) })),
       };
     });
+  }
+
+  /**
+   * The knot decision with one-knot blips removed: a pill that would move at
+   * `k` and move back at the next knot stays put (A B A → A A A). As the
+   * camera re-frames, costs near a tie flip for a single knot; drawing each
+   * flip was a swap out and back for nothing. Pure: reads only the raw
+   * decisions at the neighbouring knots.
+   */
+  private stableAt(clock: PlacementClock, k: number, W: number, H: number): Map<number, LabelPlacement> {
+    const raw = this.decisionAt(clock, k, W, H);
+    const prev = this.decisionAt(clock, knotsAround(k - 1e-6, clock.boundaries)[0], W, H);
+    const next = this.decisionAt(clock, knotsAround(k, clock.boundaries)[1], W, H);
+    let out: Map<number, LabelPlacement> | null = null;
+    for (const [id, d] of raw) {
+      const p = prev.get(id);
+      const n = next.get(id);
+      if (p && n && p.anchor === n.anchor && d.anchor !== p.anchor) {
+        out ??= new Map(raw);
+        out.set(id, { ...d, anchor: p.anchor });
+      }
+    }
+    return out ?? raw;
   }
 
   /** The decision at knot `k`, memoised: a pure function of (clock epoch, stops, canvas, k). */
