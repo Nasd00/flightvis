@@ -4,19 +4,20 @@
  * Reordering is done with explicit up/down buttons rather than drag-and-drop:
  * it stays keyboard- and screen-reader-accessible, and the list is short enough
  * that dragging buys little.
+ *
+ * The list reads the trip slice directly and nothing else. In particular it
+ * never sees frame state — the "currently here" highlight is applied
+ * imperatively by `useActiveStopHighlight`, so a playing animation does not
+ * re-render a single row.
  */
 
-import { TRANSPORTS, type Stop, type TransportMode } from '../trip';
+import { useRef } from 'react';
+import { TRANSPORTS, type TransportMode } from '../trip';
 import { distanceKm } from '../geo/greatCircle';
-
-interface Props {
-  stops: Stop[];
-  activeIndex: number;
-  onMove: (index: number, delta: number) => void;
-  onRemove: (index: number) => void;
-  onUpdate: (index: number, patch: Partial<Stop>) => void;
-  onFocusStop: (index: number) => void;
-}
+import { useTripStore } from '../store/trip';
+import { focusStop } from '../store/playback';
+import { useActiveStopHighlight } from './useActiveStop';
+import { countRender } from './renderLog';
 
 const MODES = Object.values(TRANSPORTS);
 
@@ -26,14 +27,17 @@ function formatKm(km: number): string {
     : `${Math.round(km)} km`;
 }
 
-export function StopList({
-  stops,
-  activeIndex,
-  onMove,
-  onRemove,
-  onUpdate,
-  onFocusStop,
-}: Props) {
+export function StopList() {
+  countRender('StopList');
+
+  const stops = useTripStore((s) => s.stops);
+  const moveStop = useTripStore((s) => s.moveStop);
+  const removeStop = useTripStore((s) => s.removeStop);
+  const updateStop = useTripStore((s) => s.updateStop);
+
+  const listRef = useRef<HTMLOListElement>(null);
+  useActiveStopHighlight(listRef);
+
   if (stops.length === 0) {
     return (
       <p className="fv-empty">
@@ -44,15 +48,12 @@ export function StopList({
   }
 
   return (
-    <ol className="fv-stops">
+    <ol className="fv-stops" ref={listRef}>
       {stops.map((stop, i) => {
         const prev = stops[i - 1];
         const legKm = prev ? distanceKm(prev.coord, stop.coord) : null;
         return (
-          <li
-            key={stop.id}
-            className={`fv-stop${i === activeIndex ? ' is-active' : ''}`}
-          >
+          <li key={stop.id} className="fv-stop" data-stop-index={i}>
             {legKm !== null && (
               <div className="fv-leg">
                 <select
@@ -60,7 +61,7 @@ export function StopList({
                   aria-label={`How you travelled to ${stop.name}`}
                   value={stop.mode}
                   onChange={(e) =>
-                    onUpdate(i, { mode: e.target.value as TransportMode })
+                    updateStop(i, { mode: e.target.value as TransportMode })
                   }
                 >
                   {MODES.map((m) => (
@@ -81,7 +82,7 @@ export function StopList({
               <button
                 type="button"
                 className="fv-stop-main"
-                onClick={() => onFocusStop(i)}
+                onClick={() => focusStop(stop.coord)}
                 title="Centre the globe here"
               >
                 <span className="fv-stop-name">{stop.name}</span>
@@ -96,7 +97,7 @@ export function StopList({
                 value={stop.date ?? ''}
                 aria-label={`Date at ${stop.name}`}
                 onChange={(e) =>
-                  onUpdate(i, { date: e.target.value || undefined })
+                  updateStop(i, { date: e.target.value || undefined })
                 }
               />
 
@@ -105,7 +106,7 @@ export function StopList({
                   type="button"
                   aria-label={`Move ${stop.name} earlier`}
                   disabled={i === 0}
-                  onClick={() => onMove(i, -1)}
+                  onClick={() => moveStop(i, -1)}
                 >
                   ↑
                 </button>
@@ -113,7 +114,7 @@ export function StopList({
                   type="button"
                   aria-label={`Move ${stop.name} later`}
                   disabled={i === stops.length - 1}
-                  onClick={() => onMove(i, 1)}
+                  onClick={() => moveStop(i, 1)}
                 >
                   ↓
                 </button>
@@ -121,7 +122,7 @@ export function StopList({
                   type="button"
                   aria-label={`Remove ${stop.name}`}
                   className="fv-remove"
-                  onClick={() => onRemove(i)}
+                  onClick={() => removeStop(i)}
                 >
                   ×
                 </button>
