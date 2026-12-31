@@ -18,6 +18,7 @@
 import { useEffect } from 'react';
 import { snapshotDocument } from '../persist/document';
 import { scheduleSave, startAutosave } from '../persist/trips';
+import { startShareLinks } from '../share/link';
 import { usePlaybackStore } from './playback';
 import { useStyleStore } from './style';
 import { startRouting } from './routes';
@@ -46,6 +47,8 @@ export function startPersistence(): () => void {
     usePlaybackStore.subscribe(scheduleSave),
     startHistoryShortcuts(),
     startAutosave(),
+    // FV-24: a `#trip=` link opens as a new trip once the library has booted.
+    startShareLinks(),
     // FV-43: road geometry for car legs, fetched before playback and cached.
     startRouting({
       getStops: () => useTripStore.getState().stops,
