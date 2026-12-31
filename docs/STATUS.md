@@ -43,8 +43,7 @@ titles (all deps merged; it writes `camera.ts`, so build on FV-32/35/36's model)
 
 ## Owner decisions pending
 
-- **Ground modes ride arcs.** FV-34 draws train/car/boat/walk on their arcs as tilted
-  flat cards, because `arc3d` arcs every leg. Alternative: flatten non-flight arcs.
+- **Ground modes ride arcs** — resolved for cars: FV-43..45 put car legs on real roads at the surface. Train/boat/walk still ride arcs pending their own issues.
 - **FV-36 tightness.** Mid-flight on very long legs both endpoints no longer fit at
   16:9; `ZOOM_AMPLITUDE` in `camera.ts` is the one knob.
 

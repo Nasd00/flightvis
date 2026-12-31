@@ -41,6 +41,7 @@ MILESTONES = [
     ("M3 Output", "Make the file people actually post. Exit: exact-dimension 9:16 / 1:1 / 16:9 MP4 at 60fps."),
     ("M4 Editor", "Make long trips pleasant to build. Exit: 40-stop trip can be assembled, reordered and corrected without friction."),
     ("M5 Beyond", "Go past the reference. Exit: at least two capabilities mult.dev does not have."),
+    ("M6 Ground transport", "Mixed itineraries: road-routed car legs on a shared leg-path abstraction, and region boundary highlights."),
 ]
 
 # --------------------------------------------------------------------------
@@ -1346,6 +1347,171 @@ directions visible.
 - Five basemaps; scrub = play; preview = export by hash.
 
 **Touches** — `src/map/layers/arc3d.ts`, `src/map/layers/arc3d.test.ts`, `src/map/layers/vehicle3d.ts`
+"""),
+    issue("FV-43", "Leg path abstraction and road routing for car legs",
+          "M6 Ground transport", "C", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-18", "FV-19"], body="""
+**Objective** — Product-owner request, 2026-12-31: car legs follow real roads
+(like map directions) instead of an arc, in mixed itineraries. This issue
+builds the data side; FV-44/45 animate and render it.
+
+**Already exists — do not rebuild:** per-leg `mode` (`plane | train | car |
+boat | walk`) in `src/trip.ts`, with a picker in `StopList.tsx`.
+
+**Changes**
+1. **`LegPath` — the shared transport abstraction.** One interface every mode
+   implements: polyline (lng/lat), total length (km), cumulative arc-length
+   table, `pointAt(s)`, `tangentAt(s)` for `s ∈ [0,1]` by *distance*, plus
+   `kind: 'arc' | 'surface'`. Plane = great-circle (existing `greatCircle.ts`,
+   unmodified); car = routed road polyline. Train/boat/walk keep great-circle
+   for now, but must be addable later by adding a provider only.
+2. **Road routing, keyless.** FOSSGIS OSRM
+   (`routing.openstreetmap.de/routed-car`, verified 2026-12-31: Pittsburgh →
+   State College 219.6 km, 3 369 points). Validate by content (hard invariant
+   5): `code: "Ok"`, non-empty geometry, plausible length vs great-circle.
+   Respect its fair-use policy — generic User-Agent, one request per leg
+   change, debounced, abortable, never per frame. Optional keyed tier behind a
+   provider interface (as MapTiler is for basemaps). Send coordinates only,
+   no user data.
+3. **Simplification.** Douglas–Peucker (use an existing library, e.g.
+   `simplify-js` or `@turf/simplify`) with tolerance relative to the leg's
+   length so bends stay recognisable; record the factor in SPEC.
+4. **Cache and persist.** Geometry is fetched *before* playback, cached by
+   `(from, to, mode, provider)`, persisted with the trip so reloads and export
+   work offline. Recompute only the affected legs when a stop or mode changes.
+   Export is disabled with a visible reason while any route is pending.
+5. **No road route** (ocean crossing, unroutable point, service down): show an
+   inline state on the leg ("No driving route — showing straight line") and
+   fall back to a surface great-circle line, flagged approximate. Never block
+   the rest of the trip.
+6. **Backward compatibility:** existing trips load unchanged; plane legs
+   produce byte-identical timelines (prove with the FV-27 frame-by-frame check).
+
+**Acceptance criteria**
+- Unit tests: `LegPath` arc-length and `pointAt` on synthetic polylines;
+  simplification keeps endpoints and stays within tolerance; cache keying and
+  invalidation; failure → fallback; old saved trips load.
+- Real request evidence (fixture saved), and an offline reload showing cached
+  geometry.
+- `build`/`test`/`lint` green.
+
+**Touches** — `src/geo/legPath.ts`, `src/geo/legPath.test.ts`, `src/geo/routing.ts`, `src/geo/routing.test.ts`, `src/store/routes.ts`, `src/store/routes.test.ts`, `src/store/persist.ts`, `src/ui/StopList.tsx`, `package.json`
+"""),
+
+    issue("FV-44", "Car animation: distance-based timing along the road path",
+          "M6 Ground transport", "B", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-43", "FV-40", "FV-42"], body="""
+**Objective** — Product-owner request, 2026-12-31: car legs move through the
+existing timeline and auto-duration system.
+
+**Sanctioned core change.** This edits `src/anim/timeline.ts` (frozen except
+for sanctioned issues — recorded in `CLAUDE.md`): leg distance comes from
+`LegPath.lengthKm` instead of great-circle distance.
+
+**Changes**
+- **Auto mode** uses the *driving* distance in the owner's `T(d)` (FV-27);
+  **Manual** keeps assigned durations. (Note: `T(d)` is tuned for flights; a
+  220 km drive gets ≈ 1.2 s. Report how it reads and propose, don't change.)
+- **Arc-length parameterisation:** the vehicle's position is
+  `pathPointAt(f(t))` with `f` the existing easing over the whole leg, `s` by
+  distance — constant speed regardless of vertex density, no slow-down at
+  dense coordinates, exactly at the destination at the leg's end.
+- **Progressive reveal** of the road line in sync with the vehicle, drawn on
+  the surface (`kind: 'surface'`) in the arc layer's pass so ordering/occlusion
+  match flights.
+- Plane legs unchanged (frame-by-frame identical to main).
+
+**Acceptance criteria**
+- Unit tests: arrival at exactly the leg end; speed profile matches `f'(t)`
+  within tolerance on a polyline with very uneven vertex spacing; auto total =
+  sum of driving-distance durations.
+- Mixed trip (plane + car) frame strip; scrub = play; preview = export by
+  hash; ffprobe duration within one frame.
+
+**Touches** — `src/anim/timeline.ts`, `src/anim/timeline.test.ts`, `src/map/layers/arc3d.ts`, `src/map/layers/arc3d.test.ts`, `src/map/layers/vehicle3d.ts`
+"""),
+
+    issue("FV-45", "Car visualisation: heading, camera and mode transitions",
+          "M6 Ground transport", "B", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-44"], body="""
+**Objective** — Product-owner request, 2026-12-31: ground transport looks
+right without changing the cinematic camera's character. Resolves the open
+FV-34 question for cars: **cars drive on the surface, not on arcs**
+(train/boat/walk unchanged until their own issues).
+
+**Changes**
+- **Heading with look-ahead.** Car heading = direction from `pointAt(s)` to a
+  point a fixed *distance* ahead, averaged over a short window — anticipates
+  turns, no jitter at dense vertices. Pure function of `s` (no smoothing
+  state).
+- **Car model/representation** consistent with FV-34's plane (original,
+  lit, height-fraction size), lying on the surface (no tilt).
+- **Camera decoupling for roads.** `cameraPath` follows a heavily smoothed
+  version of the road path (general trajectory, not every turn). Keep FV-37's
+  framing — **no extra close-ups for driving**.
+- **Mode transitions.** Plane ↔ car swaps happen inside FV-34's
+  arrival fade-out / delayed fade-in window — no pop.
+- **Visual distinction.** Road curvature reads clearly as a road (surface
+  line, no arc); width/colour per the route palette.
+- **Stats.** Distance totals use `LegPath.lengthKm` (driving distance for car
+  legs); per-mode counts already exist (FV-35) — verify "drives".
+
+**Acceptance criteria**
+- Frame strips on a winding road: heading follows the road without
+  oscillation (plot heading vs `s`).
+- Camera centre path plot: smooth over the road's turns.
+- Plane → car → plane transition strip; outro shows driving km in total.
+- Scrub = play; preview = export by hash; 50-stop fixture within 10 % of main.
+
+**Touches** — `src/map/layers/vehicle3d.ts`, `src/map/layers/vehicle3d.test.ts`, `src/anim/cameraPath.ts`, `src/anim/cameraPath.test.ts`, `src/anim/stats.ts`, `src/anim/stats.test.ts`, `public/models/**`
+"""),
+
+    issue("FV-46", "Region boundary highlights when the vehicle crosses into a new region",
+          "M6 Ground transport", "A", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-43", "FV-38"], body="""
+**Objective** — Product-owner request, 2026-12-31: when the vehicle enters a
+new country / state-province (/ city), briefly outline that region in the
+active route colour.
+
+**Visual**
+- Outline only, in the active leg's colour, slight glow; transparent interior.
+- Drawn **beneath** routes, vehicles and labels; above the basemap.
+- Timing tokens (SPEC): fade in 250 ms, hold 500 ms, fade out 500 ms — in
+  timeline time, using the existing envelope curves; gone after.
+
+**Triggers** — precomputed per timeline, never per frame
+- Sample the vehicle's path (`LegPath`, so plane and car both work) and run
+  point-in-polygon against boundary data to find crossing times.
+- Each region highlighted **once per trip**; ignore brief crossings (dwell
+  below a threshold in km and in % of leg — SPEC tokens) and border-hugging.
+- At most one highlight at a time per tier; if tiers coincide, the zoom
+  hierarchy picks one.
+
+**Zoom hierarchy** (using the camera zoom at the crossing time — pure)
+| Scale | Tier |
+|---|---|
+| Local | City |
+| Regional | State / province |
+| Continental | Country |
+
+**Data.** Natural Earth admin-0 (countries) and admin-1 (states/provinces),
+public domain, simplified and quantised (TopoJSON), **lazy-loaded** — not in
+the main bundle; report the byte size. City polygons have no lightweight
+open source of comparable quality: deliver country + state/province, and write
+the city tier up as a follow-up with a data recommendation, unless a small,
+licence-clean source is found (justify it).
+
+Build on the dormant `CountryLayer` seam (`src/map/layers/country.ts`).
+FV-25's country titles should reuse the crossing table from this issue.
+
+**Acceptance criteria**
+- Unit tests: crossings found on synthetic paths; once-per-trip; brief
+  crossings ignored; tier selection by zoom.
+- Frame strips: a flight crossing several countries, a drive crossing a state
+  line; five basemaps legible; nothing above labels/routes.
+- Scrub = play; preview = export by hash; data size and 50-stop timing reported.
+
+**Touches** — `src/map/layers/country.ts`, `src/map/layers/country.test.ts`, `src/map/regions.ts`, `src/map/regions.test.ts`, `public/boundaries/**`
 """),
 ]
 
