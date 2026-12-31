@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Map as MLMap, type StyleSpecification } from 'maplibre-gl';
+import { attachCompositor, destroyCompositor } from '../anim/compositor';
 import { getBasemap, styleFor } from './basemaps';
 import { RouteLayers, THEMES } from './layers';
 
@@ -72,6 +73,14 @@ export function useMapInstance(
           antialias: true,
         },
         maxPitch: 75,
+        // MapLibre fades symbols in over 300 ms of *wall clock* when label
+        // collision changes. That is invariant 1's prohibition, and it is
+        // measurable: with the default fade, the exported frame at t and the
+        // preview frame at t differ wherever a label has just appeared, and two
+        // renders of the same t do not even agree with each other. At 0 a
+        // frame is a pure function of timeline position again. Timeline-driven
+        // label fades are FV-12's, where they can be sampled per frame.
+        fadeDuration: 0,
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not initialise the map');
@@ -79,6 +88,10 @@ export function useMapInstance(
     }
 
     const layers = new RouteLayers(map, THEMES[basemap.theme]);
+    // The preview is the composite canvas, not the map canvas — see A1 in
+    // CLAUDE.md. Mounting it here rather than in App.tsx keeps the one thing
+    // that owns the map's canvases in the one place that owns the map.
+    attachCompositor(map);
 
     map.on('load', () => {
       applyGlobe(map);
@@ -98,6 +111,7 @@ export function useMapInstance(
     setInstance({ map, layers });
 
     return () => {
+      destroyCompositor(map);
       layers.destroy();
       map.remove();
       setInstance(null);

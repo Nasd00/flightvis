@@ -69,6 +69,17 @@ Both were in our build and both were initially mis-reported as working.
   element, and `canvas.captureStream()` captures only the WebGL canvas. A
   mid-flight export frame showed the trail ending at a blank tip.
 
+### A third one, found while fixing those: MapLibre's own symbol fade
+
+MapLibre fades symbols in over 300 ms of **wall clock** when label collision
+changes (`fadeDuration`, default 300). Measured with SHA-256 frame hashes while
+building FV-04: with the default, two renders of the *same* timeline position
+hashed differently wherever a label had just appeared, so the exported frame at
+`t` could not equal the preview frame at `t`. With `fadeDuration: 0` all
+sampled frames hash identically. The map is therefore created with
+`fadeDuration: 0`; timeline-driven label fades are FV-12's, where they are
+sampled per frame from the easing curve in § 4 instead of from the clock.
+
 ---
 
 ## 2 · Overlay typography
@@ -86,6 +97,25 @@ as well as 16:9. Express as e.g. `0.034 * outputHeight`.
 
 Numerals are tabular with tight tracking (−0.02 em). Thousands are
 space-grouped (`5 540`), matching the reference.
+
+### HUD frame geometry
+
+Values FV-04 had to pin down to build the HUD canvas. Every one is a fraction
+of **output height**, including the horizontal inset: an inset that scaled with
+width would sit further from the edge at 16:9 than at 9:16, and the two
+framings would not read as the same design.
+
+| Value | Setting | Used by |
+|---|---|---|
+| Corner safe area | **0.028** of output height, both axes | Anything anchored to a corner |
+| Watermark size | **0.022** of output height | FV-04 |
+| Watermark weight and colour | Semibold 600, white at **55%**, dark shadow at 45% blurred 0.35× the type size | FV-04 |
+| Watermark tracking | **0.08 em** | FV-04 |
+| Watermark position | Bottom right, on the safe area | FV-04 |
+
+The reference carries its `MULT` watermark for the whole runtime (§ 1), so ours
+is the one element that is always on screen and is therefore what an exported
+file is checked for when asking whether the HUD reached it at all.
 
 ---
 

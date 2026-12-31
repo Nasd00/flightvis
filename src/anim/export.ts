@@ -1,13 +1,43 @@
 /**
- * Client-side video export.
+ * Client-side video export (A2 in `CLAUDE.md`).
  *
- * mult.dev renders server-side; this does it in the browser with MediaRecorder.
- * The important detail is `captureStream(0)` plus `requestFrame()`: that makes
- * capture frame-locked rather than wall-clock, so a slow machine or a tile that
- * takes a moment to load produces a correct video instead of a stuttering one.
+ * The defect this replaces: a 9-second animation came out as a 103.8-second
+ * file, confirmed by `ffprobe` (`docs/SPEC.md` § 1). `captureStream(0)` plus
+ * `requestFrame()` does make capture frame-locked rather than frame-dropping,
+ * but it does not let you *say* when a frame belongs — `MediaRecorder` stamps
+ * each frame with the wall-clock moment `requestFrame()` was called. So the
+ * file recorded how long rendering took, not the timeline it represents. On a
+ * machine where every frame waits on a tile, that is an order of magnitude.
+ *
+ * WebCodecs `VideoEncoder` takes an explicit timestamp per frame, which fixes
+ * the bug at its root instead of rescaling it afterwards: frame `i` is stamped
+ * at `i / fps` seconds because that is where it sits on the timeline, however
+ * long it took to draw. `MediaRecorder` stays as a fallback for browsers
+ * without WebCodecs, and says plainly that its timing is approximate.
+ *
+ * The encoder is driven through `mediabunny`, which wraps `VideoEncoder` and
+ * muxes the result. Writing the WebM by hand was rejected, and so was
+ * `webm-muxer`: measured, it writes Matroska's `Duration` as the *last frame's
+ * timestamp* rather than that timestamp plus the frame's duration, so a
+ * 30.000 s timeline produced a file `ffprobe` read as 29.966 s — one frame
+ * short, failing the very criterion this issue exists to meet. `mediabunny`
+ * writes `last + duration` and reports 30.000 s.
+ *
+ * Both paths encode the *composite* canvas, never the map canvas — see
+ * `compositor.ts` for why that is the only way the HUD and the in-canvas
+ * vehicle reach the file.
  */
 
+import {
+  BufferTarget,
+  CanvasSource,
+  canEncodeVideo,
+  Output,
+  WebMOutputFormat,
+  type VideoCodec,
+} from 'mediabunny';
 import type { Map as MLMap } from 'maplibre-gl';
+import { getCompositor, resolveOutputSize, type OutputSize } from './compositor';
 import type { Player } from './player';
 import type { Timeline } from './timeline';
 
@@ -15,19 +45,110 @@ export interface ExportOptions {
   fps: number;
   /** Megabits per second. */
   bitrateMbps: number;
+  /** Output width in pixels, independent of the window. Defaults to 1920. */
+  width?: number;
+  /** Output height in pixels, independent of the window. Defaults to 1080. */
+  height?: number;
   onProgress?: (fraction: number) => void;
+  /** Called once if the export had to fall back to approximate timing. */
+  onWarning?: (message: string) => void;
+  /** Called with the composite canvas after each frame is drawn, for tests. */
+  onFrameRendered?: (index: number, canvas: HTMLCanvasElement) => void | Promise<void>;
   signal?: AbortSignal;
 }
+
+export type ExportEncoder = 'webcodecs' | 'mediarecorder';
 
 export interface ExportResult {
   blob: Blob;
   extension: string;
   frames: number;
+  width: number;
+  height: number;
+  /** The duration the file should have, derived from the timeline. */
+  durationSec: number;
+  encoder: ExportEncoder;
+  /** True when the container's timing came from wall clock, not the timeline. */
+  approximateTiming: boolean;
+  warning?: string;
 }
 
 interface CanvasCaptureTrack extends MediaStreamTrack {
   requestFrame?: () => void;
 }
+
+export const APPROXIMATE_TIMING_WARNING =
+  'This browser has no WebCodecs encoder, so the video was recorded with ' +
+  'MediaRecorder and its timing is approximate — the file’s duration and ' +
+  'frame pacing may not match the timeline.';
+
+/** How long to wait for tiles before accepting one blurry frame. */
+const PAINT_TIMEOUT_MS = 600;
+
+/* ------------------------------------------------------------------ *
+ * Frame plan — pure, and the part that was wrong.
+ * ------------------------------------------------------------------ */
+
+export interface FramePlan {
+  frameCount: number;
+  fps: number;
+  /** Nominal presentation duration of one frame, in seconds. */
+  frameDurationSec: number;
+  /** What `ffprobe` should report. */
+  durationSec: number;
+}
+
+/**
+ * Frames in a timeline of `totalMs` at `fps`.
+ *
+ * Note the absence of a `+ 1`: the old loop ran `i <= totalFrames`, which wrote
+ * one extra frame and made every export a frame long. Frame `i` presents the
+ * half-open interval `[i / fps, (i + 1) / fps)`, so `n` frames cover exactly
+ * `n / fps` seconds and the last frame starts one frame short of the end.
+ */
+export function frameCountFor(totalMs: number, fps: number): number {
+  if (!Number.isFinite(totalMs) || !Number.isFinite(fps) || fps <= 0) return 1;
+  return Math.max(1, Math.round((totalMs / 1000) * fps));
+}
+
+/** Timeline position of frame `i`, in milliseconds. */
+export function frameTimeMs(index: number, fps: number): number {
+  return (index * 1000) / fps;
+}
+
+/**
+ * Presentation timestamp of frame `i`, in seconds.
+ *
+ * Computed from the index every time rather than accumulated, so 30 fps —
+ * where a frame is 33.333… ms — cannot drift: the error stays at floating
+ * point noise instead of compounding to a whole frame over a long export.
+ */
+export function frameTimeSec(index: number, fps: number): number {
+  return index / fps;
+}
+
+export function planFrames(totalMs: number, fps: number): FramePlan {
+  const frameCount = frameCountFor(totalMs, fps);
+  return {
+    frameCount,
+    fps,
+    frameDurationSec: 1 / fps,
+    durationSec: frameCount / fps,
+  };
+}
+
+/** A keyframe a second, so scrubbing the result does not take an age. */
+export const KEYFRAME_INTERVAL_SEC = 1;
+
+/* ------------------------------------------------------------------ *
+ * Capability detection
+ * ------------------------------------------------------------------ */
+
+/**
+ * VP9 first, VP8 second. Both are WebM-native and neither carries a licence
+ * question. H.264 in MP4 waits for FV-16.
+ */
+export const VIDEO_CODECS: readonly VideoCodec[] = ['vp9', 'vp8'];
 
 const CANDIDATE_TYPES = [
   'video/webm;codecs=vp9',
@@ -41,7 +162,15 @@ export function pickMimeType(): string | null {
   return CANDIDATE_TYPES.find((t) => MediaRecorder.isTypeSupported(t)) ?? null;
 }
 
-export function isExportSupported(): boolean {
+export function isWebCodecsSupported(): boolean {
+  return (
+    typeof VideoEncoder !== 'undefined' &&
+    typeof VideoFrame !== 'undefined' &&
+    typeof VideoEncoder.isConfigSupported === 'function'
+  );
+}
+
+export function isMediaRecorderSupported(): boolean {
   return (
     typeof MediaRecorder !== 'undefined' &&
     typeof HTMLCanvasElement.prototype.captureStream === 'function' &&
@@ -49,11 +178,36 @@ export function isExportSupported(): boolean {
   );
 }
 
+export function isExportSupported(): boolean {
+  return isWebCodecsSupported() || isMediaRecorderSupported();
+}
+
+async function pickCodec(
+  size: OutputSize,
+  bitrate: number,
+  fps: number,
+): Promise<VideoCodec | null> {
+  for (const codec of VIDEO_CODECS) {
+    const ok = await canEncodeVideo(codec, {
+      width: size.width,
+      height: size.height,
+      bitrate,
+      frameRate: fps,
+    });
+    if (ok) return codec;
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------------ *
+ * The shared frame walk — the "one code path" half of the fix.
+ * ------------------------------------------------------------------ */
+
 /**
  * Wait until the map has drawn the current camera.
  *
- * Resolves on `idle` (all tiles in), but gives up after `timeoutMs` so a
- * slow or missing tile costs one blurry frame rather than the whole export.
+ * Resolves on `idle` (all tiles in), but gives up after `timeoutMs` so a slow
+ * or missing tile costs one blurry frame rather than the whole export.
  */
 function waitForPaint(map: MLMap, timeoutMs: number): Promise<void> {
   return new Promise((resolve) => {
@@ -72,21 +226,122 @@ function waitForPaint(map: MLMap, timeoutMs: number): Promise<void> {
   });
 }
 
-export async function exportVideo(
+/**
+ * Render every frame of the timeline into the composite canvas, in order.
+ *
+ * Both encoders drive this, which is what makes "the exported frame at `t`
+ * equals the preview frame at `t`" true by construction: there is one function
+ * that turns a timeline position into pixels, and it is this one.
+ */
+async function walkFrames(
   map: MLMap,
   player: Player,
   timeline: Timeline,
+  plan: FramePlan,
+  options: ExportOptions,
+  emit: (index: number, canvas: HTMLCanvasElement) => void | Promise<void>,
+): Promise<void> {
+  const compositor = getCompositor(map);
+  for (let i = 0; i < plan.frameCount; i++) {
+    if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+    const timeMs = frameTimeMs(i, plan.fps);
+    const frame = player.applyFrame(timeMs);
+    compositor.setHudState({ timeMs, frame, timeline });
+    await waitForPaint(map, PAINT_TIMEOUT_MS);
+    compositor.drawFrame();
+
+    await emit(i, compositor.canvas);
+    await options.onFrameRendered?.(i, compositor.canvas);
+    options.onProgress?.((i + 1) / plan.frameCount);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Primary path: WebCodecs
+ * ------------------------------------------------------------------ */
+
+async function encodeWithWebCodecs(
+  map: MLMap,
+  player: Player,
+  timeline: Timeline,
+  plan: FramePlan,
+  size: OutputSize,
+  options: ExportOptions,
+): Promise<ExportResult> {
+  const bitrate = Math.round(options.bitrateMbps * 1_000_000);
+  const codec = await pickCodec(size, bitrate, plan.fps);
+  if (!codec) throw new Error('This browser cannot encode video at that size.');
+
+  const compositor = getCompositor(map);
+  const output = new Output({
+    format: new WebMOutputFormat(),
+    target: new BufferTarget(),
+  });
+  const source = new CanvasSource(compositor.canvas, {
+    codec,
+    bitrate,
+    keyFrameInterval: KEYFRAME_INTERVAL_SEC,
+    // The composite canvas is fixed at the output size for the whole export.
+    // If that ever stops being true the export should fail loudly rather than
+    // quietly rescale half the frames.
+    sizeChangeBehavior: 'deny',
+  });
+  // Declaring the frame rate snaps every timestamp to the frame grid, so the
+  // last frame cannot land a fraction of a millisecond off its slot.
+  output.addVideoTrack(source, { frameRate: plan.fps });
+  await output.start();
+
+  try {
+    await walkFrames(map, player, timeline, plan, options, async (i) => {
+      // The explicit timestamp, and the whole point of the rewrite: frame `i`
+      // is stamped at i / fps seconds because that is where it sits on the
+      // timeline. Awaiting it respects encoder and writer backpressure.
+      await source.add(frameTimeSec(i, plan.fps), plan.frameDurationSec);
+    });
+    await output.finalize();
+  } catch (e) {
+    await output.cancel();
+    throw e;
+  }
+
+  const buffer = output.target.buffer;
+  if (!buffer) throw new Error('The encoder produced no data.');
+
+  return {
+    blob: new Blob([buffer], { type: output.format.mimeType }),
+    extension: output.format.fileExtension.replace(/^\./, ''),
+    frames: plan.frameCount,
+    width: size.width,
+    height: size.height,
+    durationSec: plan.durationSec,
+    encoder: 'webcodecs',
+    approximateTiming: false,
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ * Fallback path: MediaRecorder, approximate timing
+ * ------------------------------------------------------------------ */
+
+async function recordWithMediaRecorder(
+  map: MLMap,
+  player: Player,
+  timeline: Timeline,
+  plan: FramePlan,
+  size: OutputSize,
   options: ExportOptions,
 ): Promise<ExportResult> {
   const mimeType = pickMimeType();
   if (!mimeType) throw new Error('This browser cannot record video.');
 
-  const canvas = map.getCanvas();
-  const stream = canvas.captureStream(0);
+  const compositor = getCompositor(map);
+  const stream = compositor.canvas.captureStream(0);
   const track = stream.getVideoTracks()[0] as CanvasCaptureTrack;
   if (!track?.requestFrame) {
     throw new Error('This browser cannot capture canvas frames on demand.');
   }
+  const requestFrame = track.requestFrame.bind(track);
 
   const chunks: Blob[] = [];
   const recorder = new MediaRecorder(stream, {
@@ -96,42 +351,63 @@ export async function exportVideo(
   recorder.ondataavailable = (e) => {
     if (e.data.size > 0) chunks.push(e.data);
   };
-
   const stopped = new Promise<void>((resolve) => {
     recorder.onstop = () => resolve();
   });
 
-  const wasPlaying = player.isPlaying;
-  player.pause();
-
-  const totalFrames = Math.max(1, Math.round((timeline.totalMs / 1000) * options.fps));
-  const frameMs = timeline.totalMs / totalFrames;
+  // Say it before the wait, not after: the user is about to watch a progress
+  // bar for several minutes and deserves to know the result will be off.
+  options.onWarning?.(APPROXIMATE_TIMING_WARNING);
+  console.warn(`[flightvis] ${APPROXIMATE_TIMING_WARNING}`);
 
   recorder.start();
   try {
-    for (let i = 0; i <= totalFrames; i++) {
-      if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-
-      player.applyFrame(i * frameMs);
-      await waitForPaint(map, 600);
-      track.requestFrame();
-      options.onProgress?.(i / totalFrames);
-    }
+    await walkFrames(map, player, timeline, plan, options, () => requestFrame());
   } finally {
     if (recorder.state !== 'inactive') recorder.stop();
     stream.getTracks().forEach((t) => t.stop());
   }
-
   await stopped;
 
-  if (wasPlaying) player.play();
-
-  const extension = mimeType.startsWith('video/mp4') ? 'mp4' : 'webm';
   return {
     blob: new Blob(chunks, { type: mimeType }),
-    extension,
-    frames: totalFrames,
+    extension: mimeType.startsWith('video/mp4') ? 'mp4' : 'webm',
+    frames: plan.frameCount,
+    width: size.width,
+    height: size.height,
+    durationSec: plan.durationSec,
+    encoder: 'mediarecorder',
+    approximateTiming: true,
+    warning: APPROXIMATE_TIMING_WARNING,
   };
+}
+
+/* ------------------------------------------------------------------ */
+
+export async function exportVideo(
+  map: MLMap,
+  player: Player,
+  timeline: Timeline,
+  options: ExportOptions,
+): Promise<ExportResult> {
+  const plan = planFrames(timeline.totalMs, options.fps);
+  const size = resolveOutputSize({ width: options.width, height: options.height });
+
+  const compositor = getCompositor(map);
+  const wasPlaying = player.isPlaying;
+  player.pause();
+  // Render at the requested size for the duration of the export, then hand the
+  // preview back its own framing.
+  compositor.setOutputSize(size);
+
+  try {
+    return isWebCodecsSupported()
+      ? await encodeWithWebCodecs(map, player, timeline, plan, size, options)
+      : await recordWithMediaRecorder(map, player, timeline, plan, size, options);
+  } finally {
+    compositor.useViewportSize();
+    if (wasPlaying) player.play();
+  }
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {
