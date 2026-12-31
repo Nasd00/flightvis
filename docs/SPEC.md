@@ -311,8 +311,8 @@ Values the table above left open. Changing any of them is a spec change.
 | Value | Setting | Why |
 |---|---|---|
 | Ring at scale 1 | **9.5 / 1080 = 0.88 % of canvas height**, matching the arrived-at dot's outer edge (`MARKER.dotActive` + `MARKER.stroke`) | The ring has to leave the marker, not appear beside it, so its start is the marker's edge rather than an independent size |
-| Ring stroke | **6 / 1080 = 0.56 %** of height, no fill (FV-30; was 2.5) | "A thin white ring" in the reference: the outline carries it. A filled disc reads as a splash |
-| Ring casing (FV-29) | A dark `rgba(8,12,20,.85)` stroke, **1.5 / 1080** of height wider each side, drawn beneath the ring at 1.3x its opacity, clamped to 1. Under it, a blurred glow stroke 6x the ring width at 0.95x opacity (FV-30) | White alone vanished on Satellite, Hybrid, Light and Topo; only Dark read |
+| Ring stroke | **10 / 1080 = 0.93 %** of height, no fill (FV-33; was 6, FV-30; was 2.5) | "A thin white ring" in the reference: the outline carries it. A filled disc reads as a splash |
+| Ring casing / glow | **None (FV-33).** The ring is one outline stroke: no dark casing, no blurred glow (owner: not a filled circle, no black border). On the Light theme the stroke takes the theme accent (`dotHalo`) because white vanishes there | White reads on Satellite, Hybrid, Dark and Terrain; Light needs the accent, never a dark outline |
 | Colour | The theme's `dot` colour (white on all three themes today), carried as a feature property | Styling-as-data per `CLAUDE.md` A4 |
 | Curve applies to | **Both** scale and opacity | One `cubic-bezier(.16,1,.3,1)` transition on both properties. The curve is front-loaded, so the ring is faint for the back half — that is the intended blip, not a bug |
 | Fires for | Every stop **except the first** | Nothing has arrived at stop 0; the animation opens resting on it |
@@ -329,8 +329,7 @@ Fractions of the map canvas height (invariant 4), the same height `pill.ts` uses
 | `dotActive` | 7 / 1080 | 7 px |
 | `stroke` | 2.5 / 1080 | 2.5 px |
 | `ringStart` | 9.5 / 1080 | 9.5 px |
-| `ringWidth` | 6 / 1080 | 6 px |
-| `ringCasing` | 1.5 / 1080 | 1.5 px |
+| `ringWidth` | 10 / 1080 | 10 px |
 
 The newest stop's pill fades in and grows 0.88x to 1x (`icon-size`, per feature) over **280 ms, ease-out cubic**, keyed on
 `FrameState.arrivalAgeMs` and carried as the feature property `labelOpacity`
