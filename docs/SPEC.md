@@ -309,6 +309,8 @@ what the reference does:
 - Whole kilometres, no decimals. Rough is fine; it is a visual effect.
 - Format `+229 km`, `km` suffix at 45% of the numeral size.
 - Holds through the dwell at that stop, then fades out as the next leg starts.
+- Keyed on `FrameState.arrivalAgeMs`, never on dwell segments. Window: the dwell at that stop if one exists (manual interior stops; outro in both modes); otherwise (auto, between flights) `min(1200 ms, next flight's duration)`, so it is gone by the next landing.
+- Type: Light 300, 85% white, numeral **0.04** of output height, tracking −0.02 em, baseline at **0.80** of height, centred on x. Unit gap 0.12 em of the numeral. Optional `HudFrameState.distanceUnit` (`'km'` default, `'mi'`); no UI control yet.
 
 ### Camera (FV-05)
 

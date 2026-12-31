@@ -25,6 +25,8 @@ export interface HudFrameState {
   timeMs: number;
   frame: FrameState | null;
   timeline: Timeline | null;
+  /** Unit for distance readouts. Absent means km. */
+  distanceUnit?: 'km' | 'mi';
 }
 
 export const EMPTY_HUD_STATE: HudFrameState = {
