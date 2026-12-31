@@ -1,6 +1,6 @@
 # Where this project stands
 
-**Last updated:** 2026-12-30, end of the first implementation session.
+**Last updated:** 2026-12-30, second session (orchestrated).
 **Picking this up cold? Read `CLAUDE.md` first, then this file, then the board.**
 
 ```bash
@@ -11,79 +11,52 @@ python3 scripts/issues.py                   # validates the board; must print "d
 npm run build && npm test && npm run lint   # must be green before you start
 ```
 
-`main` is green: **70 tests passing**, CI green, deployable.
+`main` is green: **178 tests passing**, CI green, deployable.
 
 ---
 
-## Done (4 of 25)
+## Done (8 of 28)
 
-| Issue | What landed | Commit |
+| Issue | What landed | PR |
 |---|---|---|
-| **FV-01** | CI (`build`/`test`/`lint` on PR + push to main), `CONTRIBUTING.md`, 50-stop perf fixture | `a9c1571` |
-| **FV-05** | North-up camera; removed in-flight rotation **and** the dwell spin | `cc3df7d` |
-| **FV-03** | Layer registry: `layers.ts` → six modules behind one interface; data-driven styling | `46e4de6` |
-| **FV-02** | Four Zustand slices; React off the 60 Hz frame path | `1194129` |
+| **FV-01** | CI, `CONTRIBUTING.md`, 50-stop perf fixture | `a9c1571` |
+| **FV-05** | North-up camera; no in-flight or dwell rotation | `cc3df7d` |
+| **FV-03** | Layer registry, data-driven styling | #29 |
+| **FV-02** | Four Zustand slices; React off the 60 Hz path | #30 |
+| **FV-04** | Composite canvas + WebCodecs encoder. Re-verified after rebase: 30 s @ 30 fps → `nb_read_frames=900`, `duration=30.000000`. Also set `raster-fade-duration: 0` (a second wall-clock fade) → preview/export hash 10/10 | #31 |
+| **FV-07** | Per-leg colour + route weight (scaled by canvas height / 1080, persisted) | #34 |
+| **FV-08** | Arrival ring; forward vs backward scrub identical at 14 offsets | #33 |
+| **FV-18** | Multiple trips, undo/redo, autosave. v1 → library upgrade verified byte-identical in real Chrome; fixed undo-lost-on-reload, null-stop crash, corrupt-save overwrite | #35 |
 
-Plus two fixes pushed straight to `main` outside the board:
+All four needs-ui-pass issues above still owe their pass 2 (see loose ends).
 
-- `60e63a3` — **MapLibre's worker was never shipped in production builds.** The request returned HTTP 200 with `Content-Type: text/html` (SPA fallback), so it never 404'd; the worker failed to parse and the route silently did not render while the basemap did. Fixed with an inline Vite plugin.
-- `6a17efe` / `8eed329` — the concurrent-write checker described below.
+## In flight (2026-12-30, second session)
 
-### Results worth knowing
+| Issue | Branch | State |
+|---|---|---|
+| FV-12 place pills | `feat/fv-12-place-pills` | PR #36, pass 1 done |
+| FV-10 HUD renderer | `feat/fv-10-hud-renderer` | agent working |
+| FV-13 vehicle in canvas | `feat/fv-13-vehicle-in-canvas` | agent working |
+| FV-06 fps split | `feat/fv-06-fps-split` | agent working |
+| FV-09 upcoming-line toggle | `feat/fv-09-upcoming-line-toggle` | agent working |
+| FV-19 reorder + inline edit | `feat/fv-19-reorder-inline-edit` | agent working |
+| FV-27 auto pacing | `feat/fv-27-auto-pacing` | dispatching |
 
-- **FV-02:** over 10 s of playback, `App` and `StopList` went from **1,204 renders each to 0**. Frame state lives in a ref with a 10 Hz republish channel; React never sees 60 Hz.
-- **FV-03:** per-frame writes now skip when nothing changed — a whole dwell performs zero `setData` calls. Colour is carried in GeoJSON properties and read via `['get','color']`, so FV-07 changes *the property emitted*, not the layer graph.
-- **FV-05:** four rotation sources, not the two the issue named. The outro was unwinding bearing across the final dwell and overview had a 12°/trip drift — both also violated "no rotation during a dwell".
+Worktrees for these are siblings of the repo: `../fv-NN`.
 
----
+## Board changes this session
 
-## Pushed but not merged — pick these up first
+- **FV-22 spike done** → recommendation on #22: custom WebGL arc layer (4 KB, globe-correct, depth-occluded) over deck.gl (347 KB gz, wrong arc shape). Spike branch `spike/fv-22-elevated-arcs`. Follow-up is **FV-26**.
+- **FV-27 / FV-28 · Auto pacing**, requested by the product owner: per-flight `T(d)=1+2√(d/20000)` s clamped [1,3], eased `f(t)=0.5t+0.5(1−cos πt)/2`, no pauses between flights, total = sum. This is a sanctioned change to `timeline.ts` and `camera.ts` (recorded in `CLAUDE.md`).
+- New edges: FV-26 after FV-09 and FV-27; FV-15 after FV-27 (both write `camera.ts`).
 
-Four agents were stopped mid-task when the session ended. **All four branches are on the remote with a real commit.** Only FV-04 opened a PR; the other three are branches with no PR yet. None were reviewed by me, and each was interrupted during its own final verification, so treat the commit messages and PR bodies as claims to check rather than facts.
+## Agent tooling
 
-| Issue | Branch | PR | Merges into `main` | Files |
-|---|---|---|---|---|
-| **FV-04** compositor + deterministic encoder | `feat/fv-04-compositor-encoder` | [#31](../../pull/31) | ⚠️ **conflicts in `src/App.tsx`** | 14 |
-| **FV-07** route weight + per-leg colour | `feat/fv-07-route-weight-colour` | none | clean | 6 |
-| **FV-08** arrival ring | `feat/fv-08-arrival-ring` | none | clean | 7 |
-| **FV-18** trips, undo/redo, autosave | `feat/fv-18-trips-undo-autosave` | none | clean | 17 |
-
-### What to do with each
-
-**FV-04 — do this one first.** It is the critical path: it gates the in-canvas vehicle (FV-13), the whole HUD layer (FV-10 → FV-11) and all format work (FV-15 → FV-16 → FV-17). It branched before FV-02 rewrote `App.tsx` down to 50 lines, so it conflicts there; rebase on `main` and resolve against the new store slices. Its PR body claims a real `ffprobe` run — a 30 s timeline at 30 fps producing exactly 900 frames and `duration=30.000000`, zero drift — and claims the watermark is present in a decoded mid-flight frame. **Re-verify both after the rebase**, because the conflict is in the file that wires the export surface.
-
-It also reports a third source of preview/export disagreement, now fixed and written into `docs/SPEC.md` §1: MapLibre fades symbols over 300 ms of **wall clock** (`fadeDuration`, default 300), so two renders of the same timeline position hash differently where a label has just appeared. The map is now created with `fadeDuration: 0`. That is a genuinely useful finding — keep it.
-
-**FV-07 — the palette question is resolved.** Contrary to the warning in the pinned handoff issue, this branch *did* run `dataviz`'s `validate_palette.js` over adjacent pairs including the 7→1 wrap, in both modes and against every ground, and pulled five sampled hues into the OKLCH lightness band (the reference's yellow at L 0.891 was out). `docs/SPEC.md` §3 on that branch is final, not draft. Merge this and the palette becomes authoritative for every later visual issue.
-
-**FV-08 and FV-18 — unreviewed, merge cleanly.** FV-08's risk is whether the ring is genuinely a pure function of timeline position; scrub backwards through an arrival before trusting it. FV-18's risk is the `flightvis.trip.v1` migration — verify an existing single-trip save survives an upgrade before merging, because getting that wrong is data loss.
-
-### Suggested order
-
-1. Rebase and verify **FV-04**, then merge — everything downstream waits on it.
-2. Merge **FV-07** (clean, palette validated), then **FV-08**, then **FV-18**.
-3. Re-run `python3 scripts/issues.py` after each merge and recompute what is dispatchable.
-
-Local worktrees, same machine only, if you need an agent's full working state: `.claude/worktrees/agent-*` (gitignored). `git worktree list` maps them to branches.
-
-## Start here next
-
-Dependencies are in `scripts/issues.py` and rendered on each issue. To see exactly what is dispatchable:
-
-```bash
-python3 -c "
-import sys; sys.path.insert(0,'scripts')
-from issues import ISSUES
-merged={'FV-01','FV-02','FV-03','FV-05'}   # update as PRs land
-for i in ISSUES:
-    if i['fv'] not in merged and set(i['blocked_by']) <= merged:
-        print(i['fv'], i['labels'][0], i['title'])
-"
-```
-
-With the four in-flight branches merged, this opens up: **FV-06** (fps split), **FV-10** (HUD renderer), **FV-13** (in-canvas vehicle), **FV-09**, **FV-12**, **FV-19**, **FV-20**, **FV-21**, **FV-22**, **FV-23**.
-
----
+Real headless Chrome drives the app for verification: `playwright-core` with
+`executablePath` pointed at `/Applications/Google Chrome.app` (WebGL works).
+Do **not** symlink `node_modules` into a worktree — Vite then 403s MapLibre's
+worker under `@fs` and geojson layers silently fail to render. Run `npm ci`.
+The owner often has their own Vite on :5173; use `--bypass-lock` and another port.
 
 ## How work is coordinated — read before dispatching agents
 

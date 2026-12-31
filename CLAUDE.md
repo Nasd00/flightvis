@@ -39,8 +39,9 @@ globe renders with no imagery.
 `src/geo/greatCircle.ts`, `src/anim/timeline.ts`, `src/anim/camera.ts` are
 framework-agnostic pure functions, verified against published city-pair
 distances and covered by tests. They are already the right shape. Resist
-"modernising" them while touching what surrounds them. (FV-05 is the one
-sanctioned change to `camera.ts`.)
+"modernising" them while touching what surrounds them. The sanctioned
+changes are FV-05 (`camera.ts`, north-up) and FV-27 (`timeline.ts` and
+`camera.ts`, auto pacing — requested by the product owner 2026-12-30).
 
 - `greatCircle.ts` — slerp over 3-vectors, haversine central angle, initial
   bearing, antimeridian unwrapping.
@@ -128,7 +129,7 @@ may read anything.
 Review rotates A→B→C→A, so no agent signs off its own work and each sees a
 domain it does not own.
 
-`src/anim/timeline.ts` is frozen through M1. `src/App.tsx` is layout-only after
+`src/anim/timeline.ts` is frozen through M1 except for FV-27. `src/App.tsx` is layout-only after
 M0.
 
 **Lanes assign primary responsibility and drive the review rotation. They do
