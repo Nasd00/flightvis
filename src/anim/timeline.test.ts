@@ -11,11 +11,20 @@ import { test } from 'node:test';
 
 import {
   ARRIVAL_HOLD_MS,
+  AUTO_FLIGHT_MIN_MS,
   autoEase,
+  autoFlightDurations,
   buildTimeline,
   flightDurationMs,
   flightT,
+  legBandChange,
+  legBandLevel,
+  LONG_LEG_KM,
+  MEDIUM_LEG_KM,
   sampleFrame,
+  ZOOM_CHANGE_MIN_CAP_MS,
+  ZOOM_CHANGE_MS_PER_BAND,
+  zoomAwareMinMs,
 } from './timeline';
 import { buildLegs, type Stop } from '../trip';
 
@@ -316,4 +325,111 @@ test('arrival hold: manual pacing ignores it, totals unchanged', () => {
   assert.deepEqual(a.segments, b.segments);
   assert.equal(a.totalMs, b.totalMs);
   assert.ok(a.segments.every((s) => s.holdMs === undefined));
+});
+
+/* ------------------------------------------ zoom-aware pacing (FV-50) */
+
+/** A stop `km` east of `from` along the equator-ish parallel at 40° N. */
+const eastOf = (name: string, from: [number, number], km: number): Stop =>
+  stop(name, [from[0] + km / (111.32 * Math.cos((from[1] * Math.PI) / 180)), from[1]]);
+
+/** Three legs: `a` km, then `b` km, then `c` km, all due east at 40° N. */
+function chain(a: number, b: number, c: number): Stop[] {
+  const s0 = stop('S0', [-80, 40]);
+  const s1 = eastOf('S1', s0.coord, a);
+  const s2 = eastOf('S2', s1.coord, b);
+  const s3 = eastOf('S3', s2.coord, c);
+  return [s0, s1, s2, s3];
+}
+
+const flyingMs = (stops: Stop[]) =>
+  autoTimeline(stops)
+    .segments.filter((s) => s.kind === 'travel')
+    .map((s) => s.durationMs - (s.holdMs ?? 0));
+
+test('FV-50 band level: +1 short, 0 medium, −1 long, continuous and non-increasing', () => {
+  assert.equal(legBandLevel(5), 1);
+  assert.equal(legBandLevel(60), 1);
+  for (const km of [MEDIUM_LEG_KM, 300, LONG_LEG_KM]) assert.equal(legBandLevel(km), 0);
+  assert.equal(legBandLevel(5000), -1);
+  let prev = Infinity;
+  for (let l = -2; l <= 15; l += 0.01) {
+    const v = legBandLevel(2 ** l);
+    assert.ok(v <= prev + 1e-12, `non-increasing at ${2 ** l} km`);
+    prev = v;
+  }
+  // Continuous at both band edges: no step between just under and just over.
+  for (const edge of [MEDIUM_LEG_KM, LONG_LEG_KM]) {
+    assert.ok(Math.abs(legBandLevel(edge * 0.999) - legBandLevel(edge * 1.001)) < 0.01, `edge ${edge}`);
+  }
+});
+
+test('FV-50 minimum: AUTO_FLIGHT_MIN_MS with no band change, monotone, capped', () => {
+  assert.equal(zoomAwareMinMs(0), AUTO_FLIGHT_MIN_MS);
+  assert.equal(zoomAwareMinMs(1), AUTO_FLIGHT_MIN_MS + ZOOM_CHANGE_MS_PER_BAND);
+  assert.equal(zoomAwareMinMs(2), ZOOM_CHANGE_MIN_CAP_MS);
+  assert.equal(zoomAwareMinMs(9), ZOOM_CHANGE_MIN_CAP_MS);
+  let prev = 0;
+  for (let b = 0; b <= 3; b += 0.01) {
+    const ms = zoomAwareMinMs(b);
+    assert.ok(ms >= prev && ms <= ZOOM_CHANGE_MIN_CAP_MS);
+    prev = ms;
+  }
+  assert.equal(legBandChange([0], 0), 0, 'a lone leg changes nothing');
+  assert.equal(legBandChange([-1, 1, -1], 1), 2);
+});
+
+test('FV-50: legs in the same band as their neighbours keep today\'s duration', () => {
+  for (const [a, b, c] of [
+    [200, 312, 161], // medium, medium, medium
+    [5, 3, 6], // short cluster
+    [3000, 6000, 4000], // long-haul
+  ]) {
+    const stops = chain(a, b, c);
+    const expected = buildLegs(stops).map((l) => flightDurationMs(l.distanceKm));
+    flyingMs(stops).forEach((ms, i) => assert.ok(Math.abs(ms - expected[i]) < 1e-6, `${a}/${b}/${c} leg ${i}`));
+  }
+  // Tokyo → Singapore → Dubai → Paris: all long, unchanged.
+  const legs = buildLegs(STOPS);
+  assert.deepEqual(autoFlightDurations(legs), legs.map((l) => flightDurationMs(l.distanceKm)));
+});
+
+test('FV-50: a band-crossing leg and its neighbour fly longer, more for more bands, capped', () => {
+  // Long-haul → 5 km hop → long-haul: two bands each side.
+  const lsl = flyingMs(chain(4000, 5, 4000));
+  assert.ok(Math.abs(lsl[1] - ZOOM_CHANGE_MIN_CAP_MS) < 1e-6, `hop ${lsl[1]}`);
+  for (const ms of lsl) assert.ok(ms <= ZOOM_CHANGE_MIN_CAP_MS + 1e-6 || ms === flightDurationMs(4000));
+  // Medium → 5 km hop → medium: one band.
+  const msm = flyingMs(chain(200, 5, 200));
+  assert.ok(Math.abs(msm[1] - (AUTO_FLIGHT_MIN_MS + ZOOM_CHANGE_MS_PER_BAND)) < 1e-6);
+  assert.ok(msm[0] > flightDurationMs(200) && msm[2] > flightDurationMs(200), 'the medium legs either side absorb it too');
+  assert.ok(lsl[1] > msm[1], 'two bands take longer than one');
+});
+
+test('FV-50: continuous across the band edges — no jump between 99 km and 101 km', () => {
+  for (const edge of [MEDIUM_LEG_KM, LONG_LEG_KM]) {
+    const under = flyingMs(chain(5, edge * 0.99, 5));
+    const over = flyingMs(chain(5, edge * 1.01, 5));
+    under.forEach((ms, i) => assert.ok(Math.abs(ms - over[i]) < 40, `edge ${edge} leg ${i}: ${ms} vs ${over[i]}`));
+  }
+  // Sweep the middle leg through both edges: every step is small. Steepest
+  // possible slope: smootherstep's 15/8 over BAND_EDGE_OCTAVES (0.5) × 700 ms
+  // ≈ 2.6 s per octave, i.e. ≤ 53 ms per 0.02-octave step.
+  let prev: number[] | null = null;
+  for (let l = Math.log2(20); l <= Math.log2(5000); l += 0.02) {
+    const cur = flyingMs(chain(300, 2 ** l, 300));
+    if (prev) cur.forEach((ms, i) => assert.ok(Math.abs(ms - prev![i]) < 55, `jump at ${2 ** l} km`));
+    prev = cur;
+  }
+});
+
+test('FV-50: manual pacing is unchanged', () => {
+  const stops = chain(4000, 5, 4000);
+  const legs = buildLegs(stops);
+  const tl = buildTimeline(stops, legs, OPTS);
+  const travel = tl.segments.filter((s) => s.kind === 'travel').map((s) => s.durationMs);
+  const w = legs.map((l) => Math.sqrt(Math.max(l.distanceKm, 1)));
+  const budget = OPTS.totalMs - OPTS.dwellMs * stops.length;
+  const sum = w.reduce((a, b) => a + b, 0);
+  travel.forEach((ms, i) => assert.ok(Math.abs(ms - (w[i] / sum) * budget) < 1e-6));
 });

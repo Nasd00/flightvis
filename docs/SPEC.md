@@ -447,7 +447,7 @@ each flight its own duration and velocity profile and makes the total the sum.
 | Flight duration | `T(d) = 1 + 2·√(d / 20000)` s, `d` = great-circle km, clamped to **[1 s, 3 s]** | Square root compresses short-haul against long-haul: a long flight takes a little longer while moving proportionally faster |
 | Flight easing | `f(t) = 0.5·t + 0.5·(1 − cos πt)/2`; `f'(t) = 0.5 + (π/4)·sin πt` | Velocity 50% → 129% → 50% of the mean (10% → 74%, 25% → 106%). Never reaches zero, so consecutive flights hand over without a standstill. Maps [0,1]→[0,1], so it cannot change a duration |
 | Dwells | Intro (first stop) and outro (last stop) keep `dwellMs`; **none between flights** — only the `arrivalHoldMs` beat (FV-31, below) | The next flight departs on arrival |
-| Total | `intro + Σ (T(dᵢ) + arrivalHoldMs) + outro`; `totalMs` option ignored | Adding or removing a flight changes no other flight's duration |
+| Total | `intro + Σ (T(dᵢ) + arrivalHoldMs) + outro`; `totalMs` option ignored. Since FV-50 a band-crossing leg's `T` is raised to its zoom-aware minimum (below) | Adding or removing a flight changes no flight more than one leg away |
 | Boundary zoom | **Superseded by FV-32 (home zoom, below).** Was: at stop *k*: `restZoom(mean(cruise(leg k−1), cruise(leg k)))` over whichever neighbours exist; `restZoom(c) = clamp(c + 2.6, 2.5, 12)`, `cruise = zoomForDistance`. **Both pacing modes since FV-31** | One value shared by the arriving and departing flight, so zoom is C0 across the boundary. At the first and last stop it reduces to the intro/outro rest zoom, so those joins are continuous too |
 | Flight zoom | Superseded by FV-31 below (both modes; pulls toward `flightPeakZoom` rather than `cruise`) | |
 | Intro and outro progress | `smootherstep(t)` since FV-32 (was `smoothstep(t)`, FV-31) over the first / last dwell — both modes (manual used linear `t` before) | The flights either side have zero zoom velocity at the join; a linear ramp would arrive at full speed and stop dead |
@@ -530,6 +530,24 @@ else in FV-32/36 is unchanged.
 | Leaving a close-in | A leg departing a stop closer than home returns to its own framing over the first **`CLOSE_IN_RETURN = 0.5`** of its flight (smootherstep) | Otherwise the aircraft outruns a street-level frame on the way out |
 | Rate budget | Close-in excess over home soft-capped (smooth-min, width 1) at `MAX_ZOOM_RATE · flyingMs / ((1 − a) · 15/8 / CLOSE_IN_RISE)`, **`MAX_ZOOM_RATE = 0.015`** levels/ms | The rise after departure is the steepest part of a close-in. A hop squeezed to ~370 ms by manual pacing next to a 3,600 km leg closes in less rather than snapping |
 | Clusters | No new rule: between two short legs the stop sits at `max(Z_home, min(I, O), …)` ≥ the less close-in neighbour, so a run of short legs never returns to home | Tested on a 4-leg Pittsburgh cluster |
+
+### Zoom-aware pacing (FV-50)
+
+Owner review of FV-37, 2026-12-31: the anticipatory zoom reads better, but a
+leg that crosses a band edge — long-haul → short hop, short hop → long-haul —
+had to absorb a big zoom swing in the 1 s auto minimum. Owner clarification:
+the trigger is a *perspective change* across FV-37's bands; the leg that zooms
+gets more time and a slower zoom. Auto pacing only; the timeline derives it
+from the bands, not from `camera.ts`.
+
+| Quantity | Value (`timeline.ts`) | Why |
+|---|---|---|
+| Band level | `legBandLevel(d)`: **+1** short, **0** medium, **−1** long; short fades out by smootherstep over the **`BAND_EDGE_OCTAVES = 0.5`** octave below 100 km (the camera's own close-in fade), long fades in over the 0.5 octave above 1000 km. `d` = straight endpoint separation | Smooth weights, no step at exactly 100 / 1000 km. Everything in 100–1000 km is purely medium |
+| Band change | `max(|Lᵢ − Lᵢ₋₁|, |Lᵢ − Lᵢ₊₁|)`, 0–2 | The zoom swing a leg sits next to, on either side: the leg zooming in toward a hop and the leg zooming back out of it both count |
+| Minimum flight | `min(ZOOM_CHANGE_MIN_CAP_MS, 1000 + ZOOM_CHANGE_MS_PER_BAND · change)`, **`ZOOM_CHANGE_MS_PER_BAND = 700`**, **`ZOOM_CHANGE_MIN_CAP_MS = 2400`**; flight = `max(T(d), minimum)` | One band (medium ↔ short) → 1.7 s; two (long ↔ short) → 2.4 s, inside the issue's proposed 2.2–2.5 s cap. Same band as both neighbours → exactly `T(d)`, today's duration |
+| Zoom rate | Coupled: `camera.ts` shapes zoom on normalised flight time, so a longer flight is a proportionally slower zoom. No curve change | Re-spreading the front-loaded return from a close-in (`CLOSE_IN_RETURN`) over more of the leg was tried at 0.7: the aircraft drifts to 0.52 of the short side from centre (0.37 at 0.5), i.e. it starts to outrun the frame |
+| Manual pacing | Unchanged | Its total is fixed, so lengthening one leg would shorten the others; manual already keeps short hops visible with `sqrt(d)` weighting |
+| Locality | A stop added or removed changes flights at most one leg away | Was "no other flight" (FV-27) |
 
 ### Closing screen (FV-35)
 
