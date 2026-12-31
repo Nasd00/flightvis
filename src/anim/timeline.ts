@@ -21,6 +21,13 @@ export interface Segment {
   stopIndex: number;
   startMs: number;
   durationMs: number;
+  /**
+   * Auto pacing only: ms at the head of a travel segment spent standing at the
+   * departure stop before the flight moves (`ARRIVAL_HOLD_MS`). Part of
+   * `durationMs`; the flight itself is the remaining `durationMs - holdMs`.
+   * Absent in manual pacing, which dwells instead.
+   */
+  holdMs?: number;
 }
 
 /**
@@ -30,8 +37,8 @@ export interface Segment {
  *   `sqrt(distance)`, with a dwell at every stop. Adding a stop re-paces every
  *   other flight.
  * - `auto`: each flight lasts `flightDurationMs(distance)` on its own, flights
- *   run back to back with no dwell between them, and the total is the sum.
- *   `docs/SPEC.md` §4 "Auto pacing".
+ *   run back to back with only a brief `arrivalHoldMs` between them, and the
+ *   total is the sum. `docs/SPEC.md` §4 "Auto pacing".
  */
 export type Pacing = 'auto' | 'manual';
 
@@ -45,6 +52,11 @@ export interface TimelineOptions {
   dwellMs: number;
   /** Defaults to `'manual'`, which is byte-identical to the pre-FV-27 model. */
   pacing?: Pacing;
+  /**
+   * Auto pacing only: stand still this long after every landing before moving
+   * on. Defaults to `ARRIVAL_HOLD_MS`. Manual pacing ignores it.
+   */
+  arrivalHoldMs?: number;
 }
 
 export const DEFAULT_TIMELINE: TimelineOptions = {
@@ -65,6 +77,13 @@ export interface Timeline {
 /** Shortest and longest flight in auto pacing, in ms. `docs/SPEC.md` §4. */
 export const AUTO_FLIGHT_MIN_MS = 1000;
 export const AUTO_FLIGHT_MAX_MS = 3000;
+/**
+ * Pause after each landing in auto pacing, before the next departure (or the
+ * outro). Product-owner request, 2026-12-30: "a .02 second pause". At 60 fps
+ * this is about one frame — a beat rather than a visible stop. `docs/SPEC.md`
+ * §4 "Arrival hold (FV-31)"; tune it here.
+ */
+export const ARRIVAL_HOLD_MS = 20;
 /** Distance at which an auto-paced flight reaches its 3 s ceiling. */
 const AUTO_REFERENCE_KM = 20_000;
 
@@ -128,6 +147,13 @@ export function buildTimeline(
     // Intro dwell, back-to-back flights, outro dwell. Each flight's duration
     // depends on its own distance only, so adding or removing a stop leaves
     // every other flight exactly as long as it was.
+    //
+    // Every landing is followed by `hold` ms standing still. Between flights
+    // the hold leads the next travel segment rather than being a dwell of its
+    // own: the vehicle stays drawn (a 20 ms dwell would blink it out for a
+    // frame), and nothing keyed on dwells mistakes it for a stop. After the
+    // last landing it lengthens the outro. Total: intro + Σ(T + hold) + outro.
+    const hold = Math.max(0, options.arrivalHoldMs ?? ARRIVAL_HOLD_MS);
     const segments: Segment[] = [];
     let cursor = 0;
     const push = (seg: Omit<Segment, 'startMs'>) => {
@@ -136,14 +162,21 @@ export function buildTimeline(
     };
     push({ kind: 'dwell', legIndex: -1, stopIndex: 0, durationMs: options.dwellMs });
     legs.forEach((leg, i) => {
+      const holdMs = i > 0 ? hold : 0;
       push({
         kind: 'travel',
         legIndex: i,
         stopIndex: i,
-        durationMs: flightDurationMs(leg.distanceKm),
+        durationMs: holdMs + flightDurationMs(leg.distanceKm),
+        holdMs,
       });
     });
-    push({ kind: 'dwell', legIndex: -1, stopIndex: legs.length, durationMs: options.dwellMs });
+    push({
+      kind: 'dwell',
+      legIndex: -1,
+      stopIndex: legs.length,
+      durationMs: options.dwellMs + hold,
+    });
     return { segments, totalMs: cursor, legs, stops, legPaths, pacing };
   }
 
@@ -209,6 +242,19 @@ export interface FrameState {
    * no dwell between flights.
    */
   arrivalAgeMs: number | null;
+}
+
+/**
+ * Normalised *flight* time within a travel segment: 0 through the segment's
+ * leading `holdMs`, then 0→1 over the flight itself. Equals `segmentT` when
+ * there is no hold, which is every manual segment. Dwells return `segmentT`.
+ */
+export function flightT(segment: Segment, segmentT: number): number {
+  const hold = segment.kind === 'travel' ? (segment.holdMs ?? 0) : 0;
+  if (hold <= 0) return segmentT;
+  const flight = segment.durationMs - hold;
+  if (flight <= 0) return 1;
+  return Math.min(1, Math.max(0, (segmentT * segment.durationMs - hold) / flight));
 }
 
 /** Smoothstep easing — eases both departure and arrival of each leg. */
@@ -308,7 +354,8 @@ export function sampleFrame(timeline: Timeline, timeMsRaw: number): FrameState |
 
   const leg = legs[segment.legIndex];
   const path = legPaths[segment.legIndex];
-  const t = timeline.pacing === 'auto' ? autoEase(segmentT) : ease(segmentT);
+  const ft = flightT(segment, segmentT);
+  const t = timeline.pacing === 'auto' ? autoEase(ft) : ease(ft);
   const position = interpolate(leg.from.coord, leg.to.coord, t);
 
   // Sample the heading slightly ahead so the icon leads the curve rather than
