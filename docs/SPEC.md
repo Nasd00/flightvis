@@ -122,13 +122,13 @@ still lays out.
 | Flag-to-name gap | 0.016 |
 | Flag glyph height | 0.5 of pill height |
 | Radius | full (0.5 of pill height) |
-| Fill / hairline | `rgba(28,22,18,.55)` / `rgba(255,255,255,.14)` |
+| Fill / hairline | `rgba(28,22,18,.68)` / `rgba(255,255,255,.14)` |
 | Text / shadow | white / `rgba(0,0,0,.35)` 1 px |
 | Drop shadow | `rgba(0,0,0,.35)`, blur 0.012, y 0.004 |
 | Clear space above dot | 0.02 (shadow included) |
 | Max width | 0.5 of map width, then the name ends in `…` |
 
-The pill is the same fixed dark capsule in every theme. Where the platform
+The pill is the same fixed dark capsule in every theme. Fill alpha is .68, up from the reference's .55: on the light and topo grounds the basemap's own place names bled through the lighter fill (pass 2 finding). Where the platform
 draws no colour flag emoji (Windows), a two-letter country badge replaces it;
 support is detected by rendering a flag and looking for saturated pixels, not
 by user agent. Collisions: newest stop wins (`symbol-sort-key`). Timeline-driven
