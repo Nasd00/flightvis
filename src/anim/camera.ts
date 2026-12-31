@@ -234,12 +234,30 @@ export const MAX_ZOOM_RATE = 0.015;
 const CLOSE_IN_BUDGET_SOFTNESS = 1;
 
 /**
- * Peak slope, per unit drop and unit flight time, of
- * `smootherstep((u − ANTICIPATION_DEFER) / (1 − ANTICIPATION_DEFER)) · (1 − sin⁴(πu))`:
- * the deferred ramp joined with the falling excursion (numerically, 5.21 at
- * `ANTICIPATION_DEFER = 0.6`). The sin⁴ excursion alone peaks at 4.08.
+ * Anticipatory zoom-in (FV-37, owner feedback on #90): a stop next to a short
+ * leg already sits this fraction of the way from home to that leg's close-in
+ * (FV-32 used ½). The mirror of anticipatory zoom-out: the camera is nearly
+ * at the hop's framing when the vehicle departs. Its strength scales with the
+ * close-in itself, so it fades to nothing across the short → medium fade.
  */
-const CLOSE_IN_DROP_SLOPE = 5.21;
+export const ANTICIPATION_IN = 0.75;
+
+/**
+ * Fraction of a short leg's flight over which it closes the remaining
+ * `1 − ANTICIPATION_IN` of its zoom-in; it then holds its framing until
+ * `ANTICIPATION_DEFER` (a plateau, not FV-32's sin⁴ peak at mid-flight).
+ */
+export const CLOSE_IN_RISE = 0.3;
+
+/**
+ * Peak zoom slope, per unit of close-in excess and unit flight time: the rise
+ * of `(1 − ANTICIPATION_IN)·excess` over `CLOSE_IN_RISE` of the flight at
+ * smootherstep's peak slope 15/8. The return (`peak − D·late²`) is gentler.
+ */
+/** Fraction of a flight over which it returns from a close-in stop to its own framing. */
+export const CLOSE_IN_RETURN = 0.5;
+
+const CLOSE_IN_SLOPE = ((1 - ANTICIPATION_IN) * (15 / 8)) / CLOSE_IN_RISE;
 
 /**
  * Every deviation from `HOME_ZOOM` — zoom-out on long legs and zoom-in on
@@ -351,10 +369,9 @@ export function legZoomFor(timeline: Timeline, legIndex: number, pitch: number =
   const seg = timeline.segments.find((s) => s.kind === 'travel' && s.legIndex === legIndex);
   if (!seg) return target;
   const flyingMs = seg.durationMs - (seg.holdMs ?? 0);
-  // The steepest part of a close-in is the deferred drop toward half-way home
-  // (excess / 2) as the excursion falls away: peak slope
-  // CLOSE_IN_DROP_SLOPE · drop / flyingMs. Keep that under MAX_ZOOM_RATE.
-  const budget = (2 * MAX_ZOOM_RATE * flyingMs) / CLOSE_IN_DROP_SLOPE;
+  // The steepest part of a close-in is its rise after departure: peak slope
+  // CLOSE_IN_SLOPE · excess / flyingMs. Keep that under MAX_ZOOM_RATE.
+  const budget = (MAX_ZOOM_RATE * flyingMs) / CLOSE_IN_SLOPE;
   return HOME_ZOOM + smoothMin(target - HOME_ZOOM, budget, CLOSE_IN_BUDGET_SOFTNESS);
 }
 
@@ -464,7 +481,8 @@ export function boundaryZoom(
     const closer = Math.max(I, O);
     return closer - ANTICIPATION_MAX * Math.tanh((closer - raw) / ANTICIPATION_MAX);
   }
-  return Math.max(H, Math.min(I, O), (I + H) / 2, (O + H) / 2);
+  const a = ANTICIPATION_IN;
+  return Math.max(H, Math.min(I, O), H + a * (I - H), H + a * (O - H));
 }
 
 /**
@@ -493,10 +511,19 @@ function travelZoom(timeline: Timeline, legIndex: number, t: number, pitch: numb
   // from a close-in toward the leg's own framing runs over the whole flight.
   const own = to < from ? clamp(peak, to, from) : to;
   const late = smootherstep((t - ANTICIPATION_DEFER) / (1 - ANTICIPATION_DEFER));
-  const ramp = from + (own - from) * smootherstep(t) + (to - own) * late;
+  // Returning from a close-in (own < from) completes in the first
+  // CLOSE_IN_RETURN of the flight, so the aircraft leaving a street-level
+  // stop does not outrun the frame.
+  const back = own < from && from > HOME_ZOOM ? smootherstep(t / CLOSE_IN_RETURN) : smootherstep(t);
+  const ramp = from + (own - from) * back + (to - own) * late;
+  if (peak > HOME_ZOOM) {
+    // Close-in: rise to the leg's framing over CLOSE_IN_RISE, hold it, and let
+    // go with the deferred ramp. Flat at both ends, so still C².
+    const hold = smootherstep(t / CLOSE_IN_RISE) * (1 - late);
+    return ramp + Math.max(0, peak - ramp) * hold;
+  }
   const s = Math.sin(Math.PI * clamp(t, 0, 1));
-  const reach =
-    peak < HOME_ZOOM ? -Math.max(0, ramp - peak) : peak > HOME_ZOOM ? Math.max(0, peak - ramp) : 0;
+  const reach = peak < HOME_ZOOM ? -Math.max(0, ramp - peak) : 0;
   return ramp + reach * s * s * s * s;
 }
 

@@ -34,6 +34,7 @@ import {
   MAX_LEG_ZOOM,
   SHORT_LEG_SPAN,
   ANTICIPATION_DEFER,
+  ANTICIPATION_IN,
   MAX_ZOOM_RATE,
   framingFor,
   outroFrame,
@@ -729,8 +730,8 @@ test('home zoom: a hop zooms in only below MEDIUM_LEG_KM, and closes in around i
       const tl = paced(trip(km), pacing);
       const hop = travels(tl)[1];
       const target = legZoomFor(tl, 1);
-      const half = (target + HOME_ZOOM) / 2;
-      // Closes in half-way before the hop, peaks on it, lands half-way home.
+      const half = HOME_ZOOM + ANTICIPATION_IN * (target - HOME_ZOOM);
+      // Closes in ANTICIPATION_IN of the way before the hop, holds it, lands as far.
       assert.ok(Math.abs(zoomAt(tl, hop.startMs) - half) < 1e-9, `${km} km: arrival before the hop`);
       assert.ok(Math.abs(zoomAt(tl, at(hop, 0.5)) - target) < 0.01, `${km} km: peak on the hop`);
       assert.ok(target > HOME_ZOOM, `${km} km zooms in`);
@@ -1240,5 +1241,31 @@ test('FV-37: close-ins never zoom faster than MAX_ZOOM_RATE, even a hop squeezed
         prev = z;
       }
     }
+  }
+});
+
+test('FV-37: anticipatory zoom-in — a short leg departs already close in, and holds its framing through the hop', () => {
+  for (const pacing of BOTH) {
+    for (const stops of [PGH_CMU, CLUSTER]) {
+      const tl = paced(stops, pacing);
+      const seg = travels(tl)[1];
+      const target = legZoomFor(tl, 1);
+      const depart = zoomAt(tl, flightAtU(seg, 0));
+      assert.ok(depart >= HOME_ZOOM + ANTICIPATION_IN * (target - HOME_ZOOM) - 1e-9, `${pacing}: departs at ${depart}, target ${target}`);
+      // From the end of the rise to the start of the deferred return, the leg is framed at its target.
+      for (let u = 0.3; u <= ANTICIPATION_DEFER; u += 0.05) {
+        assert.ok(Math.abs(zoomAt(tl, flightAtU(seg, u)) - target) < 1e-6, `${pacing} u=${u.toFixed(2)}: plateau`);
+      }
+    }
+  }
+  // Strength scales with the band: none for a medium leg, growing as legs shorten.
+  const deg = (km: number) => km / 111.195;
+  const trip = (hop: number) => [stop('A', [0, 0]), stop('B', [deg(200), 0]), stop('C', [deg(200 + hop), 0]), stop('D', [deg(400 + hop), 0])];
+  let prev = HOME_ZOOM;
+  assert.equal(boundaryZoom(paced(trip(MEDIUM_LEG_KM), 'auto'), 1), HOME_ZOOM);
+  for (const km of [90, 60, 30, 10]) {
+    const z = boundaryZoom(paced(trip(km), 'auto'), 1);
+    assert.ok(z > prev, `${km} km: ${z} ≤ ${prev}`);
+    prev = z;
   }
 });
