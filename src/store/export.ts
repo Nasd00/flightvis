@@ -17,13 +17,13 @@ import {
   type AspectId,
   type ResolutionId,
 } from '../anim/export';
+import { DEFAULT_QUALITY, QUALITY_PRESETS, type QualityId } from '../anim/mux';
 import type { OutputSize } from '../anim/compositor';
 import { getMap, getPlayer, showFullRoute, usePlaybackStore } from './playback';
 import { getTimeline } from './derived';
 
 export const EXPORT_FPS = 60;
 export const EXPORT_FPS_OPTIONS = [24, 30, 60];
-export const EXPORT_BITRATE_MBPS = 12;
 
 export interface ExportState {
   /** Percent complete, or null when no export is running. */
@@ -34,11 +34,13 @@ export interface ExportState {
   /** Output framing. The editor's map viewport takes this aspect live. */
   aspect: AspectId;
   resolution: ResolutionId;
+  quality: QualityId;
   /** Draw the HUD safe-area guide over the editor frame (never exported). */
   showSafeArea: boolean;
   setFps: (fps: number) => void;
   setAspect: (aspect: AspectId) => void;
   setResolution: (resolution: ResolutionId) => void;
+  setQuality: (quality: QualityId) => void;
   setShowSafeArea: (show: boolean) => void;
   setPct: (pct: number | null) => void;
   setNotice: (notice: string | null) => void;
@@ -50,6 +52,7 @@ export const useExportStore = create<ExportState>()((set) => ({
   notice: null,
   aspect: DEFAULT_ASPECT,
   resolution: DEFAULT_RESOLUTION,
+  quality: DEFAULT_QUALITY,
   showSafeArea: true,
   setAspect: (aspect) =>
     set(ASPECTS.some((a) => a.id === aspect) ? { aspect } : { aspect: DEFAULT_ASPECT }),
@@ -59,6 +62,8 @@ export const useExportStore = create<ExportState>()((set) => ({
         ? { resolution }
         : { resolution: DEFAULT_RESOLUTION },
     ),
+  setQuality: (quality) =>
+    set({ quality: QUALITY_PRESETS.some((q) => q.id === quality) ? quality : DEFAULT_QUALITY }),
   setShowSafeArea: (showSafeArea) => set({ showSafeArea }),
   setFps: (fps) => set({ fps: Number.isFinite(fps) && fps > 0 ? Math.round(fps) : EXPORT_FPS }),
   setPct: (pct) => set({ pct }),
@@ -109,7 +114,7 @@ export async function runExport(): Promise<void> {
       fps: state.fps,
       width: size.width,
       height: size.height,
-      bitrateMbps: EXPORT_BITRATE_MBPS,
+      quality: state.quality,
       signal: controller.signal,
       onProgress: (f) => setPct(Math.round(f * 100)),
       // The MediaRecorder fallback cannot stamp a frame with its timeline
