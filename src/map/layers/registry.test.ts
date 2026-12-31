@@ -97,11 +97,23 @@ class FakeMap {
     this.sources.delete(id);
   }
 
+  getLayersOrder() {
+    return [...this.layers.keys()];
+  }
   getLayer(id: string): Record<string, unknown> | undefined {
     return this.layers.get(id);
   }
 
-  addLayer(spec: Record<string, unknown>): void {
+  addLayer(spec: Record<string, unknown>, beforeId?: string): void {
+    // Honour `beforeId` as MapLibre does, so draw order is checkable.
+    if (beforeId && this.layers.has(beforeId)) {
+      const entries = [...this.layers.entries()];
+      const at = entries.findIndex(([id]) => id === beforeId);
+      entries.splice(at, 0, [spec.id as string, spec]);
+      this.layers.clear();
+      for (const [id, layer] of entries) this.layers.set(id, layer);
+      return;
+    }
     this.layers.set(spec.id as string, spec);
   }
 
@@ -234,6 +246,8 @@ test('every layer is rebuilt in draw order after a reload', () => {
 
   assert.deepEqual([...map.layers.keys()], before);
   assert.deepEqual(before, [
+    'fv-region-glow',
+    'fv-region-line',
     'fv-route-glow',
     'fv-route-line',
     'fv-country-label',
