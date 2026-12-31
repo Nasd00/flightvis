@@ -14,15 +14,15 @@
 
   /* Translucent fills, lightest to heaviest. Every piece of chrome that sits
      on the panel picks one of these rather than inventing another alpha. */
-  --fill-1: var(--fill-1);
-  --fill-2: var(--fill-2);
-  --fill-3: var(--fill-3);
-  --fill-4: var(--fill-4);
-  --fill-5: var(--fill-5);
-  --fill-6: var(--fill-6);
-  --line-soft: var(--line-soft);
-  --accent-wash: var(--accent-wash);
-  --accent-wash-strong: var(--accent-wash-strong);
+  --fill-1: rgba(255, 255, 255, 0.06);
+  --fill-2: rgba(255, 255, 255, 0.07);
+  --fill-3: rgba(255, 255, 255, 0.09);
+  --fill-4: rgba(255, 255, 255, 0.1);
+  --fill-5: rgba(255, 255, 255, 0.12);
+  --fill-6: rgba(255, 255, 255, 0.25);
+  --line-soft: rgba(255, 255, 255, 0.2);
+  --accent-wash: rgba(255, 176, 32, 0.1);
+  --accent-wash-strong: rgba(255, 176, 32, 0.16);
 
   /* -- Spacing ----------------------------------------------------------- */
   /* 4 px grid (docs/SPEC.md §5). New spacing comes from these steps. */
@@ -33,6 +33,10 @@
   --sp-4: 16px;
   --sp-5: 20px;
   --sp-6: 24px;
+  /* Half steps, for icon-button padding and the 24 px control size. */
+  --sp-1h: 6px;
+  --sp-2h: 10px;
+  --icon-btn: 24px;
   /* The editor panel's gutter, off-grid since before the token set existed. */
   --gutter: 18px;
 
@@ -56,6 +60,7 @@
   /* -- Elevation and layout ---------------------------------------------- */
   --shadow-pop: 0 18px 40px rgba(0, 0, 0, 0.5);
   --panel-w: 376px;
+  --results-max-h: 300px;
   --bar-h: 72px;
 
   color-scheme: dark;
@@ -141,7 +146,7 @@ body { background: var(--bg); overflow: hidden; }
 
 .fv-trip-name {
   min-width: 0;
-  padding: 5px var(--sp-2);
+  padding: var(--sp-1h) var(--sp-2);
   font: inherit;
   font-size: var(--fs-body);
   color: var(--text);
@@ -149,13 +154,12 @@ body { background: var(--bg); overflow: hidden; }
   border: 1px solid transparent;
   border-radius: var(--radius-control);
 }
-.fv-trip-name:hover,
-.fv-trip-name:focus { border-color: var(--border); }
+.fv-trip-name:hover { border-color: var(--border); }
 .fv-trip-name::placeholder { color: var(--muted); }
 
 .fv-undo { display: flex; gap: var(--sp-half); }
 .fv-undo button {
-  width: 24px; height: 24px;
+  width: var(--icon-btn); height: var(--icon-btn);
   display: grid;
   place-items: center;
   font-size: var(--fs-control-icon);
@@ -178,11 +182,11 @@ body { background: var(--bg); overflow: hidden; }
 .fv-trip-actions select {
   flex: 1;
   min-width: 0;
-  padding: 4px var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
   font-size: var(--fs-control-sm);
 }
 .fv-trip-actions button {
-  padding: 4px 10px;
+  padding: var(--sp-1) var(--sp-2h);
   font: inherit;
   font-size: var(--fs-control-sm);
   color: var(--muted);
@@ -201,7 +205,7 @@ body { background: var(--bg); overflow: hidden; }
 .fv-input,
 select,
 input[type='date'] {
-  padding: 9px 11px;
+  padding: var(--sp-2) var(--sp-3);
   font: inherit;
   font-size: var(--fs-body);
   color: var(--text);
@@ -222,8 +226,8 @@ input:focus-visible {
 
 .fv-search-spinner {
   position: absolute;
-  right: 30px; top: 13px;
-  width: 13px; height: 13px;
+  right: calc(var(--gutter) + var(--sp-3)); top: var(--sp-3);
+  width: var(--sp-3); height: var(--sp-3);
   border: 2px solid var(--fill-6);
   border-top-color: var(--accent);
   border-radius: 50%;
@@ -240,14 +244,14 @@ input:focus-visible {
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-pop);
-  max-height: 300px;
+  max-height: var(--results-max-h);
   overflow-y: auto;
   z-index: 5;
 }
 .fv-result {
   display: block;
   width: 100%;
-  padding: var(--sp-2) 10px;
+  padding: var(--sp-2) var(--sp-2h);
   text-align: left;
   background: none;
   border: 0;
@@ -259,14 +263,14 @@ input:focus-visible {
 .fv-result.is-active { background: var(--accent-wash-strong); }
 .fv-result-name { display: block; font-size: var(--fs-body); }
 .fv-result-context { display: block; font-size: var(--fs-meta); color: var(--muted); }
-.fv-result-empty { padding: 10px; font-size: var(--fs-note); color: var(--muted); }
+.fv-result-empty { padding: var(--sp-2h); font-size: var(--fs-note); color: var(--muted); }
 
 /* ---------------------------------------------------------------- stops -- */
 
 .fv-panel-scroll { flex: 1; overflow-y: auto; padding: 0 var(--gutter); }
 
 .fv-empty {
-  margin: 10px 2px;
+  margin: var(--sp-2h) var(--sp-half);
   font-size: var(--fs-note);
   line-height: 1.55;
   color: var(--muted);
@@ -281,13 +285,13 @@ input:focus-visible {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: 2px 0 2px 13px;
-  margin-left: 11px;
+  padding: var(--sp-half) 0 var(--sp-half) var(--sp-3);
+  margin-left: var(--sp-3);
   border-left: 2px dashed var(--line-soft);
 }
 .fv-mode {
   width: auto;
-  padding: 2px 6px;
+  padding: var(--sp-half) var(--sp-1h);
   font-size: var(--fs-caption);
   border-radius: var(--radius-control);
 }
@@ -300,13 +304,13 @@ input:focus-visible {
  */
 .fv-stop-row {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
+  grid-template-columns: var(--icon-btn) minmax(0, 1fr) auto;
   grid-template-areas:
     'idx name actions'
     'idx date date';
   align-items: center;
   gap: var(--sp-1) var(--sp-2);
-  padding: 6px;
+  padding: var(--sp-1h);
 }
 
 .fv-stop-index {
@@ -314,7 +318,7 @@ input:focus-visible {
   align-self: start;
   display: grid;
   place-items: center;
-  width: 22px; height: 22px;
+  width: var(--icon-btn); height: var(--icon-btn);
   font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
   background: var(--fill-4);
@@ -343,7 +347,7 @@ input:focus-visible {
   grid-area: date;
   justify-self: start;
   width: auto;
-  padding: 2px 6px;
+  padding: var(--sp-half) var(--sp-1h);
   font-size: var(--fs-caption);
   color: var(--muted);
   background: transparent;
@@ -354,7 +358,7 @@ input:focus-visible {
 
 .fv-stop-actions { grid-area: actions; align-self: start; display: flex; gap: var(--sp-half); }
 .fv-stop-actions button {
-  width: 22px; height: 22px;
+  width: var(--icon-btn); height: var(--icon-btn);
   display: grid;
   place-items: center;
   font-size: var(--fs-control-sm);
@@ -369,15 +373,26 @@ input:focus-visible {
 .fv-stop-actions button:disabled { opacity: 0.3; cursor: default; }
 .fv-stop-actions .fv-grip { cursor: grab; touch-action: none; }
 .fv-stop-actions .fv-grip:active { cursor: grabbing; }
-.fv-stop.is-dragging { background: var(--panel-solid); box-shadow: 0 0 0 1px var(--border); position: relative; z-index: 1; }
+.fv-stop.is-dragging {
+  position: relative;
+  z-index: 1;
+  background: var(--panel-solid);
+  box-shadow: 0 0 0 1px var(--border);
+}
+/* Reorder shuffle is dnd-kit's inline transition; honour reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .fv-stop { transition: none !important; }
+  .fv-search-spinner { animation-duration: 2.4s; }
+}
 .fv-stop-edit {
   grid-area: name;
   min-width: 0;
   width: 100%;
-  padding: 2px 6px;
+  padding: var(--sp-half) var(--sp-1h);
   font-size: var(--fs-body);
 }
-.fv-remove:hover:not(:disabled) { color: var(--danger) !important; }
+.fv-stop-actions .fv-remove:hover:not(:disabled),
+.fv-trip-actions .fv-remove:hover:not(:disabled) { color: var(--danger); }
 
 /* ------------------------------------------------------------- settings -- */
 
@@ -526,6 +541,16 @@ input[type='range'] { width: 100%; accent-color: var(--accent); }
 
   .fv-bar { position: relative; inset: auto; left: 0; order: 2; }
   .fv-boot { left: 50%; top: 22vh; }
+
+  /*
+   * The panel is a fixed-height flex column, so the settings block pinned to
+   * its foot left the stop list about 15 px at 390 wide. Below the tablet
+   * breakpoint the whole panel scrolls as one column instead; the list takes
+   * its natural height and settings follow it.
+   */
+  .fv-panel { overflow-y: auto; max-height: 60vh; }
+  .fv-panel-scroll { flex: none; overflow: visible; }
+  .fv-head p { display: none; }
   .maplibregl-ctrl-bottom-left { left: 0; }
   .maplibregl-ctrl-bottom-right,
   .maplibregl-ctrl-bottom-left { bottom: 0; }
