@@ -22,7 +22,6 @@ import type { FeatureCollection } from 'geojson';
 
 import {
   ARRIVAL_RING_MS,
-  LAYER_ARRIVAL_RING_CASING,
   ARRIVAL_RING_RADIUS,
   ARRIVAL_RING_SCALE,
   ARRIVAL_RING_WIDTH,
@@ -724,16 +723,16 @@ function ageScene(tl: Timeline, timeMs: number): SceneState {
   };
 }
 
-test('the ring has a dark casing layer beneath it, fading with it', () => {
+test('the ring is one hollow outline layer: no casing, no glow, no fill', () => {
   const map = new FakeMap();
   new RouteLayers(map.asMap(), THEMES.satellite).install();
-  const order = [...map.layers.keys()];
-  assert.ok(order.indexOf(LAYER_ARRIVAL_RING_CASING) < order.indexOf('fv-arrival-ring'));
+  const ids = [...map.layers.keys()].filter((id) => id.startsWith('fv-arrival-ring'));
+  assert.deepEqual(ids, ['fv-arrival-ring']);
+  assert.equal(map.layers.get('fv-arrival-ring')!.paint['circle-opacity'], 0);
   const ring = ringAt(
     { stops: STOPS, segment: { kind: 'dwell', stopIndex: 1, durationMs: 1200 }, segmentT: 0.3 },
   )!;
-  assert.ok(ring.casingWidth > ring.width);
-  assert.ok(ring.casingOpacity > 0 && ring.casingOpacity < 1);
+  assert.ok(!('casingWidth' in ring) && !('glowWidth' in ring));
 });
 
 test('ring and dots are the same fraction of height at 720p, 1080p, 4K and 9:16', () => {

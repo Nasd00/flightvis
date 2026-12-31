@@ -39,10 +39,8 @@ export const MARKER = {
   stroke: 2.5 / REF_H,
   /** Arrival ring at scale 1: the active dot's outer edge (radius + stroke). */
   ringStart: 9.5 / REF_H,
-  /** FV-30: 2.4x of 2.5 so the ring reads as a glowing band. */
-  ringWidth: 6 / REF_H,
-  /** Dark casing added to each side of the ring so it reads on light basemaps. */
-  ringCasing: 1.5 / REF_H,
+  /** FV-33: a thick bright outline band (was 6 in FV-30). */
+  ringWidth: 10 / REF_H,
 } as const;
 
 /** A marker fraction in canvas pixels, to 0.01 px so equal heights agree bit for bit. */
