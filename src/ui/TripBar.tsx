@@ -28,6 +28,7 @@ import {
   useHistoryStore,
 } from '../store/history';
 import { redo, undo } from '../store/trip';
+import { copyShareLink } from '../share/link';
 import { countRender } from './renderLog';
 
 function UndoPair() {
@@ -82,6 +83,15 @@ export function TripBar() {
     setDraft(name);
   }
 
+  // FV-24: the open trip as a link. The label confirms the copy until the
+  // pointer or focus leaves — a state change, not a timer.
+  const [shared, setShared] = useState(false);
+  const share = async (): Promise<void> => {
+    const { url, copied } = await copyShareLink();
+    if (copied) setShared(true);
+    else globalThis.prompt?.('Copy this link to share the trip', url);
+  };
+
   const commitName = (): void => {
     if (activeId && draft.trim() !== '' && draft !== name) void renameTrip(activeId, draft);
     else setDraft(name);
@@ -127,6 +137,18 @@ export function TripBar() {
           title="Start a new, empty trip"
         >
           New
+        </button>
+
+        <button
+          type="button"
+          disabled={!ready}
+          onClick={() => void share()}
+          onBlur={() => setShared(false)}
+          onMouseLeave={() => setShared(false)}
+          title="Copy a link that opens this trip — it lives entirely in the URL, nothing is uploaded"
+          aria-live="polite"
+        >
+          {shared ? 'Copied' : 'Share'}
         </button>
 
         <button
