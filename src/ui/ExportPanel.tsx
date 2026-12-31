@@ -24,6 +24,7 @@ import {
   type QualityId,
 } from '../anim/mux';
 import { useTimeline } from '../store/derived';
+import { ExportDialog } from './ExportDialog';
 import { countRender } from './renderLog';
 
 export function ExportPanel() {
@@ -68,76 +69,79 @@ export function ExportPanel() {
   );
 
   return (
-    <fieldset className="fv-group fv-export" disabled={exporting}>
-      <legend>Output</legend>
+    <>
+    <ExportDialog />
+      <fieldset className="fv-group fv-export" disabled={exporting}>
+        <legend>Output</legend>
 
-      <div className="fv-row">
-        <label className="fv-field">
-          <span>Frame</span>
-          <select value={aspect} onChange={(e) => setAspect(e.target.value as AspectId)}>
-            {ASPECTS.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="fv-row">
+          <label className="fv-field">
+            <span>Frame</span>
+            <select value={aspect} onChange={(e) => setAspect(e.target.value as AspectId)}>
+              {ASPECTS.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+          </label>
 
-        <label className="fv-field">
-          <span>Resolution</span>
-          <select
-            value={resolution}
-            onChange={(e) => setResolution(e.target.value as ResolutionId)}
-          >
-            {RESOLUTIONS.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+          <label className="fv-field">
+            <span>Resolution</span>
+            <select
+              value={resolution}
+              onChange={(e) => setResolution(e.target.value as ResolutionId)}
+            >
+              {RESOLUTIONS.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
 
-      <div className="fv-row">
-        <label className="fv-field">
-          <span>Frame rate</span>
-          <select value={fps} onChange={(e) => setFps(Number(e.target.value))}>
-            {EXPORT_FPS_OPTIONS.map((f) => (
-              <option key={f} value={f}>
-                {f} fps
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="fv-row">
+          <label className="fv-field">
+            <span>Frame rate</span>
+            <select value={fps} onChange={(e) => setFps(Number(e.target.value))}>
+              {EXPORT_FPS_OPTIONS.map((f) => (
+                <option key={f} value={f}>
+                  {f} fps
+                </option>
+              ))}
+            </select>
+          </label>
 
-        <label className="fv-check fv-export-guide">
-          <input
-            type="checkbox"
-            checked={showSafeArea}
-            onChange={(e) => setShowSafeArea(e.target.checked)}
-          />
-          <span>Safe-area guide</span>
-        </label>
-      </div>
+          <label className="fv-check fv-export-guide">
+            <input
+              type="checkbox"
+              checked={showSafeArea}
+              onChange={(e) => setShowSafeArea(e.target.checked)}
+            />
+            <span>Safe-area guide</span>
+          </label>
+        </div>
 
-      <div className="fv-row">
-        <label className="fv-field">
-          <span>Quality</span>
-          <select value={quality} onChange={(e) => setQuality(e.target.value as QualityId)}>
-            {QUALITY_PRESETS.map((q) => (
-              <option key={q.id} value={q.id}>
-                {q.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+        <div className="fv-row">
+          <label className="fv-field">
+            <span>Quality</span>
+            <select value={quality} onChange={(e) => setQuality(e.target.value as QualityId)}>
+              {QUALITY_PRESETS.map((q) => (
+                <option key={q.id} value={q.id}>
+                  {q.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
 
-      <p className="fv-summary" aria-live="polite">
-        {size.width} × {size.height} px · {fps} fps ·{' '}
-        {codecLabel ?? 'no encoder available at this size'}
-        {durationSec > 0 && codecLabel ? ` · about ${formatBytes(estimate)}` : ''}
-      </p>
-    </fieldset>
+        <p className="fv-summary" aria-live="polite">
+          {size.width} × {size.height} px · {fps} fps ·{' '}
+          {codecLabel ?? 'no encoder available at this size'}
+          {durationSec > 0 && codecLabel ? ` · about ${formatBytes(estimate)}` : ''}
+        </p>
+      </fieldset>
+    </>
   );
 }

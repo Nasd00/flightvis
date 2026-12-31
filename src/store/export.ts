@@ -14,6 +14,7 @@ import {
   downloadBlob,
   exportVideo,
   outputSizeFor,
+  type ProgressInfo,
   type AspectId,
   type ResolutionId,
 } from '../anim/export';
@@ -25,7 +26,23 @@ import { getTimeline } from './derived';
 export const EXPORT_FPS = 60;
 export const EXPORT_FPS_OPTIONS = [24, 30, 60];
 
+/** What the export dialog shows. `idle` means no dialog. */
+export type ExportPhase = 'idle' | 'running' | 'cancelling' | 'done' | 'error';
+
+/** A finished export, held until the user saves or dismisses it (FV-17). */
+export interface ExportOutcome {
+  blob: Blob;
+  filename: string;
+  frames: number;
+  width: number;
+  height: number;
+  warning?: string;
+}
+
 export interface ExportState {
+  phase: ExportPhase;
+  progress: ProgressInfo | null;
+  outcome: ExportOutcome | null;
   /** Percent complete, or null when no export is running. */
   pct: number | null;
   /** Export frame rate. Independent of the preview rate. */
@@ -47,6 +64,9 @@ export interface ExportState {
 }
 
 export const useExportStore = create<ExportState>()((set) => ({
+  phase: 'idle',
+  progress: null,
+  outcome: null,
   pct: null,
   fps: EXPORT_FPS,
   notice: null,
@@ -90,8 +110,33 @@ export function exportNoticeFor(error: unknown): string {
 let abort: AbortController | null = null;
 
 export function cancelExport(): void {
-  abort?.abort();
+  if (!abort) return;
+  useExportStore.setState({ phase: 'cancelling' });
+  abort.abort();
 }
+
+/** Close the dialog after a result or an error, dropping the held file. */
+export function dismissExport(): void {
+  if (useExportStore.getState().pct !== null) return;
+  useExportStore.setState({ phase: 'idle', outcome: null, progress: null });
+}
+
+/** Save the held result. The file is offered, not dropped in Downloads. */
+export function saveExport(): void {
+  const { outcome } = useExportStore.getState();
+  if (outcome) downloadBlob(outcome.blob, outcome.filename);
+}
+
+/**
+ * The dialog registers a canvas painter here; the export calls it with the
+ * composite canvas every few frames. A DOM copy for the user's eyes only —
+ * the encoder reads the composite canvas itself, never anything in the DOM.
+ */
+let previewSink: ((canvas: HTMLCanvasElement) => void) | null = null;
+export function setExportPreviewSink(sink: typeof previewSink): void {
+  previewSink = sink;
+}
+const PREVIEW_EVERY_FRAMES = 6;
 
 export async function runExport(): Promise<void> {
   const map = getMap();
@@ -106,6 +151,7 @@ export async function runExport(): Promise<void> {
   usePlaybackStore.getState().setPlaying(false);
   setPct(0);
   setNotice(null);
+  useExportStore.setState({ phase: 'running', progress: null, outcome: null });
 
   try {
     const state = useExportStore.getState();
@@ -116,22 +162,34 @@ export async function runExport(): Promise<void> {
       height: size.height,
       quality: state.quality,
       signal: controller.signal,
-      onProgress: (f) => setPct(Math.round(f * 100)),
+      onProgress: (f, info) => {
+        setPct(Math.round(f * 100));
+        useExportStore.setState({ progress: info });
+      },
+      onFrameRendered: (i, canvas) => {
+        if (i % PREVIEW_EVERY_FRAMES === 0) previewSink?.(canvas);
+      },
       // The MediaRecorder fallback cannot stamp a frame with its timeline
       // position, so say so before the user waits out the whole export.
       onWarning: (message) => setNotice(message),
     });
-    downloadBlob(result.blob, `flightvis-trip-${result.width}x${result.height}.${result.extension}`);
-    setNotice(
-      [
-        `Saved ${result.frames} frames at ${result.width}x${result.height} to your downloads.`,
-        result.warning,
-      ]
-        .filter(Boolean)
-        .join(' '),
-    );
+    // Held for the dialog to offer; nothing lands in Downloads unasked.
+    useExportStore.setState({
+      phase: 'done',
+      outcome: {
+        blob: result.blob,
+        filename: `flightvis-trip-${result.width}x${result.height}.${result.extension}`,
+        frames: result.frames,
+        width: result.width,
+        height: result.height,
+        warning: result.warning,
+      },
+    });
   } catch (e) {
+    const cancelled = e instanceof DOMException && e.name === 'AbortError';
     setNotice(exportNoticeFor(e));
+    // A cancel closes the dialog; a failure keeps it open to say why.
+    useExportStore.setState({ phase: cancelled ? 'idle' : 'error' });
   } finally {
     setPct(null);
     abort = null;
