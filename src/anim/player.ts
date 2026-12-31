@@ -16,6 +16,59 @@ export interface PlayerCallbacks {
   onEnd?: () => void;
 }
 
+export const PREVIEW_FPS = 24;
+export const MIN_PREVIEW_FPS = 5;
+export const MAX_PREVIEW_FPS = 60;
+
+/** Out-of-range or non-finite rates fall back rather than stall the loop. */
+export function clampPreviewFps(fps: number): number {
+  if (!Number.isFinite(fps)) return PREVIEW_FPS;
+  return Math.min(Math.max(Math.round(fps), MIN_PREVIEW_FPS), MAX_PREVIEW_FPS);
+}
+
+/** Half a 120 Hz vsync: rAF ticks land on display refreshes, so a deadline is
+ *  honoured when the tick is within this of it rather than a whole refresh late. */
+const PACE_SLACK_MS = 4;
+
+/**
+ * Decides which animation-frame ticks the preview actually renders.
+ *
+ * Deadlines advance by a fixed interval instead of being reset to "now", so the
+ * long-run rate is the target even when the display refresh does not divide
+ * evenly (24 on a 60 Hz panel alternates two and three refreshes). This only
+ * chooses *which* t values get sampled; the timeline position is advanced by
+ * the caller from the wall clock on every tick, so playback speed is untouched.
+ */
+export class FramePacer {
+  private intervalMs: number;
+  private deadline = 0;
+
+  constructor(fps: number) {
+    this.intervalMs = 1000 / clampPreviewFps(fps);
+  }
+
+  setFps(fps: number): void {
+    this.intervalMs = 1000 / clampPreviewFps(fps);
+  }
+
+  /** Forget the schedule so the next tick renders immediately. */
+  reset(): void {
+    this.deadline = 0;
+  }
+
+  shouldRender(now: number): boolean {
+    if (this.deadline === 0 || now >= this.deadline - PACE_SLACK_MS) {
+      // After a long stall, do not queue a burst of catch-up renders.
+      this.deadline =
+        this.deadline === 0 || now - this.deadline > this.intervalMs
+          ? now + this.intervalMs
+          : this.deadline + this.intervalMs;
+      return true;
+    }
+    return false;
+  }
+}
+
 export class Player {
   private map: MLMap;
   private layers: RouteLayers;
@@ -28,6 +81,7 @@ export class Player {
   private timeMs = 0;
   private playing = false;
   private speed = 1;
+  private pacer = new FramePacer(PREVIEW_FPS);
 
   private callbacks: PlayerCallbacks;
 
@@ -56,6 +110,11 @@ export class Player {
 
   setSpeed(speed: number): void {
     this.speed = speed;
+  }
+
+  /** Preview sampling rate. Export has its own rate and never reads this. */
+  setPreviewFps(fps: number): void {
+    this.pacer.setFps(fps);
   }
 
   get isPlaying(): boolean {
@@ -160,6 +219,7 @@ export class Player {
 
     this.playing = true;
     this.lastTickAt = performance.now();
+    this.pacer.reset();
     const tick = (now: number) => {
       if (!this.playing || !this.timeline) return;
       const dt = (now - this.lastTickAt) * this.speed;
@@ -174,7 +234,8 @@ export class Player {
         return;
       }
 
-      this.applyFrame(this.timeMs);
+      // Time advanced above regardless; only the sampling is throttled.
+      if (this.pacer.shouldRender(now)) this.applyFrame(this.timeMs);
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
