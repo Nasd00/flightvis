@@ -10,6 +10,8 @@ project. That means every entry states what to touch, what not to touch, and
 how the work is proven done — rather than assuming a conversation happened.
 """
 
+import re
+
 REPO = "Nasd00/flightvis"
 
 AGENTS = {
@@ -325,7 +327,7 @@ the Washington D.C. marker.
 """),
 
     issue("FV-09", "Toggle for the upcoming-route dotted line, default off",
-          "M1 Motion feel", "A", "P2", extra_labels=["from-user-feedback"], blocked_by=["FV-03"], body="""
+          "M1 Motion feel", "A", "P2", extra_labels=["from-user-feedback"], blocked_by=["FV-03", "FV-07"], body="""
 **Objective** — We draw a dashed preview of the not-yet-travelled route. The
 reference does not. Make it opt-in.
 
@@ -404,7 +406,7 @@ departure.
 """),
 
     issue("FV-12", "Place labels: pills with country flags",
-          "M2 Visual parity", "A", "P1", blocked_by=["FV-03"], body="""
+          "M2 Visual parity", "A", "P1", blocked_by=["FV-03", "FV-08"], body="""
 **Objective** — Replace plain halo text with the reference's pill labels.
 
 **Reference behaviour** — translucent rounded pill, country flag emoji, bold
@@ -449,7 +451,7 @@ frames show the trail terminating at an empty tip.
 """),
 
     issue("FV-14", "Settings panel",
-          "M2 Visual parity", "C", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-02"], body="""
+          "M2 Visual parity", "C", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-02", "FV-06", "FV-07", "FV-09"], body="""
 **Objective** — Give the new options a home. Several issues add settings that
 currently have nowhere to live.
 
@@ -476,7 +478,7 @@ the thickness", plus a toggle for the dotted upcoming-route line.
     # ---------------------------------------------------------------- M3 --
 
     issue("FV-15", "Aspect ratio and resolution presets",
-          "M3 Output", "B", "P0", blocked_by=["FV-04"], body="""
+          "M3 Output", "B", "P0", blocked_by=["FV-04", "FV-06"], body="""
 **Objective** — Output is currently whatever size the window happens to be —
 one captured file measured 4096×2497. For a tool whose purpose is shareable
 clips, and whose dominant format is vertical, this is the biggest product gap
@@ -493,7 +495,7 @@ on the board.
 - The editor shows the active frame outline.
 - A 9:16 1080×1920 export at 60fps completes and plays correctly on a phone.
 
-**Touches** — `src/anim/export.ts`, `src/anim/camera.ts`, `src/store/export.ts`, `src/ui/SettingsPanel.tsx`
+**Touches** — `src/anim/export.ts`, `src/anim/camera.ts`, `src/store/export.ts`, `src/ui/ExportPanel.tsx` (new)
 """),
 
     issue("FV-16", "MP4 output and quality presets",
@@ -514,7 +516,7 @@ on the board.
 """),
 
     issue("FV-17", "Export progress, ETA and cancellation",
-          "M3 Output", "A", "P2", blocked_by=["FV-15"], body="""
+          "M3 Output", "B", "P2", blocked_by=["FV-15", "FV-16"], body="""
 **Objective** — Export takes roughly 8× the clip length. That is tolerable if
 the UI is honest about it and useless if it is not.
 
@@ -554,7 +556,7 @@ people return to.
 """),
 
     issue("FV-19", "Drag-to-reorder and inline editing",
-          "M4 Editor", "C", "P2", blocked_by=["FV-02"], body="""
+          "M4 Editor", "C", "P2", blocked_by=["FV-02", "FV-18"], body="""
 **Objective** — Reordering via arrow buttons is slow past about ten stops.
 
 **Scope**
@@ -594,7 +596,7 @@ heavy parser. Raise a follow-up if it turns out to be wanted.
 """),
 
     issue("FV-21", "Search upgrade",
-          "M4 Editor", "A", "P2", blocked_by=["FV-02"], body="""
+          "M4 Editor", "C", "P2", blocked_by=["FV-02"], body="""
 **Objective** — Search works but is bare.
 
 **Scope**
@@ -661,7 +663,7 @@ imagery.
 """),
 
     issue("FV-24", "Shareable trip links",
-          "M5 Beyond", "C", "P3", blocked_by=["FV-18"], body="""
+          "M5 Beyond", "C", "P3", blocked_by=["FV-18", "FV-19"], body="""
 **Objective** — Something mult.dev structurally cannot do: share a trip with no
 account and no backend.
 
@@ -679,7 +681,7 @@ account and no backend.
 """),
 
     issue("FV-25", "Intro sequence and country titles",
-          "M5 Beyond", "C", "P3", blocked_by=["FV-10"], body="""
+          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15"], body="""
 **Objective** — The reference opens with a globe-to-first-stop descent and
 announces each new country. We have an unstyled zoom and no titles.
 
@@ -715,7 +717,55 @@ def validate():
             assert dep in known, f"{i['fv']}: unknown dependency {dep}"
         for lbl in i["labels"]:
             assert lbl in label_names, f"{i['fv']}: unknown label {lbl}"
+
+    collisions = concurrent_write_collisions()
+    assert not collisions, (
+        "two issues scheduled in the same wave write the same file:\n  "
+        + "\n  ".join(f"{a} <-> {b}: {', '.join(sorted(f))}" for a, b, f in collisions)
+        + "\nAdd a blocked_by edge to serialise them, or move one of them to its "
+          "own file. Agent lanes do not prevent this on their own."
+    )
     return len(ISSUES)
+
+
+def touches(spec):
+    """Files an issue declares it will write, parsed from its own body."""
+    m = re.search(r"\*\*Touches\*\* — (.+)", spec["body"])
+    return {p.strip() for p in re.findall(r"`([^`]+)`", m.group(1))} if m else set()
+
+
+def waves():
+    """Issues grouped into the waves the dependency graph actually allows."""
+    pending = {i["fv"]: set(i["blocked_by"]) for i in ISSUES}
+    done, out = set(), []
+    while len(done) < len(pending):
+        ready = sorted(k for k, d in pending.items() if k not in done and d <= done)
+        assert ready, f"dependency cycle among {sorted(set(pending) - done)}"
+        out.append(ready)
+        done |= set(ready)
+    return out
+
+
+def concurrent_write_collisions():
+    """
+    The invariant that actually prevents merge conflicts.
+
+    Agent lanes assign primary responsibility and drive the review rotation,
+    but they are too coarse to prevent conflicts on their own: a third of this
+    board legitimately spans a layer boundary, because a feature needs both its
+    renderer and its store slice. What matters is narrower — no two issues that
+    can run at the same time may write the same file. Anything that would is
+    either serialised with a blocked_by edge or split onto its own file.
+    """
+    by_fv = {i["fv"]: touches(i) for i in ISSUES}
+    hits = []
+    for wave in waves():
+        for n, a in enumerate(wave):
+            for b in wave[n + 1:]:
+                shared = by_fv[a] & by_fv[b]
+                if shared:
+                    hits.append((a, b, shared))
+    return hits
 
 
 if __name__ == "__main__":
