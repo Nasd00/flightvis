@@ -5,17 +5,24 @@
  * that a scrubbed preview, a 30 fps playback and a 60 fps export all produce the
  * same camera at the same instant. Smoothness comes from the underlying
  * quantities already being continuous in `t`, not from frame-to-frame damping.
+ *
+ * Orientation is north-up by default. That is measured, not assumed: in the
+ * reference footage east is right and north is up for the entire video, and all
+ * of its 3D feel comes from pitch (see `docs/SPEC.md` §1). Bearing therefore
+ * holds at 0 unless the viewer explicitly asks for another mode, and no mode
+ * rotates while the camera is resting at a stop.
  */
 
 import { bearing, bearingDelta, type LngLat } from '../geo/greatCircle';
 import type { FrameState, Timeline } from './timeline';
 
-export type CameraMode = 'follow' | 'overview' | 'orbit';
+export type CameraMode = 'follow' | 'heading' | 'overview' | 'orbit';
 
 export const CAMERA_MODES: Array<{ id: CameraMode; label: string; hint: string }> = [
-  { id: 'follow', label: 'Follow', hint: 'Chase the vehicle, heading up' },
-  { id: 'overview', label: 'Overview', hint: 'Hold the whole route in frame' },
-  { id: 'orbit', label: 'Orbit', hint: 'Follow while slowly rotating' },
+  { id: 'follow', label: 'Follow', hint: 'Chase the vehicle, north-up' },
+  { id: 'heading', label: 'Heading', hint: 'Chase the vehicle, turning once per leg to face the route' },
+  { id: 'overview', label: 'Overview', hint: 'Hold the whole route in frame, north-up' },
+  { id: 'orbit', label: 'Orbit', hint: 'Chase the vehicle, rotating while in flight only' },
 ];
 
 export interface CameraOptions {
@@ -51,6 +58,20 @@ export interface OverviewFrame {
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /**
+ * Fraction of a leg spent turning towards that leg's bearing in `heading` mode.
+ *
+ * Fixed by `docs/SPEC.md` §4: the turn happens while the camera is pulling back
+ * at the start of the leg, and the remaining 80% of the leg holds steady.
+ */
+const HEADING_EASE_FRACTION = 0.2;
+
+/** Smoothstep, the same curve `timeline.ts` uses, so turns start and stop softly. */
+function smoothstep(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
+/**
  * Zoom at which a leg of `km` roughly fills the viewport.
  *
  * Empirical: the globe spans ~40,000 km at zoom 0, and each zoom step halves the
@@ -67,26 +88,60 @@ function restZoom(cruise: number): number {
 }
 
 /**
- * Bearing for a frame, continuous across the dwell between two legs.
+ * The one bearing a leg is viewed from: its initial great-circle course.
  *
- * During a dwell the camera rotates from the inbound heading to the outbound
- * one, so legs never snap round at a stop.
+ * One value for the whole leg, not the live course. A great-circle course turns
+ * continuously along the way — Tokyo->Paris swings roughly 335°->250° — so
+ * tracking it rotates the camera throughout the flight, which is the roughness
+ * the product owner reported. This matches the heading `timeline.ts` holds
+ * during a dwell, so the two never disagree at a stop.
  */
-function bearingFor(timeline: Timeline, frame: FrameState): number {
-  const { legs } = timeline;
+function legBearing(timeline: Timeline, legIndex: number): number {
+  const leg = timeline.legs[legIndex];
+  return leg ? bearing(leg.from.coord, leg.to.coord) : 0;
+}
 
-  if (frame.segment.kind === 'travel') return frame.heading;
+/**
+ * Bearing in `heading` mode: one constant value per leg, eased in over the
+ * leg's opening and then held, and frozen outright through every dwell.
+ *
+ * Continuity at a stop falls out of the construction rather than being patched
+ * in afterwards: a leg ends on its own bearing, the dwell that follows holds
+ * the inbound leg's bearing, and the next leg eases away from that same value.
+ */
+function headingBearing(timeline: Timeline, frame: FrameState): number {
+  if (frame.segment.kind === 'dwell') {
+    // Hold the bearing we arrived on. The first stop has no inbound leg, so it
+    // sits north-up and the first leg turns away from north.
+    const inbound = frame.segment.stopIndex - 1;
+    return inbound >= 0 ? legBearing(timeline, inbound) : 0;
+  }
 
-  const stopIndex = frame.segment.stopIndex;
-  const inbound = legs[stopIndex - 1];
-  const outbound = legs[stopIndex];
+  const legIndex = frame.segment.legIndex;
+  const target = legBearing(timeline, legIndex);
+  const held = legIndex > 0 ? legBearing(timeline, legIndex - 1) : 0;
+  const turn = smoothstep(frame.segmentT / HEADING_EASE_FRACTION);
+  return held + bearingDelta(held, target) * turn;
+}
 
-  const from = inbound ? bearing(inbound.from.coord, inbound.to.coord) : null;
-  const to = outbound ? bearing(outbound.from.coord, outbound.to.coord) : null;
-
-  if (from === null) return to ?? 0;
-  if (to === null) return from;
-  return from + bearingDelta(from, to) * frame.segmentT;
+/**
+ * Fraction of the trip's *flying* time elapsed, ignoring time spent at stops.
+ *
+ * Orbit mode rotates on this rather than on wall-clock position in the
+ * timeline, which is what stops it spinning while the camera rests at a stop.
+ * It is continuous across every boundary: a dwell contributes nothing, so the
+ * value a leg ends on is the value the next leg starts from.
+ */
+function travelProgress(timeline: Timeline, frame: FrameState): number {
+  let total = 0;
+  let done = 0;
+  for (const seg of timeline.segments) {
+    if (seg.kind !== 'travel') continue;
+    total += seg.durationMs;
+    if (seg.startMs < frame.segment.startMs) done += seg.durationMs;
+    else if (seg.startMs === frame.segment.startMs) done += seg.durationMs * frame.segmentT;
+  }
+  return total > 0 ? done / total : 0;
 }
 
 /**
@@ -119,7 +174,8 @@ export function computeCamera(
   const base: CameraPose = {
     center: frame.position,
     zoom: zoomFor(timeline, frame),
-    bearing: bearingFor(timeline, frame),
+    // North-up everywhere but `heading` mode; `orbit` adds its own turn below.
+    bearing: options.mode === 'heading' ? headingBearing(timeline, frame) : 0,
     pitch: options.pitch,
   };
 
@@ -127,18 +183,18 @@ export function computeCamera(
     return {
       center: overview.center,
       zoom: overview.zoom,
-      // A slow drift keeps an otherwise static shot alive.
-      bearing: (frame.timeMs / timeline.totalMs) * 12,
+      bearing: 0,
       pitch: Math.min(options.pitch, 20),
     };
   }
 
   if (options.mode === 'orbit') {
-    const turns = (frame.timeMs / Math.max(timeline.totalMs, 1)) * 360;
+    const turns = travelProgress(timeline, frame) * 360;
     return { ...base, bearing: base.bearing + turns, zoom: base.zoom - 0.3 };
   }
 
-  // Intro: rise from a wide globe into the first stop.
+  // Intro: rise from a wide globe into the first stop. Zoom and pitch only —
+  // the bearing we start on is the bearing the first leg departs on.
   const first = timeline.segments[0];
   if (
     options.startingZoomIn &&
@@ -150,7 +206,9 @@ export function computeCamera(
     return { ...base, zoom: wide + (base.zoom - wide) * t, pitch: options.pitch * t };
   }
 
-  // Outro: pull back to the whole route once the last stop is reached.
+  // Outro: pull back to the whole route once the last stop is reached. The
+  // bearing is deliberately left alone — unwinding it here would rotate the
+  // camera through the final dwell, which is exactly what FV-05 removes.
   const last = timeline.segments[timeline.segments.length - 1];
   if (
     options.endingZoomOut &&
@@ -160,12 +218,12 @@ export function computeCamera(
   ) {
     const t = frame.segmentT;
     return {
+      ...base,
       center: [
         base.center[0] + (overview.center[0] - base.center[0]) * t,
         base.center[1] + (overview.center[1] - base.center[1]) * t,
       ],
       zoom: base.zoom + (overview.zoom - base.zoom) * t,
-      bearing: base.bearing * (1 - t),
       pitch: options.pitch * (1 - t),
     };
   }
