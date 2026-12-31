@@ -1,0 +1,183 @@
+# FlightVis visual and motion spec
+
+Every value an issue needs and must not invent. Written before implementation
+so pass 1 builds to a spec instead of improvising, and pass 2 has something
+objective to diff against.
+
+Values are derived from measurements of `multidevsample.mp4` (27.712 s,
+1920×1080, 30 fps, 831 frames). Where a value is a judgement rather than a
+measurement it says so.
+
+**If you need a value that is not here, add it here in the same PR.** An
+ad-hoc value in a component is a pass-2 rejection.
+
+---
+
+## 1 · Verified findings from the reference
+
+These are measured, not assumed. They are load-bearing — several issues exist
+only because of them.
+
+### The camera is north-up for the entire video
+
+At t=20.2 s, Chesapeake Bay and the Delmarva Peninsula sit on the **right** of
+frame, and the University of Virginia is lower-left of Washington D.C. — that
+is south-west, correctly placed. East is right, so north is up.
+
+**mult.dev applies zero bearing rotation anywhere.** All of its 3D feel comes
+from pitch. Our camera rotates continuously during a leg (`bearingFor()`
+returns `frame.heading`, which on Tokyo→Paris swings roughly 335°→250°) and
+interpolates inbound→outbound bearing during a dwell, which is the "little
+orientation spin" on arrival. FV-05 fixes both.
+
+### Arcs are elevated in 3D, not draped on the ground
+
+The Washington D.C. ↔ University of Virginia arc is roughly 160 km, and it
+bows well above terrain before descending to meet the ground at each end. A
+ground-draped great circle at that distance would read as near-straight. This
+is not something MapLibre line layers do — FV-22 is a time-boxed spike on
+deck.gl `ArcLayer` or an equivalent.
+
+### Per-leg colour accumulates
+
+Saturated per-leg hues — blue, orange, green, pink, purple, yellow, cyan —
+cycle per leg and **persist** as the route is drawn, so the finished frame is
+multicoloured. Not one colour for the whole trip.
+
+### Other measured details
+
+- Place labels are translucent rounded pills: country flag emoji + bold white
+  text, with a white dot inside a thin ring as the marker.
+- The aircraft is a shaded 3D sprite, not a flat glyph.
+- Distance appears as `+229 km` / `+161 km` — light-weight white numerals with
+  a small `km` suffix.
+- Intro: a large 🇺🇸 with "United States" below it, centre-low.
+- A `MULT` watermark sits in the corner throughout.
+- Outro reads `9 PLACES · 14 FLIGHTS · 1 COUNTRY · 5 540 KM` with
+  space-grouped thousands, counting up. **We are not building this** — the
+  product owner declined it. Recorded only so nobody re-derives it as a gap.
+
+### Two export defects this spec exists to prevent
+
+Both were in our build and both were initially mis-reported as working.
+
+- **Duration.** A 9-second animation exported as a 103.8-second file, confirmed
+  by `ffprobe`. `captureStream(0)` + `requestFrame()` stamps frames with
+  wall-clock time. Verifying container, codec and frame count is not enough —
+  **check duration**.
+- **Missing vehicle.** The plane was a `maplibregl.Marker`, which is a DOM
+  element, and `canvas.captureStream()` captures only the WebGL canvas. A
+  mid-flight export frame showed the trail ending at a blank tip.
+
+---
+
+## 2 · Overlay typography
+
+| Role | Treatment | Used by |
+|---|---|---|
+| Place name | Semibold 600, white, 1 px dark shadow at 35% | FV-12 |
+| Country title | Medium 500, ~2× place-name size, flag at cap height | FV-25 |
+| Distance readout | Light 300, 85% white, unit suffix at 45% of numeral size | FV-11 |
+| Panel / editor | Existing `styles.css` scale | FV-14, FV-19 |
+
+**All overlay sizes are expressed as a fraction of output height, not pixels.**
+This is non-negotiable — the same spec has to hold at 720p and 4K, and at 9:16
+as well as 16:9. Express as e.g. `0.034 * outputHeight`.
+
+Numerals are tabular with tight tracking (−0.02 em). Thousands are
+space-grouped (`5 540`), matching the reference.
+
+---
+
+## 3 · Route palette
+
+Seven hues, cycled per leg, sampled from the reference:
+
+| | Hex |
+|---|---|
+| 1 | `#4A9EFF` |
+| 2 | `#FF9F45` |
+| 3 | `#3ECF8E` |
+| 4 | `#F2617A` |
+| 5 | `#B38CF5` |
+| 6 | `#FFD84A` |
+| 7 | `#43CFD6` |
+
+**Treat this as a draft.** FV-07's owner must load the `dataviz` skill and
+validate the final set for adjacent-hue separation and legibility against
+satellite, dark-gray and light-gray grounds before locking it in. Once locked,
+it is fixed for every other issue.
+
+Colour is carried in GeoJSON feature properties and read with `['get','color']`
+expressions (see A4 in `CLAUDE.md`), never as a per-layer paint value.
+
+---
+
+## 4 · Motion
+
+| Element | Duration | Curve | Note |
+|---|---|---|---|
+| Label fade in/out | 280 ms | ease-out / ease-in | Never cross-fade two labels for the same stop |
+| Arrival ring | 520 ms | `cubic-bezier(.16,1,.3,1)` | Fires once on arrival; scale 1→2.2, opacity 1→0 |
+| Distance readout | 280 ms in, hold through dwell, 280 ms out | ease-out / ease-in | Appears **on arrival** |
+| Country title | 400 in / 900 hold / 500 out | ease-out / ease-in | Hold scales with total duration |
+
+Durations are in timeline milliseconds, resolved against timeline position —
+**not** CSS transitions and not wall-clock. See invariant 1 in `CLAUDE.md`.
+A 520 ms ring at 24 fps preview is 12.5 frames and at 60 fps export is 31.2
+frames; both must sample the same easing function at the same normalised
+progress.
+
+### Distance readout behaviour (FV-11)
+
+Corrected from an earlier draft — this is what the product owner asked for and
+what the reference does:
+
+- Appears **when a leg completes**, not counting up during flight.
+- Lower-centre of frame.
+- Whole kilometres, no decimals. Rough is fine; it is a visual effect.
+- Format `+229 km`, `km` suffix at 45% of the numeral size.
+- Holds through the dwell at that stop, then fades out as the next leg starts.
+
+### Camera (FV-05)
+
+- Default: `bearing = 0` for the entire animation. Pitch carries the
+  dimensionality.
+- Heading-follow stays available as a selectable mode, but reframed as **one
+  constant bearing per leg** — eased in over roughly the first 20% of the leg
+  while the camera pulls back, then held.
+- **No rotation during a dwell, in any mode.**
+- `zoomForDistance(km) = clamp(log2(50000/km) − 1.4, 0.9, 11)` — unchanged.
+
+### Framerates (FV-06)
+
+Preview 24 fps, export 60 fps, fully decoupled. Both sample the same pure
+timeline, so they must produce identical geometry at equal `t`.
+
+---
+
+## 5 · Editor surface
+
+- Keep the existing token set in `styles.css`; migrate to CSS custom properties
+  on `:root` during FV-02 so three agents extend one scale rather than three.
+- Spacing on a 4 px grid. Radii: 6 px controls, 10 px panels, 999 px pills.
+- Every control reachable and operable by keyboard. Drag-and-drop always has a
+  keyboard equivalent.
+- **The map is the product** — chrome stays quiet. New controls go into
+  existing groups before a new panel is invented.
+- Beware CSS specificity: `input[type='date']` is (0,1,1) and beats a
+  single-class rule like `.fv-date` at (0,1,0). This already cost one bug where
+  stop names were invisible.
+
+---
+
+## 6 · Geocoding notes
+
+Photon's `osm_value` is **unreliable for ranking** — Tokyo the city comes back
+as `place=province`, and Tokyo International Airport as `place=island`. Rank on
+Photon's normalised `type` field instead, as `src/geo/geocode.ts` already does.
+Request `&lang=en` for Latin names.
+
+Use a single font in `text-font`, not a stack: MapLibre comma-joins the array
+into one glyph URL, and `['Noto Sans Bold','Open Sans Bold','sans-serif']`
+returns a 2,725-byte stub where `['Open Sans Bold']` alone returns 80,025 bytes.

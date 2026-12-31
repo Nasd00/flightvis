@@ -1,0 +1,722 @@
+"""
+Issue definitions for the mult.dev parity programme.
+
+Kept as data rather than prose so the GitHub board and the plan cannot drift
+apart: `bootstrap_issues.py` is the only thing that writes to GitHub, and it
+reads exactly this file.
+
+Each issue is written to be executed by an agent with no prior context on the
+project. That means every entry states what to touch, what not to touch, and
+how the work is proven done — rather than assuming a conversation happened.
+"""
+
+REPO = "Nasd00/flightvis"
+
+AGENTS = {
+    "A": "agent-a-cartography",
+    "B": "agent-b-motion",
+    "C": "agent-c-shell",
+}
+
+LABELS = [
+    ("agent-a-cartography", "F5A524", "Owns map canvas: layers, sprites, colour, markers"),
+    ("agent-b-motion", "4CC2D9", "Owns time, camera, compositing, encoding"),
+    ("agent-c-shell", "A78BFA", "Owns store, editor UI, persistence, import, search"),
+    ("P0", "B60205", "Start first: on the critical path, or the top-reported defect"),
+    ("P1", "D93F0B", "Core to the milestone"),
+    ("P2", "FBCA04", "Wanted, not blocking"),
+    ("P3", "0E8A16", "Opportunistic"),
+    ("needs-ui-pass", "C5DEF5", "Requires a second polish pass by a different agent"),
+    ("no-ui-pass", "EEEEEE", "No meaningful surface; single pass only"),
+    ("spike", "5319E7", "Time-boxed investigation, outcome is a recommendation"),
+    ("from-user-feedback", "FF8DC7", "Raised directly by the product owner"),
+]
+
+MILESTONES = [
+    ("M0 Foundations", "Unblock parallel work. Exit: CI green, no cross-cutting component state, exported duration matches the timeline to within one frame."),
+    ("M1 Motion feel", "Fix what reads as rough today. Exit: camera holds a stable orientation, preview is smooth at 24fps, export is clean at 60fps, routes read clearly."),
+    ("M2 Visual parity", "Match the reference frame-for-frame. Exit: a FlightVis still and a reference still of the same route differ only by basemap vendor."),
+    ("M3 Output", "Make the file people actually post. Exit: exact-dimension 9:16 / 1:1 / 16:9 MP4 at 60fps."),
+    ("M4 Editor", "Make long trips pleasant to build. Exit: 40-stop trip can be assembled, reordered and corrected without friction."),
+    ("M5 Beyond", "Go past the reference. Exit: at least two capabilities mult.dev does not have."),
+]
+
+# --------------------------------------------------------------------------
+# Shared preamble. Prepended to every issue so a cold agent has the rules of
+# the road without needing to be briefed.
+# --------------------------------------------------------------------------
+
+PREAMBLE = """<!-- agent-context -->
+### Ground rules
+
+- **Read `CLAUDE.md` and `docs/SPEC.md` first.** `CLAUDE.md` carries the architecture, the hard invariants, your lane and the branching rules. `docs/SPEC.md` carries every design token, colour, type size and easing curve. Do not invent a value either of them already fixes — if you need one that is missing, add it to `docs/SPEC.md` in the same PR.
+- **Stay inside the files listed under _Touches_.** If the work genuinely needs a file outside that list, stop and say so on the issue rather than widening the diff — the file list is how three agents avoid conflicting.
+- **Every animation is a pure function of timeline position**, never of wall-clock time. No `setTimeout`, no CSS transitions, no `Date.now()` in anything that renders. Scrubbing backwards must reproduce playing forwards exactly.
+- **Preview and export must agree.** If your change renders, prove the exported frame at `t` matches the preview frame at `t`.
+- `npm run build`, `npm test` and `npm run lint` must pass before you hand off.
+
+---
+"""
+
+HANDOFF = """
+---
+### Handoff checklist
+
+- [ ] Every acceptance criterion demonstrably met, with evidence in the PR
+- [ ] `build`, `test`, `lint` green; new logic has tests
+- [ ] No regression on the 50-stop performance fixture
+- [ ] Before/after screenshots or a clip attached
+"""
+
+UI_PASS = """
+### UI/UX pass (second agent, different owner)
+
+- [ ] Matches the tokens, type scale and easing in `docs/SPEC.md` — no ad-hoc values
+- [ ] Frame-diffed against `multidevsample.mp4` at three timeline points
+- [ ] Checked in both themes and across all five basemaps
+- [ ] Keyboard path works; `prefers-reduced-motion` honoured
+- [ ] Checked at 390px wide and in 9:16 export framing
+"""
+
+
+def issue(fv, title, milestone, agent, priority, body, *,
+          blocked_by=(), ui_pass=True, extra_labels=()):
+    labels = [AGENTS[agent], priority]
+    labels.append("needs-ui-pass" if ui_pass else "no-ui-pass")
+    labels.extend(extra_labels)
+    return {
+        "fv": fv,
+        "title": f"{fv} · {title}",
+        "milestone": milestone,
+        "labels": labels,
+        "blocked_by": list(blocked_by),
+        "body": body.strip(),
+        "ui_pass": ui_pass,
+    }
+
+
+ISSUES = [
+
+    # ---------------------------------------------------------------- M0 --
+
+    issue("FV-01", "CI pipeline, branch protection and contribution conventions",
+          "M0 Foundations", "C", "P0", ui_pass=False, body="""
+**Objective** — Give three concurrent agents a safety net and a shared set of rules.
+
+The baseline commit already exists on `main`; this issue adds everything around it.
+
+**Scope**
+- `.github/workflows/ci.yml` running `npm run build`, `npm test`, `npm run lint` on push and PR.
+- Branch protection on `main`: CI required, no direct pushes.
+- `CONTRIBUTING.md` carrying the branch naming scheme, commit format, and the file-ownership matrix from the plan.
+- A `perf/50-stops.json` fixture every later issue measures against.
+
+**Acceptance criteria**
+- CI runs and passes on a throwaway PR, and blocks a failing one.
+- A direct push to `main` is rejected.
+- `CONTRIBUTING.md` states, per milestone, which agent owns which directory.
+- The 50-stop fixture loads in the app and is documented in `CONTRIBUTING.md`.
+
+**Touches** — `.github/`, `CONTRIBUTING.md`, `perf/`
+
+**Verify** — open a PR with a deliberately failing test and confirm CI blocks it.
+"""),
+
+    issue("FV-02", "Extract state into store slices and stop the 60fps React re-render",
+          "M0 Foundations", "C", "P0", ui_pass=False, blocked_by=["FV-01"], body="""
+**Objective** — Dissolve the god component. This is both the biggest performance
+win available and the single change that lets three agents work without
+colliding.
+
+**The bug to fix** — `App.tsx:95` does `onFrame: (f) => setFrame(f)`. The entire
+React tree, including `StopList` and every row, reconciles on every animation
+frame. This is the main cause of the laggy preview the product owner reported.
+
+**Scope**
+- Add `zustand`. Create `src/store/{trip,style,playback,export}.ts` as independent slices.
+- `App.tsx` becomes layout only: no `useState`, no business logic.
+- **Live frame state must not go through React.** The player writes to a mutable ref; one throttled subscriber (~10Hz) updates the time/distance readout. Nothing else subscribes to per-frame data.
+
+**Acceptance criteria**
+- `App.tsx` under 120 lines with zero `useState`.
+- React DevTools profiler shows `StopList` rendering **zero times** during a full playback.
+- Playback holds 60fps with the 50-stop fixture (measure with `performance.now()` deltas, report p95 frame time).
+- Trip persistence still works, including restoring an existing saved trip.
+
+**Touches** — `src/App.tsx`, `src/store/**`, `src/ui/**`
+
+**Must not touch** — `src/anim/timeline.ts`, `src/anim/camera.ts`, `src/geo/**`
+
+**Verify** — profiler trace before/after in the PR; p95 frame-time numbers for the 50-stop fixture.
+"""),
+
+    issue("FV-03", "Layer registry and data-driven styling",
+          "M0 Foundations", "A", "P0", ui_pass=False, blocked_by=["FV-01"], body="""
+**Objective** — `src/map/layers.ts` is one 278-line class owning every source and
+layer. Five planned issues add layers to it. Split it so agents own separate
+files.
+
+**Scope**
+- Define a `MapLayer` interface: `install() / update() / setTheme() / destroy()`.
+- `LayerManager` handles registration and the style-reload replay that `RouteLayers` currently does by hand.
+- Split into `RouteLayer`, `StopLayer`, `VehicleLayer` — one file each, no sibling imports.
+- **Move styling into GeoJSON feature properties**, read with `['get', …]` expressions rather than one paint value per layer. FV-07 (per-leg colour) depends on this.
+- Skip `setData` when the payload is unchanged — `player.ts:107-109` currently rewrites all three collections every frame, two of which rarely change.
+
+**Acceptance criteria**
+- Each layer in its own file; no layer imports another.
+- Switching basemap mid-animation preserves all layer state — the existing behaviour, now covered by a test rather than a manual check.
+- Per-frame `setData` calls drop to only those whose data actually changed (assert with a spy).
+
+**Touches** — `src/map/layers/**` (new), `src/map/layerManager.ts` (new), `src/anim/player.ts`
+
+**Must not touch** — `src/anim/timeline.ts`, `src/anim/camera.ts`, `src/store/**`
+
+**Verify** — unit test for the style-reload replay; manual sweep of all five basemaps mid-animation with a route on screen.
+"""),
+
+    issue("FV-04", "Composite capture target and deterministic encoder",
+          "M0 Foundations", "B", "P0", ui_pass=False, blocked_by=["FV-01"], body="""
+**Objective** — Fix two confirmed export defects and build the surface every
+overlay feature will draw onto. **This is the critical path — three agents are
+waiting on it.**
+
+**The two bugs**
+1. **Timing.** A 9s animation exports as a 103.8s file. `captureStream(0)` + `requestFrame()` stamps frames with wall-clock time, so the encoder records how long the render *took*, not the timeline position it represents. Verified with `ffprobe`.
+2. **Missing vehicle.** The plane is a `maplibregl.Marker` — a DOM element over the canvas. `canvas.captureStream()` only captures the WebGL canvas, so every exported frame shows the trail ending at an empty tip. **Nothing in the DOM can ever reach the video.**
+
+**Scope**
+- Three-canvas compositor: map canvas + HUD canvas (2D) → composite canvas. Preview displays the composite; export captures it. One code path, so what is watched is what is produced.
+- `VideoEncoder` (WebCodecs) with an explicit timestamp per frame. Keep a `MediaRecorder` fallback behind a capability check, clearly labelled as approximate timing.
+- Export renders at a target size decoupled from window size (FV-15 builds the preset UI on top).
+- Scaffold `src/hud/` with the canvas and a no-op draw list; FV-10 fills it in.
+
+**Acceptance criteria**
+- A 30s timeline at 30fps produces a file of 30s ±1 frame, asserted in CI via `ffprobe`.
+- Frame *n* of the output is pixel-identical to `applyFrame(n / fps)`.
+- Content drawn to the HUD canvas appears in the exported file.
+- The fallback path warns the user that timing is approximate.
+
+**Touches** — `src/anim/export.ts`, `src/anim/compositor.ts` (new), `src/hud/` (scaffold only)
+
+**Must not touch** — `src/map/layers/**`, `src/store/**`
+
+**Verify** — automated: export a fixture in headless Chrome, assert duration and per-frame hashes. This is the regression gate that should have caught the original bug.
+"""),
+
+    # ---------------------------------------------------------------- M1 --
+
+    issue("FV-05", "North-up camera: remove in-flight rotation and the dwell spin",
+          "M1 Motion feel", "B", "P0", extra_labels=["from-user-feedback"], body="""
+**Objective** — Our camera reads as rough next to the reference. Fix the
+orientation model. **No dependencies — start immediately.**
+
+**What the product owner reported** — "our rendering is rough whilst mult.dev
+tries to keep an orientation which gives off a smoother look", and "after
+reaching each location for some reason you do a little orientation spin".
+
+**What the reference actually does** — Verified by geography, not guesswork. In
+`multidevsample.mp4` at t=20.2s, Chesapeake Bay and the Delmarva Peninsula sit
+on the **right** of frame and University of Virginia is lower-left of
+Washington D.C. — south-west, correctly placed. East is right, north is up.
+**mult.dev holds north-up for the entire video and gets its 3D feel purely from
+pitch.** There is no bearing rotation anywhere.
+
+**Why ours spins** — `src/anim/camera.ts`:
+- `bearingFor()` returns `frame.heading` during travel. On a great circle the heading changes continuously (Tokyo→Paris swings roughly 335°→250°), so the camera rotates throughout the leg.
+- During a dwell it interpolates inbound heading → outbound heading. That is the "little orientation spin" on arrival.
+
+**Scope**
+- Make **north-up the default**: `bearing = 0`, with pitch carrying the dimensionality.
+- Keep heading-follow as a selectable camera mode, but reframe it as *per-leg constant bearing* rather than continuous: compute one bearing for the whole leg, ease into it over the first ~20% of the leg while the camera is pulling back, then hold. **Never rotate during a dwell.**
+- Camera stays a pure function of timeline position.
+
+**Acceptance criteria**
+- Default playback shows zero bearing change from start to finish.
+- No rotation occurs during any dwell segment in any mode.
+- In heading-follow mode, bearing is constant across the middle 80% of every leg.
+- Existing camera unit tests still pass; add tests asserting bearing continuity across a dwell boundary.
+
+**Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts` (new)
+
+**Must not touch** — `src/anim/timeline.ts`, `src/map/**`
+
+**Verify** — sample `computeCamera` across a 3-leg trip at 200 points; assert `bearing` is constant (default) and that `|Δbearing|` is zero across every dwell.
+"""),
+
+    issue("FV-06", "Decouple preview framerate from export framerate",
+          "M1 Motion feel", "B", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-02"], body="""
+**Objective** — Preview should stay responsive while editing; the exported file
+should be smooth. These are different budgets and should not share a number.
+
+**What the product owner asked for** — "aim for 60fps if possible when
+exporting but in the software and creating the map, the preview can be less
+intensive like 24fps".
+
+**Scope**
+- Preview render loop throttled to a configurable rate, default **24fps**. The timeline is already time-based, so throttling changes sampling rate only — not playback speed.
+- Export defaults to **60fps**, independent of preview.
+- Surface both in settings (FV-14 owns the panel; expose the store fields here).
+- While scrubbing, render on demand rather than on a loop.
+
+**Acceptance criteria**
+- Preview holds its target rate with the 50-stop fixture; p95 frame time reported in the PR.
+- A 10s animation previewed at 24fps and exported at 60fps has identical duration and identical camera path.
+- Changing preview fps never changes animation timing.
+
+**Touches** — `src/anim/player.ts`, `src/store/playback.ts`, `src/store/export.ts`
+
+**Verify** — assert `sampleFrame` output at matching `t` is identical across both rates.
+"""),
+
+    issue("FV-07", "Route line weight and per-leg colour",
+          "M1 Motion feel", "A", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-03"], body="""
+**Objective** — Routes currently read as thin and uniform. The reference uses a
+distinct saturated hue per leg at a noticeably heavier weight, building a
+coloured web as the trip accumulates.
+
+**What the product owner asked for** — "the travel path line could be thicker,
+we could maybe create a settings tab for the thickness".
+
+**Scope**
+- Assign a colour per leg from a cycling palette, carried in feature properties and read via `['get', 'color']`. Colour must be stable across edits and survive reordering.
+- Raise the default line weight. Reference measures ~8px at 1920 wide; express as a zoom-interpolated width, not a constant.
+- Expose weight as a store setting with a sensible range (FV-14 builds the control).
+- Drop the current glow layer if it muddies the heavier line — judge against the reference.
+
+**Palette starting point** (sampled from the reference, treat as draft):
+`#4A9EFF #FF9F45 #3ECF8E #F2617A #B38CF5 #FFD84A #43CFD6`
+
+**Load the `dataviz` skill before finalising the palette** and validate adjacent-hue separation plus legibility against satellite, dark and light grounds.
+
+**Acceptance criteria**
+- A 12-leg trip shows no two adjacent legs in confusable hues.
+- Every colour is legible on all five basemaps.
+- A leg keeps its colour when a stop is reordered or renamed.
+- Line weight is adjustable and persists.
+
+**Touches** — `src/map/layers/RouteLayer.ts`, `src/map/palette.ts` (new), `src/store/style.ts`
+"""),
+
+    issue("FV-08", "Arrival ring animation",
+          "M1 Motion feel", "A", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-03"], body="""
+**Objective** — Add the arrival beat we are missing.
+
+**What the product owner asked for** — "when the 3d plane / line reaches the
+location, you get a little white circle radiating from the landed location
+animation we are currently missing".
+
+**Reference behaviour** — the arrived-at stop shows a white dot inside a thin
+white ring; the ring expands and fades once on arrival. Visible at t=20.2s on
+the Washington D.C. marker.
+
+**Scope**
+- Marker becomes dot-inside-ring.
+- On arrival, the ring scales 1 → 2.2 while fading 1 → 0 over ~520ms, curve `cubic-bezier(.16, 1, .3, 1)`.
+- **Driven by timeline position, not wall-clock.** Derive progress from the dwell segment's `segmentT` so scrubbing backwards replays it and export captures it identically.
+- Fires once per arrival; must not retrigger while dwelling.
+
+**Acceptance criteria**
+- Scrubbing backwards and forwards across an arrival replays the ring identically.
+- The ring appears in exported frames.
+- No ring on the first stop's initial dwell (nothing has arrived yet).
+
+**Touches** — `src/map/layers/StopLayer.ts`
+"""),
+
+    issue("FV-09", "Toggle for the upcoming-route dotted line, default off",
+          "M1 Motion feel", "A", "P2", extra_labels=["from-user-feedback"], blocked_by=["FV-03"], body="""
+**Objective** — We draw a dashed preview of the not-yet-travelled route. The
+reference does not. Make it opt-in.
+
+**What the product owner asked for** — "the locations following the current next
+destinations are shown with a dotted line currently, maybe we do a toggle for
+this on and off, defaulted to off".
+
+**Scope**
+- Add `showUpcomingRoute` to the style store, **default `false`**.
+- When off, skip the ahead layer entirely — do not just set opacity to zero, so we avoid the wasted per-frame `setData`.
+- FV-14 builds the control; expose the store field and wire the layer here.
+
+**Acceptance criteria**
+- Default playback shows no dashed line.
+- Toggling mid-playback takes effect immediately without disturbing the travelled route.
+- With it off, no `setData` calls are made for the ahead source.
+- Setting persists across reload.
+
+**Touches** — `src/map/layers/RouteLayer.ts`, `src/store/style.ts`
+"""),
+
+    # ---------------------------------------------------------------- M2 --
+
+    issue("FV-10", "HUD renderer",
+          "M2 Visual parity", "B", "P0", blocked_by=["FV-04"], body="""
+**Objective** — Build the screen-space drawing system the on-map readouts need.
+Required because DOM cannot be captured into the video (see FV-04).
+
+**Scope**
+- Declarative element list drawn to the HUD canvas, each a pure `(state, t) => draw` function.
+- Shared helpers: text with shadow, easing curves, DPR-correct scaling.
+- **All sizes expressed as a fraction of output height, never pixels** — the same spec must hold at 720p and 4K, and at 9:16 as well as 16:9.
+
+**Acceptance criteria**
+- Adding an element requires touching no existing element.
+- Output is identical in preview and export (frame hash).
+- Rendering at 720p and 4K produces visually identical composition.
+
+**Touches** — `src/hud/**`
+
+**Must not touch** — `src/map/**`, `src/store/**`
+"""),
+
+    issue("FV-11", "Distance-travelled readout on arrival",
+          "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-10"], body="""
+**Objective** — Show the distance covered, as the reference does.
+
+**What the product owner asked for** — "after reaching each location a white
+text appears at the lower middle of the screen which indicates the distance in
+km travelled, ideally whole number and can be rough-ish estimates, it's just
+for the visual effect".
+
+**Reference behaviour** — `+161 km` in light-weight white, lower-centre, with
+`km` at roughly 45% of the numeral size. Visible at t=20.2s.
+
+**Note a difference from the reference** — mult counts the value up *during* the
+leg. The product owner has asked for it to appear *on arrival*. **Follow the
+product owner's spec**: show it on arrival, hold, then fade before the next
+departure.
+
+**Scope**
+- Draw `+<whole km>` lower-centre on arrival at each stop.
+- Whole numbers only; rounding is fine — this is a visual beat, not a readout.
+- Respect a km/mi unit setting.
+- Tabular figures so digits do not jitter.
+
+**Acceptance criteria**
+- Value matches that leg's `distanceKm` rounded to a whole number.
+- Appears on arrival, not during flight; fades before the next leg starts.
+- Nothing shown on the first stop (no distance travelled yet).
+- Identical in preview and export.
+
+**Touches** — `src/hud/elements/DistanceReadout.ts`
+
+**Explicitly out of scope** — the cumulative end-of-video statistics panel. The product owner has declined that feature; do not add it.
+"""),
+
+    issue("FV-12", "Place labels: pills with country flags",
+          "M2 Visual parity", "A", "P1", blocked_by=["FV-03"], body="""
+**Objective** — Replace plain halo text with the reference's pill labels.
+
+**Reference behaviour** — translucent rounded pill, country flag emoji, bold
+white name, soft shadow. Marker is a white dot below it.
+
+**Scope**
+- Pre-render each pill (flag + text + background) to an offscreen canvas, register via `map.addImage()`, place with a symbol layer's `icon-image`. This gives colour emoji and pixel control **while keeping MapLibre's collision engine and horizon occlusion** — which a DOM overlay would lose, and which a glyph-based `text-field` cannot do for colour emoji.
+- Flag comes from `stop.countryCode`, which Photon already returns and `trip.ts` already stores but nothing reads.
+- Invalidate the sprite cache on rename and on devicePixelRatio change.
+
+**Acceptance criteria**
+- Colour flag emoji renders correctly.
+- Overlapping labels are suppressed by collision, not drawn on top of each other.
+- Labels occlude correctly behind the globe's horizon.
+- Renaming a stop updates its pill without a full style reload.
+- No sprite leak: adding and removing 50 stops leaves the image registry at its starting size.
+
+**Touches** — `src/map/layers/StopLayer.ts`, `src/map/sprites/**` (new)
+"""),
+
+    issue("FV-13", "Move the vehicle into the map canvas with 3D sprites",
+          "M2 Visual parity", "A", "P0", blocked_by=["FV-03", "FV-04"], body="""
+**Objective** — Fix the confirmed bug that the vehicle never appears in exports,
+and upgrade it to match the reference.
+
+**The bug** — the plane is a `maplibregl.Marker`, a DOM element over the canvas.
+`canvas.captureStream()` captures only the WebGL canvas. Verified: exported
+frames show the trail terminating at an empty tip.
+
+**Scope**
+- Replace the DOM marker with a symbol layer, `icon-rotate` bound to heading.
+- Shaded 3D-looking sprites per transport mode — the reference uses a rendered aircraft model, not a flat glyph. All five modes (plane, train, car, boat, walk) need artwork.
+- Sprite scales with zoom within sensible bounds.
+
+**Acceptance criteria**
+- **The vehicle is present in exported frames** — assert against a frame hash, this is the whole point.
+- Rotation is correct across the antimeridian.
+- All five transport modes have artwork at 1× and 2× DPR.
+- Hidden during dwell, as today.
+
+**Touches** — `src/map/layers/VehicleLayer.ts`, `public/transports/**` (new)
+"""),
+
+    issue("FV-14", "Settings panel",
+          "M2 Visual parity", "C", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-02"], body="""
+**Objective** — Give the new options a home. Several issues add settings that
+currently have nowhere to live.
+
+**What the product owner asked for** — "we could maybe create a settings tab for
+the thickness", plus a toggle for the dotted upcoming-route line.
+
+**Scope** — a grouped panel covering:
+- **Route**: line weight (FV-07), show upcoming route (FV-09, default off), palette choice
+- **Playback**: preview fps (FV-06, default 24)
+- **Export**: fps (default 60), aspect, resolution (FV-15 fills these in)
+- **Units**: km / mi (FV-11)
+- **Overlays**: distance readout on/off, country titles on/off
+
+**Acceptance criteria**
+- Every setting persists across reload.
+- Changing a setting takes effect immediately, with no replay restart.
+- Full keyboard operation; every control labelled.
+- Panel does not crowd the map — it collapses, and the map stays the dominant surface.
+- Settings the current build does not yet support are absent, not disabled-and-mysterious.
+
+**Touches** — `src/ui/SettingsPanel.tsx` (new), `src/store/style.ts`, `src/store/playback.ts`
+"""),
+
+    # ---------------------------------------------------------------- M3 --
+
+    issue("FV-15", "Aspect ratio and resolution presets",
+          "M3 Output", "B", "P0", blocked_by=["FV-04"], body="""
+**Objective** — Output is currently whatever size the window happens to be —
+one captured file measured 4096×2497. For a tool whose purpose is shareable
+clips, and whose dominant format is vertical, this is the biggest product gap
+on the board.
+
+**Scope**
+- Presets: 16:9, 9:16, 1:1, 4:5 at 720p / 1080p / 4K, 30 / 60fps.
+- Live safe-area framing in the editor so composition is visible *before* export.
+- **Camera framing adapts to aspect rather than cropping** — a tall frame wants different pitch and zoom than a wide one. This is the part that makes vertical actually good instead of merely supported.
+
+**Acceptance criteria**
+- Output dimensions exactly match the preset, independent of window size or DPR.
+- Switching aspect visibly rebalances the camera, not just the crop.
+- The editor shows the active frame outline.
+- A 9:16 1080×1920 export at 60fps completes and plays correctly on a phone.
+
+**Touches** — `src/anim/export.ts`, `src/anim/camera.ts`, `src/store/export.ts`, `src/ui/SettingsPanel.tsx`
+"""),
+
+    issue("FV-16", "MP4 output and quality presets",
+          "M3 Output", "B", "P1", ui_pass=False, blocked_by=["FV-15"], body="""
+**Objective** — WebM is awkward to post. Ship H.264 MP4.
+
+**Scope**
+- H.264 via `VideoEncoder` plus an MP4 muxer.
+- Quality presets with an honest size estimate shown before export.
+- Keep WebM as a fallback where H.264 is unavailable.
+
+**Acceptance criteria**
+- MP4 plays in QuickTime and uploads to Instagram and TikTok without a re-encode warning.
+- Size estimate within 25% of actual.
+- Codec support is detected, not assumed; unsupported combinations are not offered.
+
+**Touches** — `src/anim/export.ts`, `src/anim/mux/**` (new)
+"""),
+
+    issue("FV-17", "Export progress, ETA and cancellation",
+          "M3 Output", "A", "P2", blocked_by=["FV-15"], body="""
+**Objective** — Export takes roughly 8× the clip length. That is tolerable if
+the UI is honest about it and useless if it is not.
+
+**Scope**
+- Live preview of the frame being rendered.
+- ETA, not just a percentage.
+- Cancel that actually stops promptly and leaves no partial file.
+- A completion state that offers the file rather than silently dropping it in Downloads.
+
+**Acceptance criteria**
+- ETA within 20% of actual after 10% progress.
+- Cancel takes effect within one frame.
+- The app stays interactive during export, or clearly explains why it cannot.
+
+**Touches** — `src/ui/ExportDialog.tsx` (new), `src/anim/export.ts`
+"""),
+
+    # ---------------------------------------------------------------- M4 --
+
+    issue("FV-18", "Multiple trips, undo/redo and autosave",
+          "M4 Editor", "C", "P1", blocked_by=["FV-02"], body="""
+**Objective** — One `localStorage` key holding one trip is not enough for a tool
+people return to.
+
+**Scope**
+- Named trips in IndexedDB, with a picker.
+- Command-pattern undo stack covering every edit.
+- Migration from the existing `flightvis.trip.v1` key — **must not lose an existing saved trip.**
+
+**Acceptance criteria**
+- ⌘Z / ⇧⌘Z across add, remove, reorder, rename, date and mode changes.
+- Undo history survives reload.
+- An existing localStorage trip migrates automatically on first run.
+- Switching trips mid-playback stops cleanly.
+
+**Touches** — `src/store/trip.ts`, `src/store/history.ts` (new), `src/persist/**` (new)
+"""),
+
+    issue("FV-19", "Drag-to-reorder and inline editing",
+          "M4 Editor", "C", "P2", blocked_by=["FV-02"], body="""
+**Objective** — Reordering via arrow buttons is slow past about ten stops.
+
+**Scope**
+- Pointer-based drag and drop with **full keyboard parity** — keep the arrow buttons as the accessible path, do not remove them.
+- Rename a stop in place.
+- Per-leg duration override.
+
+**Acceptance criteria**
+- Keyboard reorder is announced to screen readers.
+- Drag works with mouse, trackpad and touch.
+- Reorder during playback does not corrupt the timeline.
+- Per-leg overrides survive reorder.
+
+**Touches** — `src/ui/StopList.tsx`, `src/store/trip.ts`
+"""),
+
+    issue("FV-20", "Import GPX, KML and GeoJSON",
+          "M4 Editor", "C", "P2", ui_pass=False, blocked_by=["FV-02"], body="""
+**Objective** — Let people bring routes they already have. mult.dev supports
+GPX, FIT, GeoJSON and KML.
+
+**Scope**
+- Drag-and-drop with a preview-and-confirm step before anything is added.
+- Track simplification — a raw GPX track is thousands of points, not a stop list.
+- Clear, specific errors for malformed files.
+
+**Acceptance criteria**
+- A 10,000-point GPX imports in under 2s and simplifies to a usable stop list.
+- Preview shows what will be added before it is added.
+- A malformed file produces a specific message, not a generic failure.
+- Import is undoable as a single operation.
+
+**Touches** — `src/import/**` (new), `src/ui/ImportDropzone.tsx` (new)
+
+**Note** — FIT is deliberately excluded for now; it is a binary format needing a
+heavy parser. Raise a follow-up if it turns out to be wanted.
+"""),
+
+    issue("FV-21", "Search upgrade",
+          "M4 Editor", "A", "P2", blocked_by=["FV-02"], body="""
+**Objective** — Search works but is bare.
+
+**Scope**
+- Country flags and place-type icons in results.
+- Recent places.
+- Paste `lat,lng` directly.
+- Graceful degradation when Photon is rate-limited or unreachable.
+
+**Acceptance criteria**
+- Fully keyboard operable, including flag and type rendering.
+- Rate-limit response produces a useful message and keeps earlier results usable.
+- Pasting `35.68, 139.69` adds a valid stop.
+
+**Touches** — `src/ui/SearchBox.tsx`, `src/geo/geocode.ts`
+"""),
+
+    # ---------------------------------------------------------------- M5 --
+
+    issue("FV-22", "SPIKE: elevated 3D arcs",
+          "M5 Beyond", "A", "P1", ui_pass=False, extra_labels=["spike"], blocked_by=["FV-03"], body="""
+**Objective** — Time-boxed investigation. **Outcome is a recommendation, not an
+implementation.**
+
+**The finding** — Our routes are draped flat on the ground. In the reference at
+t=20.2s, the Washington D.C. ↔ University of Virginia arc (~160km) bows
+noticeably *above* the terrain and descends to meet the ground at each endpoint.
+At that distance a ground-draped great circle would be near-straight, so these
+are elevated 3D arcs. This is a significant part of why the reference reads as
+"flying" and ours reads as "sliding" — and it was not in the original gap
+analysis.
+
+**Investigate**
+1. **deck.gl `ArcLayer`** interleaved via `MapboxOverlay`. Purpose-built for this. **Key risk: confirm it works with MapLibre globe projection** — interleaved mode may not support it. Verify before recommending. Cost: ~400KB.
+2. **Custom MapLibre layer** drawing arcs in 3D with raw WebGL. No dependency, full control, more work, must handle depth against terrain and the globe.
+3. **Do nothing** — accept flat arcs and spend the effort elsewhere.
+
+**Deliverable**
+- A working throwaway prototype of the most promising option.
+- Screenshots beside the reference frame.
+- A recommendation with bundle cost, globe-projection compatibility, and an estimate for the real implementation.
+- A follow-up issue if the recommendation is to proceed.
+
+**Time box** — stop and report at one working day regardless of outcome.
+
+**Touches** — a scratch branch only. **Do not merge prototype code to `main`.**
+"""),
+
+    issue("FV-23", "3D terrain",
+          "M5 Beyond", "B", "P2", blocked_by=["FV-03"], body="""
+**Objective** — The reference's oblique shots show real relief. Ours are flat
+imagery.
+
+**Scope**
+- MapLibre terrain from MapTiler DEM when `VITE_MAPTILER_KEY` is present.
+- Graceful flat fallback when it is not — **keyless mode must remain fully functional**, it is the default experience.
+
+**Acceptance criteria**
+- Relief visible under the pitched camera when a key is present.
+- No z-fighting between routes and terrain.
+- Keyless mode is unchanged and shows no errors.
+- The key requirement is documented in the README.
+
+**Touches** — `src/map/basemaps.ts`, `src/map/terrain.ts` (new)
+"""),
+
+    issue("FV-24", "Shareable trip links",
+          "M5 Beyond", "C", "P3", blocked_by=["FV-18"], body="""
+**Objective** — Something mult.dev structurally cannot do: share a trip with no
+account and no backend.
+
+**Scope**
+- Encode the whole trip into the URL fragment, compressed.
+- Opening the link loads it, fully editable.
+- No network round-trip, no storage, nothing leaves the device.
+
+**Acceptance criteria**
+- A 20-stop trip fits in a URL that survives being pasted into a chat app.
+- Round-trips exactly: encode → decode → identical trip.
+- A malformed fragment fails gracefully to an empty editor.
+
+**Touches** — `src/share/**` (new), `src/store/trip.ts`
+"""),
+
+    issue("FV-25", "Intro sequence and country titles",
+          "M5 Beyond", "C", "P3", blocked_by=["FV-10"], body="""
+**Objective** — The reference opens with a globe-to-first-stop descent and
+announces each new country. We have an unstyled zoom and no titles.
+
+**Scope**
+- Intro: descent from globe to the first stop with the country title held beneath it.
+- Country announcement on entering a new country: flag plus name, 400ms in / 900ms hold / 500ms out.
+- Both suppressible from settings.
+
+**Acceptance criteria**
+- Intro duration is a fraction of total duration, not a constant.
+- Country title fires only on a genuine change — no flicker on same-country legs.
+- No black frames at the head of the export.
+- Both default on but can be turned off.
+
+**Touches** — `src/hud/elements/CountryTitle.ts`, `src/anim/camera.ts`
+
+**Explicitly out of scope** — the cumulative statistics outro. Declined by the
+product owner.
+"""),
+]
+
+
+def validate():
+    """Catch definition mistakes before they reach GitHub."""
+    ids = [i["fv"] for i in ISSUES]
+    assert len(ids) == len(set(ids)), "duplicate issue id"
+    known = set(ids)
+    milestones = {m[0] for m in MILESTONES}
+    label_names = {name for name, _, _ in LABELS}
+    for i in ISSUES:
+        assert i["milestone"] in milestones, f"{i['fv']}: unknown milestone"
+        for dep in i["blocked_by"]:
+            assert dep in known, f"{i['fv']}: unknown dependency {dep}"
+        for lbl in i["labels"]:
+            assert lbl in label_names, f"{i['fv']}: unknown label {lbl}"
+    return len(ISSUES)
+
+
+if __name__ == "__main__":
+    print(f"{validate()} issues, {len(MILESTONES)} milestones, {len(LABELS)} labels — definitions valid")
