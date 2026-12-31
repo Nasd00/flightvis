@@ -218,6 +218,16 @@ function zoomFor(timeline: Timeline, frame: FrameState): number {
   return restZoom(zoomForDistance(neighbour?.distanceKm ?? 500));
 }
 
+/**
+ * Progress through the intro or outro. Manual pacing keeps its original linear
+ * ramp. Auto pacing eases it with smoothstep: the flight that follows the
+ * intro (and precedes the outro) has zero zoom velocity at the join, so a
+ * linear ramp would hand over at full speed into a standstill.
+ */
+function introOutroT(timeline: Timeline, t: number): number {
+  return timeline.pacing === 'auto' ? smoothstep(t) : t;
+}
+
 export function computeCamera(
   timeline: Timeline,
   frame: FrameState,
@@ -254,7 +264,7 @@ export function computeCamera(
     frame.segment === first &&
     first.kind === 'dwell'
   ) {
-    const t = frame.segmentT;
+    const t = introOutroT(timeline, frame.segmentT);
     const wide = Math.min(base.zoom, 1.4);
     return { ...base, zoom: wide + (base.zoom - wide) * t, pitch: options.pitch * t };
   }
@@ -269,7 +279,7 @@ export function computeCamera(
     frame.segment === last &&
     last.kind === 'dwell'
   ) {
-    const t = frame.segmentT;
+    const t = introOutroT(timeline, frame.segmentT);
     return {
       ...base,
       center: [

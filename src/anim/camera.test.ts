@@ -390,3 +390,20 @@ test('auto pacing: heading mode still turns once per leg, then holds', () => {
     assert.ok(Math.abs(bearingDelta(held, late)) < 1e-9, 'holds after the turn');
   }
 });
+
+test('auto pacing: intro hands over to the first flight, and the last to the outro, without a snap', () => {
+  const tl = autoTimeline();
+  const frameMs = 1000 / 60;
+  const introEnd = tl.segments[1].startMs;
+  const outroStart = tl.segments.at(-1)!.startMs;
+  // Zoom and pitch are nearly still across the frame either side of each join
+  // (a linear ramp moved zoom ~0.13 per frame here).
+  for (const [a, b] of [
+    [introEnd - frameMs, introEnd],
+    [outroStart, outroStart + frameMs],
+  ]) {
+    const d = poseDelta(autoPose(tl, a, DEFAULT_CAMERA), autoPose(tl, b, DEFAULT_CAMERA));
+    assert.ok(d.zoom < 0.02, `zoom moved ${d.zoom} in one frame`);
+    assert.ok(d.pitch < 0.1, `pitch moved ${d.pitch} in one frame`);
+  }
+});
