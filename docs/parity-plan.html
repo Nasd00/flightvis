@@ -1,0 +1,1420 @@
+<title>FlightVis — Parity & Beyond: Engineering Plan</title>
+
+<style>
+  :root {
+    --ink: #0b1120;
+    --surface: #121a2b;
+    --surface-2: #18223a;
+    --line: rgba(160, 180, 215, 0.16);
+    --line-strong: rgba(160, 180, 215, 0.3);
+    --text: #dde5f2;
+    --muted: #8fa0c0;
+    --accent: #f5a524;
+    --accent-ink: #2a1a00;
+    --cyan: #4cc2d9;
+    --red: #ff6b6f;
+    --green: #4cc38a;
+    --violet: #a78bfa;
+
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+    --measure: 74ch;
+    --radius: 10px;
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root {
+      --ink: #f6f8fb;
+      --surface: #ffffff;
+      --surface-2: #eef2f8;
+      --line: rgba(18, 34, 68, 0.13);
+      --line-strong: rgba(18, 34, 68, 0.26);
+      --text: #101827;
+      --muted: #566888;
+      --accent: #9a5c00;
+      --accent-ink: #fff6e6;
+      --cyan: #0a6f85;
+      --red: #c62a30;
+      --green: #1b7a4e;
+      --violet: #6d4bd1;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --ink: #0b1120;
+    --surface: #121a2b;
+    --surface-2: #18223a;
+    --line: rgba(160, 180, 215, 0.16);
+    --line-strong: rgba(160, 180, 215, 0.3);
+    --text: #dde5f2;
+    --muted: #8fa0c0;
+    --accent: #f5a524;
+    --accent-ink: #2a1a00;
+    --cyan: #4cc2d9;
+    --red: #ff6b6f;
+    --green: #4cc38a;
+    --violet: #a78bfa;
+  }
+
+  :root[data-theme="light"] {
+    --ink: #f6f8fb;
+    --surface: #ffffff;
+    --surface-2: #eef2f8;
+    --line: rgba(18, 34, 68, 0.13);
+    --line-strong: rgba(18, 34, 68, 0.26);
+    --text: #101827;
+    --muted: #566888;
+    --accent: #9a5c00;
+    --accent-ink: #fff6e6;
+    --cyan: #0a6f85;
+    --red: #c62a30;
+    --green: #1b7a4e;
+    --violet: #6d4bd1;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--ink);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 56px 24px 120px;
+  }
+
+  .prose { max-width: var(--measure); }
+
+  /* ---------------------------------------------------------- masthead -- */
+
+  .masthead {
+    border-bottom: 2px solid var(--line-strong);
+    padding-bottom: 28px;
+    margin-bottom: 44px;
+  }
+
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 0 0 14px;
+  }
+
+  h1 {
+    font-size: clamp(32px, 5vw, 46px);
+    line-height: 1.08;
+    letter-spacing: -0.025em;
+    font-weight: 760;
+    margin: 0 0 14px;
+    text-wrap: balance;
+  }
+
+  .standfirst {
+    font-size: 17.5px;
+    color: var(--muted);
+    margin: 0;
+    max-width: var(--measure);
+  }
+
+  .meta-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 28px;
+    margin-top: 24px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .meta-strip b { color: var(--text); font-weight: 600; }
+
+  /* ------------------------------------------------------------ type ---- */
+
+  h2 {
+    font-size: 25px;
+    letter-spacing: -0.018em;
+    font-weight: 700;
+    margin: 72px 0 6px;
+    text-wrap: balance;
+  }
+
+  h2 .num {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--accent);
+    letter-spacing: 0.08em;
+    display: block;
+    margin-bottom: 7px;
+  }
+
+  h3 {
+    font-size: 17px;
+    font-weight: 680;
+    letter-spacing: -0.008em;
+    margin: 38px 0 10px;
+  }
+
+  h4 {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+    margin: 26px 0 8px;
+  }
+
+  p { margin: 0 0 16px; max-width: var(--measure); }
+
+  a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.875em;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 1px 5px;
+  }
+
+  ul, ol { max-width: var(--measure); padding-left: 20px; margin: 0 0 16px; }
+  li { margin-bottom: 7px; }
+  li::marker { color: var(--muted); }
+
+  hr {
+    border: 0;
+    border-top: 1px solid var(--line);
+    margin: 56px 0;
+  }
+
+  /* ----------------------------------------------------------- blocks --- */
+
+  .callout {
+    border: 1px solid var(--line-strong);
+    border-left: 3px solid var(--accent);
+    background: var(--surface);
+    border-radius: var(--radius);
+    padding: 20px 22px;
+    margin: 24px 0;
+    max-width: var(--measure);
+  }
+  .callout.danger { border-left-color: var(--red); }
+  .callout.challenge { border-left-color: var(--violet); }
+  .callout > :last-child { margin-bottom: 0; }
+  .callout h4 { margin-top: 0; }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 14px;
+    margin: 24px 0;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+  }
+  .card .k {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    display: block;
+    margin-bottom: 6px;
+  }
+  .card .v {
+    font-size: 27px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+  }
+  .card .n { font-size: 13px; color: var(--muted); margin-top: 6px; line-height: 1.45; }
+
+  /* ----------------------------------------------------------- tables --- */
+
+  .scroll { overflow-x: auto; margin: 20px 0; border-radius: var(--radius); border: 1px solid var(--line); }
+
+  table { border-collapse: collapse; width: 100%; font-size: 14px; min-width: 620px; }
+
+  th {
+    text-align: left;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+    padding: 11px 14px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--line-strong);
+    white-space: nowrap;
+  }
+
+  td {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+    line-height: 1.5;
+  }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface) 55%, transparent); }
+
+  td.num, th.num { font-variant-numeric: tabular-nums; }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+
+  /* ------------------------------------------------------------ pills --- */
+
+  .pill {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    font-weight: 600;
+    padding: 2.5px 8px;
+    border-radius: 999px;
+    border: 1px solid currentColor;
+    white-space: nowrap;
+  }
+  .p-crit { color: var(--red); }
+  .p-high { color: var(--accent); }
+  .p-med  { color: var(--cyan); }
+  .p-low  { color: var(--muted); }
+  .p-a    { color: var(--accent); }
+  .p-b    { color: var(--cyan); }
+  .p-c    { color: var(--violet); }
+
+  .sev {
+    display: inline-block;
+    width: 9px; height: 9px;
+    border-radius: 2px;
+    margin-right: 7px;
+    vertical-align: baseline;
+  }
+  .s-crit { background: var(--red); }
+  .s-high { background: var(--accent); }
+  .s-med  { background: var(--cyan); }
+
+  /* ------------------------------------------------------- issue strip -- */
+
+  .strip {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    margin: 14px 0;
+    overflow: hidden;
+  }
+
+  .strip > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 10px 14px;
+    padding: 13px 18px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .strip .id {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 0.04em;
+  }
+  .strip .title { font-weight: 650; font-size: 15.5px; flex: 1; min-width: 200px; }
+
+  .strip .body { padding: 15px 18px; }
+  .strip .body p { margin-bottom: 12px; }
+  .strip dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 7px 16px;
+    margin: 0;
+    font-size: 13.5px;
+  }
+  .strip dt {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding-top: 3px;
+    font-weight: 600;
+  }
+  .strip dd { margin: 0; }
+  .strip dd ul { margin: 0; padding-left: 18px; max-width: none; }
+  .strip dd li { margin-bottom: 4px; }
+
+  /* ---------------------------------------------------------- dep graph -- */
+
+  .dag {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(150px, 1fr));
+    gap: 0;
+    margin: 26px 0;
+    min-width: 820px;
+  }
+
+  .dag-col { padding: 0 10px; border-left: 1px dashed var(--line-strong); }
+  .dag-col:first-child { border-left: 0; }
+
+  .dag-head {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .dag-head b { display: block; color: var(--text); font-size: 12.5px; letter-spacing: 0.04em; margin-top: 3px; }
+
+  .node {
+    border: 1px solid var(--line-strong);
+    border-left-width: 3px;
+    border-radius: 7px;
+    background: var(--surface);
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    font-size: 12.5px;
+    line-height: 1.35;
+  }
+  .node .nid { font-family: var(--mono); font-size: 11px; font-weight: 700; display: block; }
+  .node .nt { color: var(--muted); font-size: 11.5px; }
+  .n-a { border-left-color: var(--accent); }
+  .n-a .nid { color: var(--accent); }
+  .n-b { border-left-color: var(--cyan); }
+  .n-b .nid { color: var(--cyan); }
+  .n-c { border-left-color: var(--violet); }
+  .n-c .nid { color: var(--violet); }
+  .node.crit { box-shadow: inset 0 0 0 1px var(--red); }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    font-size: 12.5px;
+    color: var(--muted);
+    margin: 14px 0 0;
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 7px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+
+  /* -------------------------------------------------------- palette ----- */
+
+  .pal { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 20px; }
+  .pal div {
+    width: 76px;
+    border-radius: 7px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    font-family: var(--mono);
+    font-size: 9.5px;
+  }
+  .pal i { display: block; height: 42px; }
+  .pal span { display: block; padding: 4px 5px; color: var(--muted); font-style: normal; }
+
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+  }
+
+  @media (max-width: 720px) {
+    .wrap { padding: 36px 16px 80px; }
+    .strip dl { grid-template-columns: 1fr; gap: 3px 0; }
+    .strip dt { padding-top: 10px; }
+  }
+</style>
+
+<div class="wrap">
+
+  <header class="masthead">
+    <p class="eyebrow">Engineering plan · Phase 1–3 review</p>
+    <h1>FlightVis: parity with mult.dev, and past it</h1>
+    <p class="standfirst">
+      An assessment of the working MVP, the gap to the reference video, the
+      architecture changes that have to land before parallel work starts, and a
+      24-issue plan across three agents.
+    </p>
+    <div class="meta-strip">
+      <span><b>3 154</b> lines of source</span>
+      <span><b>19</b> tests passing</span>
+      <span><b>0</b> commits</span>
+      <span>Reference: <b>multidevsample.mp4</b> · 27.7 s · 1920×1080</span>
+    </div>
+  </header>
+
+  <div class="callout danger">
+    <h4>Before anything else — one input is missing</h4>
+    <p>
+      Your message refers to “a list of requested changes” alongside the video,
+      but only the video arrived. Everything below is inferred from the
+      reference footage, the mult.dev bundle I disassembled earlier, and my own
+      read of the codebase.
+    </p>
+    <p>
+      Treat the scope as <strong>provisional</strong>. Your list will probably
+      add, re-rank, or delete whole milestones — in particular it may make
+      Milestone&nbsp;4 (editor UX) more important than I have rated it. Send it
+      and I will re-cut the plan rather than patching around it.
+    </p>
+  </div>
+
+  <!-- =========================================================== 1 ===== -->
+
+  <h2><span class="num">Deliverable 01</span>Current implementation assessment</h2>
+
+  <p class="prose">
+    The MVP is sound where it is pure and fragile where it touches the browser.
+    The geometry and timeline layers are genuinely good — pure functions, well
+    tested, no hidden state. Everything downstream of them has problems, and two
+    are severe enough that I mis-reported them as working.
+  </p>
+
+  <h3>Two defects I got wrong</h3>
+
+  <div class="callout danger">
+    <h4>Export timing is broken</h4>
+    <p>
+      A 9-second animation exports as a <strong>103.8-second file</strong>.
+      <code>captureStream(0)</code> + <code>requestFrame()</code> stamps each
+      frame with wall-clock time, so the encoder records the time the render
+      <em>took</em>, not the timeline position it represents. Playback runs
+      roughly 11× slow.
+    </p>
+    <p>
+      I verified the container, codec and frame count and called it done. I did
+      not check the duration. The frame count was right and the file was valid —
+      it just is not the video.
+    </p>
+  </div>
+
+  <div class="callout danger">
+    <h4>The vehicle never appears in exports</h4>
+    <p>
+      The plane is a <code>maplibregl.Marker</code> — a DOM element positioned
+      over the canvas. <code>canvas.captureStream()</code> captures the WebGL
+      canvas only. Every exported frame shows the trail terminating at an empty
+      tip.
+    </p>
+    <p>
+      This generalises: <strong>nothing in the DOM can ever reach the video.</strong>
+      That single fact dictates how the entire overlay layer in the reference
+      video (distance counter, country announcement, outro statistics) must be
+      built, which is why it sits on the critical path.
+    </p>
+  </div>
+
+  <h3>What is in good shape</h3>
+
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>Area</th><th>Assessment</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="mono">geo/greatCircle.ts</td>
+          <td>Correct against published city-pair distances; antimeridian and polar cases covered by tests. No changes needed.</td>
+        </tr>
+        <tr>
+          <td class="mono">anim/timeline.ts</td>
+          <td>Pure <code>(timeline, t) → FrameState</code>. The right abstraction — it is what will let preview and export agree once export is fixed. Needs extension, not rework.</td>
+        </tr>
+        <tr>
+          <td class="mono">anim/camera.ts</td>
+          <td>Pure pose function, no frame-to-frame damping. Correct call; keep it.</td>
+        </tr>
+        <tr>
+          <td class="mono">map/basemaps.ts</td>
+          <td>Clean provider abstraction with a working keyless tier. Extends naturally to terrain.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Technical debt, ranked</h3>
+
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>Sev</th><th>Finding</th><th>Evidence</th><th>Consequence</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="sev s-crit"></span></td>
+          <td><strong>React re-renders on every animation frame</strong></td>
+          <td><code>onFrame: (f) =&gt; setFrame(f)</code> in <code>App.tsx:95</code></td>
+          <td>The whole tree — including <code>StopList</code> and every row — reconciles at 60 fps. Will not survive a 50-stop trip.</td>
+        </tr>
+        <tr>
+          <td><span class="sev s-crit"></span></td>
+          <td><strong><code>App.tsx</code> is a god component</strong></td>
+          <td>394 lines, 11 <code>useState</code>, 29 hooks</td>
+          <td>Every feature touches it. With three agents this is <em>the</em> merge-conflict surface.</td>
+        </tr>
+        <tr>
+          <td><span class="sev s-crit"></span></td>
+          <td><strong>Repository has no commits</strong></td>
+          <td><code>git log</code> → fatal</td>
+          <td>No baseline to branch from. Blocks all parallel work.</td>
+        </tr>
+        <tr>
+          <td><span class="sev s-high"></span></td>
+          <td>Redundant GeoJSON writes per frame</td>
+          <td><code>player.ts:107–109</code></td>
+          <td><code>setStops</code> and <code>setAhead</code> rewrite unchanged collections 60×/s, forcing re-tessellation.</td>
+        </tr>
+        <tr>
+          <td><span class="sev s-high"></span></td>
+          <td>Arc geometry recomputed on every edit</td>
+          <td><code>buildTimeline</code> maps <code>arcPoints</code> over all legs</td>
+          <td>Editing stop 40 of 40 recomputes 39 untouched arcs. Needs a per-leg cache.</td>
+        </tr>
+        <tr>
+          <td><span class="sev s-high"></span></td>
+          <td>Export resolution is incidental</td>
+          <td>Captured file: 4096×2497</td>
+          <td>Output size is whatever the window happens to be. No aspect control — fatal for a social-video tool.</td>
+        </tr>
+        <tr>
+          <td><span class="sev s-med"></span></td>
+          <td>Single hard-coded route colour</td>
+          <td><code>THEMES</code> in <code>layers.ts</code></td>
+          <td>Reference uses a distinct colour per leg; our styling is not data-driven, so this is a structural change.</td>
+        </tr>
+        <tr>
+          <td><span class="sev s-med"></span></td>
+          <td><code>countryCode</code> captured but unused</td>
+          <td>Set in <code>App.tsx:140</code>, read nowhere</td>
+          <td>Flags and country announcements are nearly free — the data is already there.</td>
+        </tr>
+        <tr>
+          <td><span class="sev s-med"></span></td>
+          <td>1.25 MB single JS chunk</td>
+          <td>Build warning</td>
+          <td>MapLibre is unsplit. Acceptable now, worth code-splitting before launch.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- =========================================================== 2 ===== -->
+
+  <h2><span class="num">Deliverable 02</span>Feature gap analysis</h2>
+
+  <p class="prose">
+    Frame-by-frame against the reference, plus what the disassembled mult.dev
+    bundle exposes. “Visible in video” marks things a viewer would immediately
+    notice are missing.
+  </p>
+
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>Capability</th><th>Reference behaviour</th><th>FlightVis today</th><th class="num">Gap</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Per-leg route colour</strong><br><span class="mono" style="color:var(--muted)">visible in video</span></td>
+          <td>Each flight gets its own saturated hue — blue, orange, green, pink, purple, yellow. Completed routes persist and build a coloured web.</td>
+          <td>One accent colour for the entire trip.</td>
+          <td><span class="pill p-crit">Major</span></td>
+        </tr>
+        <tr>
+          <td><strong>Place labels</strong><br><span class="mono" style="color:var(--muted)">visible in video</span></td>
+          <td>Translucent rounded pill, country flag emoji, bold white name, soft shadow. Marker is a white dot inside a thin ring.</td>
+          <td>Plain halo text, no pill, no flag; marker is a flat circle.</td>
+          <td><span class="pill p-crit">Major</span></td>
+        </tr>
+        <tr>
+          <td><strong>Vehicle</strong><br><span class="mono" style="color:var(--muted)">visible in video</span></td>
+          <td>Shaded 3D aircraft sprite, oriented to heading, reads as a model above terrain.</td>
+          <td>Flat 2D SVG glyph — <em>and absent from exports entirely.</em></td>
+          <td><span class="pill p-crit">Major</span></td>
+        </tr>
+        <tr>
+          <td><strong>Distance counter</strong><br><span class="mono" style="color:var(--muted)">visible in video</span></td>
+          <td><code>+229 km</code> in large light numerals on the map, counting up during the leg.</td>
+          <td>Total only, in the transport bar — never in the output.</td>
+          <td><span class="pill p-crit">Major</span></td>
+        </tr>
+        <tr>
+          <td><strong>Outro statistics</strong><br><span class="mono" style="color:var(--muted)">visible in video</span></td>
+          <td><code>9 PLACES · 14 FLIGHTS · 1 COUNTRY · 5 540 KM</code>, numerals counting up over the receding globe.</td>
+          <td>None.</td>
+          <td><span class="pill p-crit">Major</span></td>
+        </tr>
+        <tr>
+          <td><strong>Country announcement</strong><br><span class="mono" style="color:var(--muted)">visible in video</span></td>
+          <td>Large flag + country name appears centre-low on entering a new country, then fades.</td>
+          <td>None.</td>
+          <td><span class="pill p-high">Notable</span></td>
+        </tr>
+        <tr>
+          <td><strong>3D terrain</strong><br><span class="mono" style="color:var(--muted)">visible in video</span></td>
+          <td>Real relief under an oblique camera; ridges and valleys carry the sense of flight.</td>
+          <td>Flat raster imagery.</td>
+          <td><span class="pill p-high">Notable</span></td>
+        </tr>
+        <tr>
+          <td><strong>Aspect / resolution presets</strong></td>
+          <td>Explicit render targets — 1080p and 4K, 30/60 fps, duration caps.</td>
+          <td>Whatever size the window is. No vertical format.</td>
+          <td><span class="pill p-crit">Major</span></td>
+        </tr>
+        <tr>
+          <td><strong>Intro sequence</strong></td>
+          <td>Globe-to-first-stop descent with the country title holding under it.</td>
+          <td>Zoom-in exists but is unstyled and carries no titles.</td>
+          <td><span class="pill p-med">Minor</span></td>
+        </tr>
+        <tr>
+          <td><strong>Route import</strong></td>
+          <td>GPX, FIT, GeoJSON, KML.</td>
+          <td>Manual entry only.</td>
+          <td><span class="pill p-high">Notable</span></td>
+        </tr>
+        <tr>
+          <td><strong>Road-following ground legs</strong></td>
+          <td>Google Directions for car/bike/walk.</td>
+          <td>Great-circle arc regardless of mode.</td>
+          <td><span class="pill p-med">Minor</span></td>
+        </tr>
+        <tr>
+          <td><strong>Music beds</strong></td>
+          <td>Built-in library.</td>
+          <td>None.</td>
+          <td><span class="pill p-low">Decline</span></td>
+        </tr>
+        <tr>
+          <td><strong>Server-side rendering</strong></td>
+          <td>Firebase pipeline; render happens off-device.</td>
+          <td>In-browser.</td>
+          <td><span class="pill p-low">Decline</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout challenge">
+    <h4>Challenge: parity is the wrong target for two of these</h4>
+    <p>
+      <strong>Music</strong> is a licensing and storage problem wearing a feature
+      costume — and users overwhelmingly add audio in the app they post from.
+      Ship “export clean video” well instead.
+    </p>
+    <p>
+      <strong>Server-side rendering</strong> is mult’s workaround for browser
+      encoding limits. WebCodecs now closes most of that gap at zero
+      infrastructure cost. Staying client-side is a genuine advantage — no
+      account, no queue, no upload of someone’s travel history.
+    </p>
+    <p>
+      Conversely, I have rated <strong>aspect presets</strong> as Major even
+      though the reference video never shows the UI. This is a tool for making
+      shareable clips, and the dominant format is 9:16. Shipping without vertical
+      output would be the single biggest product miss on this list — larger than
+      any individual visual gap.
+    </p>
+  </div>
+
+  <!-- =========================================================== 3 ===== -->
+
+  <h2><span class="num">Deliverable 03</span>Recommended architectural changes</h2>
+
+  <p class="prose">
+    Four changes. All four must land before feature work fans out — not for
+    purity, but because each one is a file that all three agents would otherwise
+    edit simultaneously.
+  </p>
+
+  <h3>A1 · Composite capture target</h3>
+  <p class="prose">
+    The forcing constraint. Since DOM cannot be captured, the renderer becomes
+    two canvases and a compositor:
+  </p>
+  <ul class="prose">
+    <li><strong>Map canvas</strong> — MapLibre, as today.</li>
+    <li><strong>HUD canvas</strong> — a 2D canvas, exactly overlaid, drawing screen-space elements: distance counter, country title, outro stats, watermark.</li>
+    <li><strong>Composite canvas</strong> — draws map then HUD each frame. Preview shows it; export captures it. One code path, so what you watch is what you get.</li>
+  </ul>
+  <p class="prose">
+    Map-<em>anchored</em> things do not belong in the HUD. Place pills and
+    vehicles must stay inside MapLibre so they inherit collision detection and
+    occlusion behind the globe's horizon. The technique: render each pill
+    (flag + text + background) to an offscreen canvas once, register it with
+    <code>map.addImage()</code>, and place it via a symbol layer's
+    <code>icon-image</code>. That yields colour emoji and pixel control while
+    keeping MapLibre's placement engine.
+  </p>
+
+  <h3>A2 · Deterministic encoder</h3>
+  <p class="prose">
+    Replace the <code>MediaRecorder</code> + <code>requestFrame</code> pairing
+    with <code>VideoEncoder</code> (WebCodecs), which accepts an explicit
+    timestamp per frame. This fixes the 103-second bug at its root rather than
+    papering over it, and unlocks fixed output dimensions independent of window
+    size. Keep a <code>MediaRecorder</code> fallback for browsers without
+    WebCodecs, clearly labelled as approximate.
+  </p>
+
+  <h3>A3 · State store, split by slice</h3>
+  <p class="prose">
+    Lift <code>App.tsx</code>'s eleven <code>useState</code> hooks into four
+    independent slices — <code>trip</code>, <code>style</code>,
+    <code>playback</code>, <code>export</code>. Components subscribe to only
+    what they read. Two payoffs: the per-frame readout stops re-rendering the
+    stop list, and three agents can work without colliding in one file.
+  </p>
+  <p class="prose">
+    Use Zustand. It is ~1 kB, needs no provider, and supports selector
+    subscriptions — which is the actual requirement here, not ceremony.
+    Critically, the live frame state must live <em>outside</em> React: the
+    player writes to a mutable ref and a single throttled subscriber (~10 Hz)
+    updates the readout. React should never see 60 fps.
+  </p>
+
+  <h3>A4 · Layer registry</h3>
+  <p class="prose">
+    <code>layers.ts</code> is one class owning every source and layer. Three of
+    the planned features add layers to it. Split into independent modules —
+    <code>RouteLayer</code>, <code>StopLayer</code>, <code>VehicleLayer</code>,
+    <code>CountryLayer</code> — each owning its own sources, implementing a
+    common <code>install / update / setTheme / destroy</code> interface, and
+    registered with a thin manager that handles style-reload replay. Agents then
+    own separate files.
+  </p>
+  <p class="prose">
+    Carry per-feature styling in GeoJSON properties and read it with
+    <code>['get', 'color']</code> expressions, rather than one paint value per
+    layer. Per-leg colour depends on this.
+  </p>
+
+  <div class="callout">
+    <h4>Explicitly not changing</h4>
+    <p>
+      The pure core — <code>greatCircle</code>, <code>timeline</code>,
+      <code>camera</code> — stays as is. It is correct, tested, and already the
+      right shape. Resist the urge to “modernise” it while touching everything
+      around it.
+    </p>
+  </div>
+
+  <!-- =========================================================== 4 ===== -->
+
+  <h2><span class="num">Deliverable 04</span>Milestones &amp; issues</h2>
+
+  <div class="cards">
+    <div class="card"><span class="k">Milestone 0</span><div class="v">4</div><div class="n">Foundations — serial, blocks everything</div></div>
+    <div class="card"><span class="k">Milestone 1</span><div class="v">5</div><div class="n">Visual parity with the reference</div></div>
+    <div class="card"><span class="k">Milestone 2</span><div class="v">5</div><div class="n">Narrative overlay layer</div></div>
+    <div class="card"><span class="k">Milestone 3</span><div class="v">3</div><div class="n">Output &amp; formats</div></div>
+    <div class="card"><span class="k">Milestone 4</span><div class="v">4</div><div class="n">Editor experience</div></div>
+    <div class="card"><span class="k">Milestone 5</span><div class="v">3</div><div class="n">Beyond the reference</div></div>
+  </div>
+
+  <h3>Milestone 0 — Foundations</h3>
+  <p class="prose">
+    <strong>Exit criteria:</strong> main is committed and green in CI; no
+    component holds cross-cutting state; export produces a file whose duration
+    matches the timeline to within one frame.
+  </p>
+
+  <div class="strip">
+    <header>
+      <span class="id">FV-01</span>
+      <span class="title">Baseline commit, CI, and contribution conventions</span>
+      <span class="pill p-crit">P0</span><span class="pill p-c">Agent C</span>
+    </header>
+    <div class="body">
+      <p>Commit the MVP, add a CI workflow, and write the conventions every later branch depends on.</p>
+      <dl>
+        <dt>Scope</dt><dd>Initial commit; <code>.github/workflows/ci.yml</code> running <code>build</code>, <code>test</code>, <code>lint</code>; <code>CONTRIBUTING.md</code> with branch naming, commit format, and the file-ownership matrix from Deliverable&nbsp;5.</dd>
+        <dt>Accept</dt><dd><ul><li>CI green on a PR and on main</li><li>Branch protection on main: CI required, no direct pushes</li><li>Ownership matrix published</li></ul></dd>
+        <dt>Deps</dt><dd>None. <strong>Blocks every other issue.</strong></dd>
+        <dt>Test</dt><dd>Open a throwaway PR; confirm CI runs and protection blocks a direct push.</dd>
+        <dt>UI pass</dt><dd>Not applicable.</dd>
+      </dl>
+    </div>
+  </div>
+
+  <div class="strip">
+    <header>
+      <span class="id">FV-02</span>
+      <span class="title">Extract application state into Zustand slices</span>
+      <span class="pill p-crit">P0</span><span class="pill p-c">Agent C</span>
+    </header>
+    <div class="body">
+      <p>Dissolve the god component and stop React re-rendering at 60 fps.</p>
+      <dl>
+        <dt>Scope</dt><dd><code>src/store/{trip,style,playback,export}.ts</code>. <code>App.tsx</code> becomes layout only. Live frame state moves to a mutable ref with a throttled (~10 Hz) subscriber for the readout.</dd>
+        <dt>Accept</dt><dd><ul><li><code>App.tsx</code> under 120 lines, zero <code>useState</code></li><li>React DevTools profiler: <code>StopList</code> does not re-render during playback</li><li>Playback holds 60 fps with 50 stops</li><li>Behaviour otherwise unchanged — trip persistence included</li></ul></dd>
+        <dt>Files</dt><dd class="mono">App.tsx, store/*, ui/*</dd>
+        <dt>Deps</dt><dd>FV-01</dd>
+        <dt>Test</dt><dd>Store unit tests for every action; a 50-stop fixture with a profiler assertion on render counts.</dd>
+        <dt>UI pass</dt><dd>None — pure refactor. Visual diff must be empty.</dd>
+      </dl>
+    </div>
+  </div>
+
+  <div class="strip">
+    <header>
+      <span class="id">FV-03</span>
+      <span class="title">Layer registry and data-driven styling</span>
+      <span class="pill p-crit">P0</span><span class="pill p-a">Agent A</span>
+    </header>
+    <div class="body">
+      <p>Split the monolithic layer class so three agents can add layers without colliding.</p>
+      <dl>
+        <dt>Scope</dt><dd><code>MapLayer</code> interface (<code>install/update/setTheme/destroy</code>); <code>LayerManager</code> owning registration and style-reload replay; split existing layers into <code>RouteLayer</code> / <code>StopLayer</code> / <code>VehicleLayer</code>. Styling moves into feature properties read via <code>['get', …]</code>.</dd>
+        <dt>Accept</dt><dd><ul><li>Each layer in its own file with no imports from siblings</li><li>Basemap switch preserves all layer state (existing behaviour, now covered by a test)</li><li>Per-frame writes skipped when the payload is unchanged</li></ul></dd>
+        <dt>Files</dt><dd class="mono">map/layers/* (new), map/layerManager.ts, anim/player.ts</dd>
+        <dt>Deps</dt><dd>FV-01</dd>
+        <dt>Test</dt><dd>Headless-GL or mocked-map unit tests for the replay path; manual sweep of all five basemaps mid-animation.</dd>
+        <dt>UI pass</dt><dd>None — refactor. Visual diff must be empty.</dd>
+      </dl>
+    </div>
+  </div>
+
+  <div class="strip">
+    <header>
+      <span class="id">FV-04</span>
+      <span class="title">Composite capture target and deterministic encoder</span>
+      <span class="pill p-crit">P0</span><span class="pill p-b">Agent B</span>
+    </header>
+    <div class="body">
+      <p>Fix both export defects and establish the surface every overlay feature draws onto.</p>
+      <dl>
+        <dt>Scope</dt><dd>Three-canvas compositor (map + HUD → composite). <code>VideoEncoder</code> path with explicit per-frame timestamps; <code>MediaRecorder</code> fallback behind a capability check. Export renders at a target size decoupled from the window.</dd>
+        <dt>Accept</dt><dd><ul><li>A 30 s timeline at 30 fps yields a file of 30 s ±1 frame — asserted in CI via <code>ffprobe</code></li><li>Frame <em>n</em> of the file is pixel-identical to <code>applyFrame(n/fps)</code></li><li>HUD canvas content appears in the output</li><li>Fallback path warns that timing is approximate</li></ul></dd>
+        <dt>Files</dt><dd class="mono">anim/export.ts, anim/compositor.ts (new), hud/ (new, scaffold only)</dd>
+        <dt>Deps</dt><dd>FV-01</dd>
+        <dt>Test</dt><dd>Automated: export a fixture in headless Chrome, assert duration and frame hashes. This is the regression gate that should have caught the original bug.</dd>
+        <dt>UI pass</dt><dd>Deferred to FV-17 (progress and ETA).</dd>
+      </dl>
+    </div>
+  </div>
+
+  <h3>Milestone 1 — Visual parity</h3>
+  <p class="prose">
+    <strong>Exit criteria:</strong> a still frame from FlightVis and one from the
+    reference video, same route, are distinguishable only by basemap vendor.
+  </p>
+
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Issue</th><th>Scope &amp; acceptance</th><th>Deps</th><th>Agent</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="mono">FV-05</td>
+          <td><strong>Per-leg categorical colours</strong> <span class="pill p-high">P1</span></td>
+          <td>Palette assigned per leg, stable across edits, carried in feature properties. Accept: 12-leg trip shows no adjacent-hue collision; all legs legible on satellite, dark and light; colour persists when a stop is reordered. <em>Implementing agent must load the <code>dataviz</code> skill before fixing the palette.</em></td>
+          <td class="mono">FV-03</td>
+          <td><span class="pill p-a">A</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-06</td>
+          <td><strong>Pill labels with flags</strong> <span class="pill p-crit">P0</span></td>
+          <td>Pre-rendered pill sprites via <code>map.addImage</code> + symbol layer. Flag from the <code>countryCode</code> already on every stop. Accept: colour emoji renders; collision suppresses overlap; pills occlude correctly behind the horizon; sprite cache is invalidated on rename and DPR change.</td>
+          <td class="mono">FV-03</td>
+          <td><span class="pill p-a">A</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-07</td>
+          <td><strong>In-canvas 3D vehicle</strong> <span class="pill p-crit">P0</span></td>
+          <td>Replace the DOM marker with a symbol layer using shaded sprites per transport mode, <code>icon-rotate</code> bound to heading. Accept: <strong>vehicle present in exported frames</strong>; rotation correct across the antimeridian; all five modes have artwork.</td>
+          <td class="mono">FV-03, FV-04</td>
+          <td><span class="pill p-a">A</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-08</td>
+          <td><strong>Terrain &amp; atmosphere</strong> <span class="pill p-med">P2</span></td>
+          <td>MapLibre terrain from MapTiler DEM when a key is present; graceful flat fallback otherwise. Accept: relief visible under oblique camera; no z-fighting on routes; keyless mode unaffected; documented as key-gated.</td>
+          <td class="mono">FV-03</td>
+          <td><span class="pill p-b">B</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-09</td>
+          <td><strong>Marker reticle &amp; arrival beat</strong> <span class="pill p-med">P2</span></td>
+          <td>Dot-inside-ring marker; ring expands once on arrival. Accept: animation driven by timeline position, not wall-clock, so it survives scrubbing and export identically.</td>
+          <td class="mono">FV-03</td>
+          <td><span class="pill p-a">A</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Milestone 2 — Narrative overlay</h3>
+  <p class="prose">
+    <strong>Exit criteria:</strong> the full arc — intro title, country
+    announcements, running distance, outro statistics — plays and exports
+    identically.
+  </p>
+
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Issue</th><th>Scope &amp; acceptance</th><th>Deps</th><th>Agent</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="mono">FV-10</td>
+          <td><strong>HUD renderer</strong> <span class="pill p-crit">P0</span></td>
+          <td>Declarative screen-space elements drawn to the HUD canvas; each a pure <code>(state, t) → draw</code>. Shared text, shadow and easing helpers; DPR-correct. Accept: adding an element touches no existing element; identical in preview and export.</td>
+          <td class="mono">FV-04</td>
+          <td><span class="pill p-b">B</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-11</td>
+          <td><strong>Distance counter</strong> <span class="pill p-high">P1</span></td>
+          <td><code>+229 km</code> counting up during each leg, fading between. Accept: value matches <code>FrameState.distanceKm</code> exactly; respects a km/mi unit setting; digits do not jitter (tabular figures).</td>
+          <td class="mono">FV-10</td>
+          <td><span class="pill p-b">B</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-12</td>
+          <td><strong>Country announcement</strong> <span class="pill p-med">P2</span></td>
+          <td>Derive country-change events from the timeline; show flag + name, hold, fade. Accept: fires only on genuine change; no flicker on a same-country leg; suppressible in settings.</td>
+          <td class="mono">FV-10</td>
+          <td><span class="pill p-c">C</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-13</td>
+          <td><strong>Outro statistics</strong> <span class="pill p-high">P1</span></td>
+          <td>Places / flights / countries / distance, counting up over the ending pull-back. Accept: counts verified against trip data; space-grouped thousands; composes with the existing <code>endingZoomOut</code> camera rather than fighting it.</td>
+          <td class="mono">FV-10</td>
+          <td><span class="pill p-b">B</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-14</td>
+          <td><strong>Intro sequence</strong> <span class="pill p-med">P2</span></td>
+          <td>Globe-to-first-stop descent with the country title held beneath. Accept: timing is a fraction of total duration, not a constant; skippable; no black frames at the head.</td>
+          <td class="mono">FV-10</td>
+          <td><span class="pill p-c">C</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Milestones 3–5</h3>
+
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Issue</th><th>Scope &amp; acceptance</th><th>Deps</th><th>Agent</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="mono">FV-15</td>
+          <td><strong>Aspect &amp; resolution presets</strong> <span class="pill p-crit">P0</span></td>
+          <td>16:9, 9:16, 1:1, 4:5 at 720p/1080p/4K, 30/60 fps. Live safe-area framing in the editor so composition is visible before export. Accept: output dimensions exact and window-independent; camera framing adapts to aspect rather than cropping.</td>
+          <td class="mono">FV-04</td>
+          <td><span class="pill p-b">B</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-16</td>
+          <td><strong>Encoder quality &amp; formats</strong> <span class="pill p-high">P1</span></td>
+          <td>H.264 MP4 via WebCodecs + muxer; quality presets; realistic size estimate. Accept: MP4 plays in QuickTime and uploads to Instagram and TikTok without re-encode warnings.</td>
+          <td class="mono">FV-04, FV-15</td>
+          <td><span class="pill p-b">B</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-17</td>
+          <td><strong>Export progress &amp; ETA</strong> <span class="pill p-med">P2</span></td>
+          <td>Live preview, honest ETA, cancel, completion state. Accept: ETA within 20% after 10% progress; cancel is immediate and leaves no partial file.</td>
+          <td class="mono">FV-15</td>
+          <td><span class="pill p-a">A</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-18</td>
+          <td><strong>Multi-trip, undo/redo, autosave</strong> <span class="pill p-high">P1</span></td>
+          <td>Named trips in IndexedDB; command-pattern undo stack. Accept: ⌘Z/⇧⌘Z across all edits; survives reload; migration from the existing localStorage key.</td>
+          <td class="mono">FV-02</td>
+          <td><span class="pill p-c">C</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-19</td>
+          <td><strong>Drag-to-reorder &amp; inline editing</strong> <span class="pill p-med">P2</span></td>
+          <td>Pointer DnD with full keyboard parity; rename in place; per-leg duration override. Accept: keyboard reorder announced to screen readers; arrow buttons retained as the accessible path.</td>
+          <td class="mono">FV-02</td>
+          <td><span class="pill p-c">C</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-20</td>
+          <td><strong>Import GPX / KML / GeoJSON</strong> <span class="pill p-med">P2</span></td>
+          <td>Drag-and-drop with a preview-and-confirm step; track simplification. Accept: a 10 000-point GPX imports in under 2 s and simplifies to a usable stop list; malformed files fail with a specific message.</td>
+          <td class="mono">FV-02</td>
+          <td><span class="pill p-c">C</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-21</td>
+          <td><strong>Search upgrade</strong> <span class="pill p-med">P2</span></td>
+          <td>Flags and type icons in results, recent places, paste <code>lat,lng</code>, offline fallback. Accept: full keyboard operation; graceful degradation when Photon is rate-limited.</td>
+          <td class="mono">FV-02</td>
+          <td><span class="pill p-a">A</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-22</td>
+          <td><strong>Per-leg camera &amp; timing overrides</strong> <span class="pill p-low">P3</span></td>
+          <td>Pin a leg's duration, camera mode or zoom; the rest redistribute. <em>Beyond reference.</em> Accept: overrides survive reorder; timeline stays pure.</td>
+          <td class="mono">FV-02, FV-15</td>
+          <td><span class="pill p-b">B</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-23</td>
+          <td><strong>Shareable trip links</strong> <span class="pill p-low">P3</span></td>
+          <td>Whole trip encoded in the URL fragment — no backend, no account. <em>Beyond reference.</em> Accept: a 20-stop trip fits in a shareable URL; round-trips exactly.</td>
+          <td class="mono">FV-18</td>
+          <td><span class="pill p-c">C</span></td>
+        </tr>
+        <tr>
+          <td class="mono">FV-24</td>
+          <td><strong>Natural-language trip entry</strong> <span class="pill p-low">P3</span></td>
+          <td>“Flew Paris to Tokyo in March, then train to Osaka” → parsed stops. Matches mult’s Trip GPT. Accept: works without a key via pattern parsing; optional LLM path for messier input.</td>
+          <td class="mono">FV-21</td>
+          <td><span class="pill p-c">C</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- =========================================================== 5 ===== -->
+
+  <h2><span class="num">Deliverable 05</span>Agents &amp; responsibilities</h2>
+
+  <div class="callout challenge">
+    <h4>Challenge: the two-pass split you proposed will cause rework here</h4>
+    <p>
+      “Functionality agent, then UI/UX agent” works when behaviour and
+      appearance are separable. In this product they are the same artifact — a
+      pill label, a counter, a camera move <em>is</em> its visual design. An
+      agent told to “make the distance counter work” will invent a placement,
+      a typeface and an easing curve; the polish agent then rewrites all of it.
+      That is not two passes, it is one pass done twice.
+    </p>
+    <p><strong>What I recommend instead:</strong></p>
+    <ul>
+      <li><strong>Write the visual spec before the pass, not after.</strong> Deliverable&nbsp;7 fixes the tokens, type scale and easing curves up front. Pass 1 implements <em>against</em> that spec, so it is not guessing.</li>
+      <li><strong>Pass 2 becomes a review-and-refine gate, not a reimplementation.</strong> A different agent diffs against the reference video frame-by-frame, fixes timing and spacing, and signs off. Roughly a quarter of pass 1’s effort.</li>
+      <li><strong>Skip pass 2 where there is no surface.</strong> FV-01 to FV-04, FV-16 and FV-20 have no meaningful UI. Forcing a cosmetic pass on an encoder wastes a cycle.</li>
+    </ul>
+    <p>
+      This keeps your two-pass intent — independent eyes before anything is
+      called done — without paying for the same work twice.
+    </p>
+  </div>
+
+  <h3>Standing assignments</h3>
+
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>Agent</th><th>Domain</th><th>Owns</th><th>Reviews</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="pill p-a">Agent A</span><br><strong>Cartography</strong></td>
+          <td>Everything drawn <em>in</em> the map canvas: layers, sprites, colour, markers.</td>
+          <td class="mono">map/layers/*, map/sprites/*, map/basemaps.ts</td>
+          <td>Agent B’s UI passes</td>
+        </tr>
+        <tr>
+          <td><span class="pill p-b">Agent B</span><br><strong>Motion &amp; output</strong></td>
+          <td>Time, camera, compositing, encoding, formats.</td>
+          <td class="mono">anim/*, hud/*, export presets</td>
+          <td>Agent C’s UI passes</td>
+        </tr>
+        <tr>
+          <td><span class="pill p-c">Agent C</span><br><strong>Shell &amp; data</strong></td>
+          <td>Store, editor surface, persistence, import, search.</td>
+          <td class="mono">store/*, ui/*, geo/*, trip.ts</td>
+          <td>Agent A’s UI passes</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="prose">
+    Review rotates A→B→C→A so no agent signs off its own work and each sees a
+    domain it does not own. Ownership is about <em>write</em> access during a
+    milestone; anyone may read anything.
+  </p>
+
+  <h3>File-ownership matrix</h3>
+  <p class="prose">
+    The practical conflict-avoidance device. If an issue needs a write outside
+    its agent’s column, it must be split or sequenced — never resolved by a
+    merge.
+  </p>
+
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr><th>Path</th><th>M0</th><th>M1</th><th>M2</th><th>M3</th><th>M4</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="mono">src/store/</td><td><span class="pill p-c">C</span></td><td>—</td><td>—</td><td>—</td><td><span class="pill p-c">C</span></td></tr>
+        <tr><td class="mono">src/map/layers/</td><td><span class="pill p-a">A</span></td><td><span class="pill p-a">A</span></td><td>—</td><td>—</td><td>—</td></tr>
+        <tr><td class="mono">src/anim/export.ts</td><td><span class="pill p-b">B</span></td><td>—</td><td>—</td><td><span class="pill p-b">B</span></td><td>—</td></tr>
+        <tr><td class="mono">src/hud/</td><td><span class="pill p-b">B</span></td><td>—</td><td><span class="pill p-b">B</span></td><td>—</td><td>—</td></tr>
+        <tr><td class="mono">src/ui/</td><td><span class="pill p-c">C</span></td><td>—</td><td>—</td><td><span class="pill p-a">A</span></td><td><span class="pill p-c">C</span></td></tr>
+        <tr><td class="mono">src/anim/timeline.ts</td><td>frozen</td><td>frozen</td><td><span class="pill p-b">B</span></td><td>—</td><td>—</td></tr>
+        <tr><td class="mono">src/App.tsx</td><td><span class="pill p-c">C</span></td><td colspan="4">frozen after M0 — layout only</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Handoff criteria</h3>
+  <p class="prose">An issue moves from pass 1 to pass 2 only when all of:</p>
+  <ol class="prose">
+    <li>Every acceptance criterion is demonstrably met, with evidence in the PR.</li>
+    <li><code>build</code>, <code>test</code>, <code>lint</code> green; new logic has tests.</li>
+    <li>Preview and exported output verified identical — a frame hash, not a glance.</li>
+    <li>No regression in the 50-stop performance fixture.</li>
+    <li>Reference screenshots attached: ours beside the matching video frame.</li>
+  </ol>
+  <p class="prose">Pass 2 signs off only when all of:</p>
+  <ol class="prose">
+    <li>Matches Deliverable 7's tokens, type scale and easing — no ad-hoc values.</li>
+    <li>Frame-diffed against the reference at three timeline points.</li>
+    <li>Both themes and all five basemaps checked.</li>
+    <li>Keyboard path works; <code>prefers-reduced-motion</code> honoured.</li>
+    <li>Checked at 390 px wide and at 9:16 export framing.</li>
+  </ol>
+
+  <!-- =========================================================== 6 ===== -->
+
+  <h2><span class="num">Deliverable 06</span>Execution order &amp; dependencies</h2>
+
+  <div class="scroll">
+    <div class="dag">
+      <div class="dag-col">
+        <div class="dag-head">Stage 1 <b>Foundations</b></div>
+        <div class="node n-c crit"><span class="nid">FV-01</span><span class="nt">Commit + CI</span></div>
+        <div class="node n-c"><span class="nid">FV-02</span><span class="nt">Store slices</span></div>
+        <div class="node n-a"><span class="nid">FV-03</span><span class="nt">Layer registry</span></div>
+        <div class="node n-b crit"><span class="nid">FV-04</span><span class="nt">Compositor + encoder</span></div>
+      </div>
+      <div class="dag-col">
+        <div class="dag-head">Stage 2 <b>Visual parity</b></div>
+        <div class="node n-a"><span class="nid">FV-06</span><span class="nt">Pill labels</span></div>
+        <div class="node n-a crit"><span class="nid">FV-07</span><span class="nt">In-canvas vehicle</span></div>
+        <div class="node n-a"><span class="nid">FV-05</span><span class="nt">Per-leg colour</span></div>
+        <div class="node n-b"><span class="nid">FV-10</span><span class="nt">HUD renderer</span></div>
+        <div class="node n-c"><span class="nid">FV-18</span><span class="nt">Multi-trip + undo</span></div>
+      </div>
+      <div class="dag-col">
+        <div class="dag-head">Stage 3 <b>Narrative</b></div>
+        <div class="node n-b"><span class="nid">FV-11</span><span class="nt">Distance counter</span></div>
+        <div class="node n-b"><span class="nid">FV-13</span><span class="nt">Outro stats</span></div>
+        <div class="node n-a"><span class="nid">FV-09</span><span class="nt">Marker reticle</span></div>
+        <div class="node n-c"><span class="nid">FV-12</span><span class="nt">Country title</span></div>
+        <div class="node n-c"><span class="nid">FV-19</span><span class="nt">Drag reorder</span></div>
+      </div>
+      <div class="dag-col">
+        <div class="dag-head">Stage 4 <b>Output</b></div>
+        <div class="node n-b crit"><span class="nid">FV-15</span><span class="nt">Aspect presets</span></div>
+        <div class="node n-b"><span class="nid">FV-08</span><span class="nt">Terrain</span></div>
+        <div class="node n-c"><span class="nid">FV-14</span><span class="nt">Intro sequence</span></div>
+        <div class="node n-c"><span class="nid">FV-20</span><span class="nt">GPX import</span></div>
+        <div class="node n-a"><span class="nid">FV-21</span><span class="nt">Search upgrade</span></div>
+      </div>
+      <div class="dag-col">
+        <div class="dag-head">Stage 5 <b>Finish</b></div>
+        <div class="node n-b"><span class="nid">FV-16</span><span class="nt">MP4 + quality</span></div>
+        <div class="node n-a"><span class="nid">FV-17</span><span class="nt">Export UX</span></div>
+        <div class="node n-b"><span class="nid">FV-22</span><span class="nt">Leg overrides</span></div>
+        <div class="node n-c"><span class="nid">FV-23</span><span class="nt">Share links</span></div>
+        <div class="node n-c"><span class="nid">FV-24</span><span class="nt">NL trip entry</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="legend">
+    <span><i class="swatch" style="background:var(--accent)"></i> Agent A — cartography</span>
+    <span><i class="swatch" style="background:var(--cyan)"></i> Agent B — motion &amp; output</span>
+    <span><i class="swatch" style="background:var(--violet)"></i> Agent C — shell &amp; data</span>
+    <span><i class="swatch" style="box-shadow:inset 0 0 0 1px var(--red);background:transparent"></i> critical path</span>
+  </div>
+
+  <h3>The critical path</h3>
+  <p class="prose">
+    <code>FV-01 → FV-04 → FV-07 → FV-15</code>. Everything else has slack.
+    FV-04 is the one to watch: it gates the vehicle fix, the entire HUD layer and
+    all format work. If it slips, three agents starve.
+  </p>
+
+  <h3>Sequencing rules</h3>
+  <ul class="prose">
+    <li><strong>Stage 1 is serial for FV-01, then parallel.</strong> FV-02/03/04 touch disjoint files and can run concurrently once the baseline exists.</li>
+    <li><strong>No stage-2 work starts before its stage-1 dependency merges to main.</strong> Branching off an unmerged refactor is how three agents produce one unmergeable tree.</li>
+    <li><strong>UI passes run one stage behind.</strong> While stage 3 is built, stage 2's polish passes run in parallel — agents are never idle and never reviewing their own work.</li>
+  </ul>
+
+  <h3>Branching &amp; worktrees</h3>
+  <ul class="prose">
+    <li><code>main</code> protected; CI required; linear history via squash-merge.</li>
+    <li>One git worktree per agent — <code>../fv-agent-a</code> etc. — so three checkouts coexist without stashing. Pair this with the ownership matrix and conflicts become rare rather than managed.</li>
+    <li>Branches <code>feat/fv-07-canvas-vehicle</code>, <code>polish/fv-07-…</code> for the second pass. One issue per branch; rebase on main daily.</li>
+    <li><strong>No long-lived integration branch.</strong> With disjoint ownership, merging each issue straight to main is safer than accumulating a milestone branch that diverges for two weeks.</li>
+    <li>Tag each milestone exit (<code>m1-visual-parity</code>) so a regression can be bisected to a milestone immediately.</li>
+  </ul>
+
+  <!-- =========================================================== 7 ===== -->
+
+  <h2><span class="num">Deliverable 07</span>Shared design &amp; animation guidelines</h2>
+
+  <p class="prose">
+    Written before implementation so pass 1 builds to a spec instead of
+    improvising. Values are derived from measurements of the reference video.
+  </p>
+
+  <h3>Overlay typography</h3>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>Role</th><th>Treatment</th><th>Used by</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Statistic</strong></td><td>Light weight (300), tight tracking (−0.02em), tabular figures, space-grouped thousands</td><td class="mono">FV-13</td></tr>
+        <tr><td><strong>Statistic label</strong></td><td>Uppercase, 0.14em tracking, ~28% of the numeral's size, 70% opacity</td><td class="mono">FV-13</td></tr>
+        <tr><td><strong>Place name</strong></td><td>Semibold (600), white, 1px dark shadow at 35%</td><td class="mono">FV-06</td></tr>
+        <tr><td><strong>Country title</strong></td><td>Medium (500), ~2× place-name size, flag at cap height</td><td class="mono">FV-12, FV-14</td></tr>
+        <tr><td><strong>Distance counter</strong></td><td>Light (300), 85% white, unit suffix at 45% size</td><td class="mono">FV-11</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="prose">
+    All overlay sizes are expressed as a fraction of output <em>height</em>, not
+    pixels. This is non-negotiable: the same spec has to hold at 720p and 4K, and
+    at 9:16 as well as 16:9.
+  </p>
+
+  <h3>Route palette — starting point</h3>
+  <div class="pal">
+    <div><i style="background:#4a9eff"></i><span>#4A9EFF</span></div>
+    <div><i style="background:#ff9f45"></i><span>#FF9F45</span></div>
+    <div><i style="background:#3ecf8e"></i><span>#3ECF8E</span></div>
+    <div><i style="background:#f2617a"></i><span>#F2617A</span></div>
+    <div><i style="background:#b38cf5"></i><span>#B38CF5</span></div>
+    <div><i style="background:#ffd84a"></i><span>#FFD84A</span></div>
+    <div><i style="background:#43cfd6"></i><span>#43CFD6</span></div>
+  </div>
+  <p class="prose">
+    Seven hues cycled per leg, sampled to match the reference. Treat these as a
+    draft: FV-05's owner must load the <code>dataviz</code> skill and validate
+    the final set for adjacent-hue separation and legibility against satellite,
+    dark and light grounds before locking it in.
+  </p>
+
+  <h3>Motion</h3>
+  <div class="scroll">
+    <table>
+      <thead><tr><th>Element</th><th>Duration</th><th>Curve</th><th>Note</th></tr></thead>
+      <tbody>
+        <tr><td>Label fade in/out</td><td>280 ms</td><td class="mono">ease-out / ease-in</td><td>Never cross-fade two labels for the same stop</td></tr>
+        <tr><td>Arrival ring</td><td>520 ms</td><td class="mono">cubic-bezier(.16,1,.3,1)</td><td>Fires once; scale 1→2.2 with opacity 1→0</td></tr>
+        <tr><td>Distance counter</td><td>leg duration</td><td class="mono">linear on distance</td><td>Drive from distance, not time, so it matches the arc</td></tr>
+        <tr><td>Country title</td><td>400 in / 900 hold / 500 out</td><td class="mono">ease-out / ease-in</td><td>Hold scales with total duration</td></tr>
+        <tr><td>Outro counters</td><td>1200 ms</td><td class="mono">cubic-bezier(.22,1,.36,1)</td><td>Staggered 80 ms apart, left to right</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout">
+    <h4>The one rule that matters most</h4>
+    <p>
+      <strong>Every animation is a pure function of timeline position, never of
+      wall-clock time.</strong> No <code>setTimeout</code>, no CSS transitions,
+      no <code>Date.now()</code> in anything that renders. Scrubbing backwards
+      must show exactly what playing forwards showed, and the exported frame at
+      <em>t</em> must equal the preview frame at <em>t</em>.
+    </p>
+    <p>
+      This is already true of the timeline and camera. It must stay true as
+      twenty issues add animated elements — which is why it belongs in the review
+      checklist, not just here.
+    </p>
+  </div>
+
+  <h3>Editor surface</h3>
+  <ul class="prose">
+    <li>Keep the existing token set in <code>styles.css</code>; migrate to CSS custom properties on <code>:root</code> during FV-02 so three agents extend one scale.</li>
+    <li>Spacing on a 4 px grid. Radii: 6 px controls, 10 px panels, 999 px pills.</li>
+    <li>Every control reachable and operable by keyboard; drag-and-drop always has a keyboard equivalent.</li>
+    <li>The map is the product — chrome stays quiet. New controls go into existing groups before new panels are invented.</li>
+  </ul>
+
+  <!-- =========================================================== 8 ===== -->
+
+  <h2><span class="num">Deliverable 08</span>Beyond the reference</h2>
+
+  <p class="prose">
+    Parity is the floor. These are where FlightVis can be better, ordered by
+    value against effort.
+  </p>
+
+  <div class="cards">
+    <div class="card">
+      <span class="k">01 · High value</span>
+      <div class="v" style="font-size:18px">Vertical-first</div>
+      <div class="n">mult treats 9:16 as an export option. Make it the default and frame the camera <em>for</em> the aspect — a tall frame wants a different pitch and zoom than a wide one. Most of these videos are watched on a phone, full-bleed.</div>
+    </div>
+    <div class="card">
+      <span class="k">02 · High value</span>
+      <div class="v" style="font-size:18px">No account, ever</div>
+      <div class="n">mult needs Firebase auth and a render queue. We render locally. Lean into it: no sign-up, no upload of someone's travel history, instant output. A real privacy and speed advantage, not just a missing feature.</div>
+    </div>
+    <div class="card">
+      <span class="k">03 · Medium</span>
+      <div class="v" style="font-size:18px">Scrubbable editing</div>
+      <div class="n">mult's editor is a form; preview is a separate act. Ours already scrubs. Push further: edit a stop and watch the frame update under the playhead. Direct manipulation beats a settings panel.</div>
+    </div>
+    <div class="card">
+      <span class="k">04 · Medium</span>
+      <div class="v" style="font-size:18px">Share by link</div>
+      <div class="n">Whole trip in the URL fragment — no backend. Send someone your year; they open it editable. mult cannot do this without an account.</div>
+    </div>
+    <div class="card">
+      <span class="k">05 · Medium</span>
+      <div class="v" style="font-size:18px">Honest ground routes</div>
+      <div class="n">A car leg drawn as a great circle is a small lie. OSRM is keyless and would make train and car legs follow real geography — closing a gap mult fills with paid Google Directions.</div>
+    </div>
+    <div class="card">
+      <span class="k">06 · Opportunistic</span>
+      <div class="v" style="font-size:18px">Still-frame export</div>
+      <div class="n">A poster frame of the finished route is trivial once compositing exists, and it is what people actually post to a feed or print. mult has no equivalent.</div>
+    </div>
+  </div>
+
+  <hr>
+
+  <h2 style="margin-top:0"><span class="num">Decisions needed</span>Before work starts</h2>
+  <ol class="prose">
+    <li><strong>Send the list of requested changes.</strong> It may re-rank everything below Milestone 1.</li>
+    <li><strong>Confirm the two-pass revision</strong> in Deliverable 5 — spec-first, with pass 2 as a review gate rather than a second implementation.</li>
+    <li><strong>Confirm music and server rendering are out of scope.</strong> If either is in, the plan changes shape significantly.</li>
+    <li><strong>MapTiler key?</strong> Terrain (FV-08) is key-gated. Without one it ships as a documented no-op and the reference's oblique terrain look stays out of reach.</li>
+    <li><strong>Agent capacity.</strong> Three concurrent agents fit this dependency graph well; Stage 1 is the only genuinely narrow point.</li>
+  </ol>
+
+</div>

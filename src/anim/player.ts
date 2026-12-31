@@ -1,0 +1,207 @@
+/**
+ * Drives the map from a timeline.
+ *
+ * Playback uses jumpTo rather than flyTo/easeTo: the timeline already owns the
+ * easing, so letting MapLibre run its own transition on top would fight it and
+ * make the camera rubber-band.
+ */
+
+import { LngLatBounds, type Map as MLMap } from 'maplibre-gl';
+import type { RouteLayers } from '../map/layers';
+import { computeCamera, type CameraOptions, type OverviewFrame } from './camera';
+import { sampleFrame, type FrameState, type Timeline } from './timeline';
+
+export interface PlayerCallbacks {
+  onFrame?: (frame: FrameState, timeline: Timeline) => void;
+  onEnd?: () => void;
+}
+
+export class Player {
+  private map: MLMap;
+  private layers: RouteLayers;
+  private timeline: Timeline | null = null;
+  private camera: CameraOptions;
+  private overview: OverviewFrame | null = null;
+
+  private rafId: number | null = null;
+  private lastTickAt = 0;
+  private timeMs = 0;
+  private playing = false;
+  private speed = 1;
+
+  private callbacks: PlayerCallbacks;
+
+  constructor(
+    map: MLMap,
+    layers: RouteLayers,
+    camera: CameraOptions,
+    callbacks: PlayerCallbacks = {},
+  ) {
+    this.map = map;
+    this.layers = layers;
+    this.camera = camera;
+    this.callbacks = callbacks;
+  }
+
+  setTimeline(timeline: Timeline | null): void {
+    this.timeline = timeline;
+    this.overview = timeline ? this.computeOverview(timeline) : null;
+    this.timeMs = Math.min(this.timeMs, timeline?.totalMs ?? 0);
+  }
+
+  setCamera(camera: CameraOptions): void {
+    this.camera = camera;
+    if (this.timeline) this.overview = this.computeOverview(this.timeline);
+  }
+
+  setSpeed(speed: number): void {
+    this.speed = speed;
+  }
+
+  get isPlaying(): boolean {
+    return this.playing;
+  }
+
+  get currentMs(): number {
+    return this.timeMs;
+  }
+
+  /** Frame the entire route, used by overview mode and the ending pull-back. */
+  private computeOverview(timeline: Timeline): OverviewFrame | null {
+    const coords = timeline.legPaths.flat();
+    const points = coords.length
+      ? coords
+      : timeline.stops.map((s) => s.coord);
+    if (points.length === 0) return null;
+
+    if (points.length === 1) {
+      return { center: points[0], zoom: 4 };
+    }
+
+    const bounds = points.reduce(
+      (acc, c) => acc.extend(c),
+      new LngLatBounds(points[0], points[0]),
+    );
+
+    const cam = this.map.cameraForBounds(bounds, {
+      padding: { top: 90, bottom: 90, left: 90, right: 90 },
+    });
+    if (!cam || cam.center === undefined || cam.zoom === undefined) return null;
+
+    const center = cam.center as { lng: number; lat: number } | [number, number];
+    const lngLat: [number, number] = Array.isArray(center)
+      ? [center[0], center[1]]
+      : [center.lng, center.lat];
+
+    return { center: lngLat, zoom: Math.max(0.8, cam.zoom) };
+  }
+
+  /** Render the trip at `timeMs` without changing play state. */
+  applyFrame(timeMs: number): FrameState | null {
+    const timeline = this.timeline;
+    if (!timeline) return null;
+
+    const frame = sampleFrame(timeline, timeMs);
+    if (!frame) return null;
+
+    this.layers.setTravelled(frame.travelled);
+    this.layers.setAhead(frame.ahead);
+    this.layers.setStops(timeline.stops, frame.reachedStops, frame.activeStopIndex);
+    this.layers.setVehicle(
+      frame.atRest ? null : frame.position,
+      frame.heading,
+      frame.transport,
+    );
+
+    const pose = computeCamera(timeline, frame, this.camera, this.overview);
+    this.map.jumpTo({
+      center: pose.center,
+      zoom: pose.zoom,
+      bearing: pose.bearing,
+      pitch: pose.pitch,
+    });
+
+    this.callbacks.onFrame?.(frame, timeline);
+    return frame;
+  }
+
+  seek(timeMs: number): void {
+    this.timeMs = Math.min(Math.max(timeMs, 0), this.timeline?.totalMs ?? 0);
+    this.applyFrame(this.timeMs);
+  }
+
+  play(): void {
+    if (this.playing || !this.timeline) return;
+    // Restarting from the end should replay rather than sit still.
+    if (this.timeMs >= this.timeline.totalMs - 1) this.timeMs = 0;
+
+    this.playing = true;
+    this.lastTickAt = performance.now();
+    const tick = (now: number) => {
+      if (!this.playing || !this.timeline) return;
+      const dt = (now - this.lastTickAt) * this.speed;
+      this.lastTickAt = now;
+      this.timeMs += dt;
+
+      if (this.timeMs >= this.timeline.totalMs) {
+        this.timeMs = this.timeline.totalMs;
+        this.applyFrame(this.timeMs);
+        this.pause();
+        this.callbacks.onEnd?.();
+        return;
+      }
+
+      this.applyFrame(this.timeMs);
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  pause(): void {
+    this.playing = false;
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.rafId = null;
+  }
+
+  /** Reset to a static preview of the full route with no vehicle. */
+  reset(): void {
+    this.pause();
+    this.timeMs = 0;
+    const timeline = this.timeline;
+    if (!timeline) {
+      this.layers.setTravelled([]);
+      this.layers.setAhead([]);
+      this.layers.setStops([], 0, -1);
+      this.layers.setVehicle(null, 0, null);
+      return;
+    }
+    this.applyFrame(0);
+  }
+
+  /** Show every stop and the full route, ignoring playback position. */
+  showFullRoute(): void {
+    const timeline = this.timeline;
+    if (!timeline) return;
+    this.pause();
+    // The full-route preview is not a point on the timeline, so rewind to the
+    // start; otherwise the transport bar keeps showing a stale elapsed time.
+    this.timeMs = 0;
+    this.layers.setTravelled(timeline.legPaths);
+    this.layers.setAhead([]);
+    this.layers.setStops(timeline.stops, timeline.stops.length, -1);
+    this.layers.setVehicle(null, 0, null);
+    if (this.overview) {
+      this.map.easeTo({
+        center: this.overview.center,
+        zoom: this.overview.zoom,
+        bearing: 0,
+        pitch: 0,
+        duration: 900,
+      });
+    }
+  }
+
+  destroy(): void {
+    this.pause();
+  }
+}
