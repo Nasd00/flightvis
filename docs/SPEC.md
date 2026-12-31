@@ -289,15 +289,33 @@ Values the table above left open. Changing any of them is a spec change.
 
 | Value | Setting | Why |
 |---|---|---|
-| Ring at scale 1 | Radius **9.5 px**, matching the arrived-at dot's outer edge (`DOT_RADIUS_ACTIVE` 7 + 2.5 px stroke) | The ring has to leave the marker, not appear beside it, so its start is the marker's edge rather than an independent size |
-| Ring stroke | **1.5 px**, no fill | "A thin white ring" in the reference: the outline carries it. A filled disc reads as a splash |
-| Colour | The theme's `dot` colour (white on all three themes today), carried as a feature property | Styling-as-data per `CLAUDE.md` A4, so a future per-theme ring colour is a palette change, not a paint rewrite |
-| Curve applies to | **Both** scale and opacity | One `cubic-bezier(.16,1,.3,1)` transition on both properties, which is what the reference's CSS-shaped motion does. The curve is front-loaded, so the ring is faint for the back half — that is the intended blip, not a bug |
+| Ring at scale 1 | **9.5 / 1080 = 0.88 % of canvas height**, matching the arrived-at dot's outer edge (`MARKER.dotActive` + `MARKER.stroke`) | The ring has to leave the marker, not appear beside it, so its start is the marker's edge rather than an independent size |
+| Ring stroke | **2.5 / 1080 = 0.23 %** of height, no fill (was 1.5; too thin to read over the casing) | "A thin white ring" in the reference: the outline carries it. A filled disc reads as a splash |
+| Ring casing (FV-29) | A dark `rgba(8,12,20,.85)` stroke, **2 / 1080** of height wider each side, drawn beneath the ring at 1.3x its opacity, clamped to 1 | White alone vanished on Satellite, Hybrid, Light and Topo; only Dark read |
+| Colour | The theme's `dot` colour (white on all three themes today), carried as a feature property | Styling-as-data per `CLAUDE.md` A4 |
+| Curve applies to | **Both** scale and opacity | One `cubic-bezier(.16,1,.3,1)` transition on both properties. The curve is front-loaded, so the ring is faint for the back half — that is the intended blip, not a bug |
 | Fires for | Every stop **except the first** | Nothing has arrived at stop 0; the animation opens resting on it |
 
-The ring is in px because the stop marker it is measured against is. Invariant 4
-(sizes as a fraction of output height) is satisfied for both together or for
-neither — FV-12 converts the marker, and the ring follows it.
+### Stop marker sizes (FV-29)
+
+Fractions of the map canvas height (invariant 4), the same height `pill.ts` uses
+(`canvas.clientHeight`); the 1080 px values they replace are the reference.
+`MARKER` in `src/map/sprites/pill.ts` is the source.
+
+| Token | Fraction | At 1080 |
+|---|---|---|
+| `dot` | 4.5 / 1080 | 4.5 px |
+| `dotActive` | 7 / 1080 | 7 px |
+| `stroke` | 2.5 / 1080 | 2.5 px |
+| `ringStart` | 9.5 / 1080 | 9.5 px |
+| `ringWidth` | 2.5 / 1080 | 2.5 px |
+| `ringCasing` | 2 / 1080 | 2 px |
+
+The newest stop's pill fades in over **280 ms, ease-out cubic**, keyed on
+`FrameState.arrivalAgeMs` and carried as the feature property `labelOpacity`
+(`icon-opacity`). No fade-out is implemented: pills persist once reached.
+Under `prefers-reduced-motion` the ring is **not yet** swapped for a static
+marker — that needs a flag from the player, outside FV-29's files.
 
 ### Distance readout behaviour (FV-11)
 

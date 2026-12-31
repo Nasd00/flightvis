@@ -29,6 +29,46 @@ export const PILL = {
   maxWidthOfMap: 0.5,
 } as const;
 
+/**
+ * Stop-marker tokens (FV-29), `docs/SPEC.md` §2 "Stop marker". Fractions of the
+ * map canvas height — the same height source the pill uses — so the dot, its
+ * ring and the pill keep their proportions at 720p, 4K and 9:16. Measured at a
+ * 1080 px canvas, which is where each CSS-pixel value they replace was set.
+ */
+const REF_H = 1080;
+export const MARKER = {
+  dot: 4.5 / REF_H,
+  dotActive: 7 / REF_H,
+  stroke: 2.5 / REF_H,
+  /** Arrival ring at scale 1: the active dot's outer edge (radius + stroke). */
+  ringStart: 9.5 / REF_H,
+  ringWidth: 2.5 / REF_H,
+  /** Dark casing added to each side of the ring so it reads on light basemaps. */
+  ringCasing: 2 / REF_H,
+} as const;
+
+/** A marker fraction in canvas pixels, to 0.01 px so equal heights agree bit for bit. */
+export function markerPx(fraction: number, mapHeight: number): number {
+  const h = mapHeight > 0 ? mapHeight : REF_H;
+  return Math.round(fraction * h * 100) / 100;
+}
+
+/** Label fade-in, timeline ms (`docs/SPEC.md` §4). */
+export const LABEL_FADE_MS = 280;
+
+/**
+ * Opacity of the newest stop's pill, `age` timeline ms after the traveller
+ * landed on it. Ease-out; pure in `age`, so a scrub reproduces playback.
+ * `null`/`undefined` (no arrival in play) is fully opaque.
+ */
+export function labelOpacity(age: number | null | undefined): number {
+  if (age === null || age === undefined) return 1;
+  if (age <= 0) return 0;
+  if (age >= LABEL_FADE_MS) return 1;
+  const r = 1 - age / LABEL_FADE_MS;
+  return 1 - r * r * r;
+}
+
 export const PILL_BG = 'rgba(28, 22, 18, 0.68)';
 export const PILL_BORDER = 'rgba(255, 255, 255, 0.14)';
 export const PILL_TEXT = '#ffffff';
