@@ -17,13 +17,22 @@
  *   fv-route-glow     halo under the travelled path
  *   fv-route-line     the travelled path
  *   fv-country-label  map-anchored country annotation (dormant; see country.ts)
+ *   fv-arrival-ring   the ring radiating from the stop just landed on
  *   fv-stop-dot       visited places
  *   fv-stop-label     their names
  * plus the vehicle, which is a DOM marker above the canvas until FV-04.
+ *
+ * The ring sits directly under the dot so it radiates out from behind the
+ * marker rather than crossing it.
  */
 
 import type { Map as MLMap } from 'maplibre-gl';
 import { LayerManager, type MapLayer } from '../layerManager';
+import {
+  ArrivalRingLayer,
+  NO_ARRIVAL_RING,
+  type ArrivalRingPayload,
+} from './arrivalRing';
 import { CountryLayer, type CountryPayload } from './country';
 import { RouteLayer, type RoutePayload } from './route';
 import { StopLayer, type StopPayload } from './stops';
@@ -32,6 +41,14 @@ import type { RouteTheme } from './theme';
 
 export type { RouteTheme } from './theme';
 export { THEMES, LABEL_FONT } from './theme';
+export type { ArrivalRing, ArrivalRingPayload, ArrivalSegment } from './arrivalRing';
+export {
+  ARRIVAL_RING_MS,
+  ArrivalRingLayer,
+  NO_ARRIVAL_RING,
+  arrivalEase,
+  ringAt,
+} from './arrivalRing';
 export type { CountryMark, CountryPayload } from './country';
 export type { RoutePayload } from './route';
 export type { StopPayload } from './stops';
@@ -46,6 +63,12 @@ export interface SceneState {
   route: RoutePayload;
   stops: StopPayload;
   vehicle: VehiclePayload;
+  /**
+   * Optional, and omitted by anything that is not a point on the timeline — the
+   * static full-route preview and the empty scene both are not. A scene with no
+   * ring payload clears the ring rather than leaving a stale one on screen.
+   */
+  ring?: ArrivalRingPayload;
 }
 
 const EMPTY_SCENE: SceneState = {
@@ -62,12 +85,14 @@ export class RouteLayers {
   private stops: MapLayer<StopPayload>;
   private vehicle: MapLayer<VehiclePayload>;
   private countries: MapLayer<CountryPayload>;
+  private ring: MapLayer<ArrivalRingPayload>;
 
   constructor(map: MLMap, theme: RouteTheme) {
     this.manager = new LayerManager(theme);
     // Registration order is draw order.
     this.route = this.manager.register(new RouteLayer(map, theme));
     this.countries = this.manager.register(new CountryLayer(map, theme));
+    this.ring = this.manager.register(new ArrivalRingLayer(map, theme));
     this.stops = this.manager.register(new StopLayer(map, theme));
     this.vehicle = this.manager.register(new VehicleLayer(map, theme));
   }
@@ -89,6 +114,7 @@ export class RouteLayers {
    */
   apply(scene: SceneState): void {
     this.manager.update(this.route, scene.route);
+    this.manager.update(this.ring, scene.ring ?? NO_ARRIVAL_RING);
     this.manager.update(this.stops, scene.stops);
     this.manager.update(this.vehicle, scene.vehicle);
   }
