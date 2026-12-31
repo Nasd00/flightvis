@@ -16,6 +16,15 @@
  * sharing a source would mean rebuilding the stop collection sixty times a
  * second to redraw one circle. It lives in `arrivalRing.ts`, one layer below the
  * dot.
+ *
+ * FV-38: pills scale with zoom and swap to a short name from a distance. The
+ * size is an `icon-size` zoom expression (smooth, evaluated by MapLibre at the
+ * frame's zoom). The name crossfade is a per-stop sprite chosen from cached
+ * blend steps: one bearer symbol per stop keeps collisions exact, which two
+ * opacity-faded layers could not (each stop's full and short pill would collide
+ * with each other). The step is a pure function of camera zoom, itself pure in
+ * timeline position, and is re-chosen on `move` because the player applies
+ * layers before it moves the camera.
  */
 
 import type { GeoJSONSource, Map as MLMap } from 'maplibre-gl';
@@ -31,11 +40,16 @@ import {
 import type { RouteTheme } from './theme';
 import {
   MARKER,
+  PILL_MIN_SCALE,
+  PILL_ZOOM,
+  PILL_ZOOM_EASE,
   SpriteSet,
   labelOpacity,
   labelScale,
   markerPx,
 } from '../sprites';
+import { fullNameBlend, quantizeBlend, shortName } from '../labelText';
+import { framingFor } from '../../anim/camera';
 
 export const SRC_STOPS = 'fv-stops';
 export const LAYER_DOT = 'fv-stop-dot';
@@ -68,6 +82,36 @@ function canvasHeight(map: MLMap): number {
   return map.getCanvas?.()?.clientHeight ?? 0;
 }
 
+/** Map zoom minus reference zoom for this canvas (`framingFor`, `camera.ts`). */
+function zoomOffset(map: MLMap): number {
+  const c = map.getCanvas?.();
+  return framingFor(c ? { width: c.clientWidth, height: c.clientHeight } : undefined).zoomOffset;
+}
+
+/** The camera's reference-frame zoom; `Infinity` (full names) before a camera exists. */
+function referenceZoom(map: MLMap): number {
+  const z = (map as Partial<MLMap>).getZoom?.call(map);
+  return typeof z === 'number' && Number.isFinite(z) ? z - zoomOffset(map) : Infinity;
+}
+
+/**
+ * `icon-size`: the arrival grow-in (`labelScale`, per feature) times the zoom
+ * scale (`pillZoomScale`), whose band is given in reference zoom and shifted to
+ * this canvas's map zoom. Rebuilt on resize, when the offset changes.
+ */
+export function pillSizeExpression(offset: number): unknown[] {
+  const arrival = ['coalesce', ['get', 'labelScale'], 1];
+  return [
+    'interpolate',
+    ['cubic-bezier', ...PILL_ZOOM_EASE],
+    ['zoom'],
+    PILL_ZOOM.from + offset,
+    ['*', PILL_MIN_SCALE, arrival],
+    PILL_ZOOM.to + offset,
+    arrival,
+  ];
+}
+
 export class StopLayer implements MapLayer<StopPayload> {
   readonly id = 'stops';
 
@@ -75,10 +119,16 @@ export class StopLayer implements MapLayer<StopPayload> {
   private theme: RouteTheme;
   private sprites: SpriteSet;
   private last: StopPayload | undefined;
+  /** Crossfade step the current stop collection was built at. */
+  private blend = 1;
   private onResize = () => {
     // Pill size is a fraction of map height, so a resize or a dpr change
     // invalidates every sprite. Ids encode both, so a re-sync swaps them.
+    this.applySizeExpression();
     if (this.last) this.update(this.last);
+  };
+  private onMove = () => {
+    if (this.last && this.currentBlend() !== this.blend) this.update(this.last);
   };
 
   constructor(map: MLMap, theme: RouteTheme) {
@@ -90,6 +140,17 @@ export class StopLayer implements MapLayer<StopPayload> {
       removeImage: (id) => this.map.removeImage(id),
     });
     map.on('resize', this.onResize);
+    map.on('move', this.onMove);
+  }
+
+  private currentBlend(): number {
+    return quantizeBlend(fullNameBlend(referenceZoom(this.map)));
+  }
+
+  private applySizeExpression(): void {
+    const map = this.map as Partial<MLMap>;
+    if (!map.getLayer?.call(this.map, LAYER_LABEL) || !map.setLayoutProperty) return;
+    map.setLayoutProperty.call(this.map, LAYER_LABEL, 'icon-size', pillSizeExpression(zoomOffset(this.map)) as never);
   }
 
   install(): void {
@@ -129,8 +190,9 @@ export class StopLayer implements MapLayer<StopPayload> {
         layout: {
           'icon-image': ['get', 'pill'],
           'icon-anchor': 'bottom',
-          // Eased grow-in from the dot (FV-30), per feature, from timeline age.
-          'icon-size': ['coalesce', ['get', 'labelScale'], 1],
+          // Eased grow-in from the dot (FV-30), per feature, from timeline
+          // age, times the zoom scale (FV-38).
+          'icon-size': pillSizeExpression(zoomOffset(map)) as never,
           'icon-allow-overlap': false,
           'icon-ignore-placement': false,
           // Lower keys are placed first, so the newest stop wins a collision.
@@ -168,12 +230,16 @@ export class StopLayer implements MapLayer<StopPayload> {
     const shown = stops.slice(0, Math.max(0, visibleCount));
     const canvas = this.map.getCanvas();
     const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
+    const blend = this.currentBlend();
+    this.blend = blend;
     const ids = this.sprites.sync(
       shown.map((s) => ({
         name: s.name,
         mapHeight: canvas.clientHeight,
         mapWidth: canvas.clientWidth,
         dpr,
+        // Names with no shorter form stay on one sprite at every zoom.
+        blend: shortName(s.name) === s.name.trim() ? 1 : blend,
       })),
     );
 
@@ -204,6 +270,7 @@ export class StopLayer implements MapLayer<StopPayload> {
   destroy(): void {
     const map = this.map;
     map.off('resize', this.onResize);
+    map.off('move', this.onMove);
     for (const id of [LAYER_LABEL, LAYER_DOT]) {
       if (map.getLayer(id)) map.removeLayer(id);
     }
