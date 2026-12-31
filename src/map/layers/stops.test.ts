@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { outroLabelStyle, OUTRO_LABEL, pullbackProgress, swapBetween } from './stops';
+import { outroLabelStyle, OUTRO_LABEL, pullbackProgress, revisitedLater, StopLayer, swapBetween, type StopPayload } from './stops';
 import { computeCamera, DEFAULT_CAMERA } from '../../anim/camera';
 import { outroEase } from '../../anim/cameraPath';
 import { buildTimeline, OUTRO_MS, outroPhases, outroPullbackT, sampleFrame } from '../../anim/timeline';
 import { buildLegs, type Stop } from '../../trip';
-import { LABEL_ANCHORS, knotEase, type LabelPlacement } from '../labelPlacement';
+import { LABEL_ANCHORS, knotEase, labelRevealAt, type LabelPlacement } from '../labelPlacement';
+import { THEMES } from './theme';
 
 // Regression (owner report 2026-12-31): duplicate place labels appeared on
 // almost every leg as the camera re-framed. An anchor change was drawn as a
@@ -96,4 +97,47 @@ test('pullbackProgress: no pull-back (endingZoomOut off), no change', () => {
   // Flat camera: falls back to the zoom.
   const flat = { start: { ...poses.start, pitch: 0, zoom: 7 }, end: { ...poses.end, pitch: 0, zoom: 3 } };
   assert.equal(pullbackProgress(flat, { ...poses.end, pitch: 0, zoom: 5 }), 0.5);
+});
+
+// Regression (owner report 2026-12-31, after #102): a place visited twice had
+// two pills on one dot, which the placer pushed to different sides — the same
+// name twice, side by side, on every leg that kept the place in frame.
+test('each place name is drawn at most once at any t, across both label layers', () => {
+  const trip = [
+    stopAt('State College', [-77.86, 40.7934]),
+    stopAt('Pittsburgh', [-79.9959, 40.4406]),
+    stopAt('Carnegie Mellon University', [-79.9428, 40.4433]),
+    stopAt('State College', [-77.86, 40.7934]),
+    stopAt('University of Virginia', [-78.508, 38.0336]),
+    stopAt('State College', [-77.8601, 40.7935]),
+  ];
+  let data: { features: Array<{ properties: Record<string, unknown> }> } | null = null;
+  const map = {
+    getCanvas: () => ({ clientWidth: 1920, clientHeight: 1080 }),
+    hasImage: () => true,
+    addImage: () => {},
+    removeImage: () => {},
+    on: () => {},
+    getSource: () => ({ setData: (d: typeof data) => (data = d) }),
+  };
+  const layer = new StopLayer(map as never, THEMES.dark);
+  const tl = buildTimeline(trip, buildLegs(trip), { totalMs: 30_000, dwellMs: 900, pacing: 'manual', outroMs: OUTRO_MS });
+  let checked = 0;
+  for (let t = 0; t <= tl.totalMs; t += 1000 / 24) {
+    const f = sampleFrame(tl, t)!;
+    const reveal = labelRevealAt(tl.segments, f.timeMs, f.reachedStops, f.arrivalAgeMs);
+    const payload: StopPayload = { stops: trip, visibleCount: reveal.visibleCount, activeIndex: -1, arrivalAgeMs: reveal.ageMs };
+    layer.update(payload);
+    const drawn = new Map<string, number>();
+    for (const { properties: p } of data!.features) {
+      // `fv-stop-label` draws labelOpacity; `fv-stop-label-alt` only where labelOpacity2 > 0.
+      const copies = (Number(p.labelOpacity) > 0 ? 1 : 0) + (Number(p.labelOpacity2) > 0 ? 1 : 0);
+      drawn.set(String(p.label), (drawn.get(String(p.label)) ?? 0) + copies);
+    }
+    for (const [name, n] of drawn) assert.ok(n <= 1, `t=${t.toFixed(0)}: "${name}" drawn ${n} times`);
+    checked++;
+  }
+  assert.ok(checked > 600);
+  assert.deepEqual(revisitedLater(trip, 6), [true, false, false, true, false, false]);
+  assert.deepEqual(revisitedLater(trip, 3), [false, false, false]);
 });
