@@ -1269,3 +1269,27 @@ test('FV-37: anticipatory zoom-in — a short leg departs already close in, and 
     prev = z;
   }
 });
+
+/* ------------------------------------------ zoom-aware pacing (FV-50) */
+
+/** Peak |dzoom/dt| over a travel segment, levels per second, sampled at 60 fps. */
+function peakZoomRate(tl: Timeline, seg: Segment): number {
+  const dt = 1000 / 60;
+  let peak = 0;
+  let prev = zoomAt(tl, seg.startMs);
+  for (let t = seg.startMs + dt; t <= seg.startMs + seg.durationMs; t += dt) {
+    const z = zoomAt(tl, t);
+    peak = Math.max(peak, Math.abs(z - prev) / (dt / 1000));
+    prev = z;
+  }
+  return peak;
+}
+
+test('FV-50: band-crossing legs zoom more calmly; the reference hop peaks under 4.5 levels/s', () => {
+  const tl = paced(PGH_CMU, 'auto');
+  const travel = tl.segments.filter((s) => s.kind === 'travel');
+  // At the 1 s minimum (before FV-50) the hop peaked at ~6.6 and the leg out
+  // of it at ~10.4 levels/s.
+  assert.ok(peakZoomRate(tl, travel[1]) < 4.5, `hop ${peakZoomRate(tl, travel[1])}`);
+  assert.ok(peakZoomRate(tl, travel[2]) < 8, `out ${peakZoomRate(tl, travel[2])}`);
+});

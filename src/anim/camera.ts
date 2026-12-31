@@ -28,7 +28,7 @@ import {
 } from '../geo/greatCircle';
 import { cameraPathFor, outroEase, sampleCameraPath, type PathZooms } from './cameraPath';
 import { outroAnchor, placesOf, statsBandTop, tripStats } from './stats';
-import { flightT, type FrameState, type Timeline } from './timeline';
+import { flightT, LONG_LEG_KM, MEDIUM_LEG_KM, type FrameState, type Timeline } from './timeline';
 
 export type CameraMode = 'follow' | 'heading' | 'overview' | 'orbit';
 
@@ -185,8 +185,7 @@ export const HOME_ZOOM = 7.2;
  * long share the fit curve, which is continuous at `LONG_LEG_KM` by
  * construction. `docs/SPEC.md` §4 "Adaptive zoom (FV-37)".
  */
-export const MEDIUM_LEG_KM = 100;
-export const LONG_LEG_KM = 1000;
+export { MEDIUM_LEG_KM, LONG_LEG_KM };
 
 export type LegBand = 'short' | 'medium' | 'long';
 
