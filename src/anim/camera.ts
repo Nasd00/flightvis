@@ -14,7 +14,7 @@
  */
 
 import { bearing, bearingDelta, type LngLat } from '../geo/greatCircle';
-import type { FrameState, Timeline } from './timeline';
+import { flightT, type FrameState, type Timeline } from './timeline';
 
 export type CameraMode = 'follow' | 'heading' | 'overview' | 'orbit';
 
@@ -107,6 +107,41 @@ function restZoom(cruise: number): number {
 }
 
 /**
+ * How much closer than `zoomForDistance` a flight frames at its widest.
+ * `docs/SPEC.md` §4 "Flight camera (FV-31)".
+ *
+ * `zoomForDistance` was named "roughly fills the viewport", but at it a leg
+ * spans only ~30% of the reference frame's short side — which is why flights
+ * pulled back too far. Measured on the reference footage: mid-way through its
+ * 3,630 km State College → LAX flight the camera sits at reference-frame zoom
+ * ≈ 4.2 (4.27 from the leg's ground scale, 4.10 from a pixel match against our
+ * own render), i.e. `zoomForDistance(3630) + 1.8`, with both ends of the leg in
+ * frame. The same lift keeps both ends of its 161 km DC → UVA hop in view.
+ */
+const FLIGHT_FRAME_LIFT = 1.8;
+
+/**
+ * The widest a flight of `km` frames at mid-flight, in reference-frame zoom:
+ * close enough to read as flying, wide enough to hold both ends of the leg.
+ * Non-increasing in distance — a longer flight never ends up closer in than a
+ * shorter one. Was `zoomForDistance(km)` before FV-31.
+ */
+export function flightPeakZoom(km: number): number {
+  return zoomForDistance(km) + FLIGHT_FRAME_LIFT;
+}
+
+/**
+ * How far a lone flight of `km` (rest zoom at both ends) pulls back below its
+ * ends at mid-flight: 0.8 levels across almost all distances, 0 for hops
+ * under ~10 km whose rest zoom is clamped. Was a flat 2.6 levels before FV-31.
+ * In a trip the ends are shared boundary zooms, so a long flight between short
+ * hops pulls back further — exactly as far as it takes to frame the leg.
+ */
+export function flightPullback(km: number): number {
+  return Math.max(0, restZoom(zoomForDistance(km)) - flightPeakZoom(km));
+}
+
+/**
  * The one bearing a leg is viewed from: its initial great-circle course.
  *
  * One value for the whole leg, not the live course. A great-circle course turns
@@ -141,7 +176,7 @@ function headingBearing(timeline: Timeline, frame: FrameState): number {
   const held = legIndex > 0 ? legBearing(timeline, legIndex - 1) : 0;
   const fraction =
     timeline.pacing === 'auto' ? HEADING_EASE_FRACTION_AUTO : HEADING_EASE_FRACTION;
-  const turn = smoothstep(frame.segmentT / fraction);
+  const turn = smoothstep(flightT(frame.segment, frame.segmentT) / fraction);
   return held + bearingDelta(held, target) * turn;
 }
 
@@ -158,28 +193,26 @@ function travelProgress(timeline: Timeline, frame: FrameState): number {
   let done = 0;
   for (const seg of timeline.segments) {
     if (seg.kind !== 'travel') continue;
-    total += seg.durationMs;
-    if (seg.startMs < frame.segment.startMs) done += seg.durationMs;
-    else if (seg.startMs === frame.segment.startMs) done += seg.durationMs * frame.segmentT;
+    // An arrival hold is standing still, so it accrues no rotation either.
+    const flying = seg.durationMs - (seg.holdMs ?? 0);
+    total += flying;
+    if (seg.startMs < frame.segment.startMs) done += flying;
+    else if (seg.startMs === frame.segment.startMs) {
+      done += flying * flightT(seg, frame.segmentT);
+    }
   }
   return total > 0 ? done / total : 0;
 }
 
 /**
- * Zoom for a frame.
+ * Zoom at a stop, shared by the flight that lands there, the dwell (if any)
+ * spent there, and the flight that leaves. Both pacing modes.
  *
- * Within a leg the camera pulls back toward mid-flight then closes in on
- * arrival, which is what reads as "flying" rather than "sliding".
- */
-/**
- * Zoom at the stop between two auto-paced flights, shared by both.
- *
- * Manual mode ends a leg at `restZoom(cruise(inbound))` and starts the next at
- * `restZoom(cruise(outbound))`; a dwell hides the difference by cutting
- * between them. Auto pacing has no dwell, so both flights must agree on one
- * value: the rest zoom of the mean of the neighbouring legs' cruise zooms. At
- * the first and last stop there is one neighbour, which makes this exactly
- * the zoom the intro and outro dwells rest on.
+ * The rest zoom of the mean of the neighbouring legs' cruise zooms. At the
+ * first and last stop there is one neighbour, which makes this exactly the
+ * zoom the intro and outro rest on. Before FV-31 manual mode ended a leg at
+ * `restZoom(cruise(inbound))` and cut to `restZoom(cruise(outbound))` for the
+ * dwell — a jump in the middle of a stop.
  */
 export function boundaryZoom(timeline: Timeline, stopIndex: number): number {
   const cruises: number[] = [];
@@ -192,52 +225,39 @@ export function boundaryZoom(timeline: Timeline, stopIndex: number): number {
 }
 
 /**
- * Auto-paced flight zoom: run from the departure stop's boundary zoom to the
- * arrival stop's, pulling back toward the leg's cruise zoom mid-flight.
+ * Flight zoom, both pacing modes: run from the departure stop's boundary zoom
+ * to the arrival stop's, pulling back toward `flightPeakZoom` mid-flight.
  *
- * Both the base ramp and the pull-back use curves with zero slope at the ends
- * (smoothstep and sin²), so zoom is not just continuous across a boundary but
- * has zero velocity there on both sides — no V-shaped snap from closing in to
- * pulling back. The pull-back never zooms *in* past the ends.
+ * `t` is normalised *flight* time (any arrival hold excluded). The base ramp
+ * is smoothstep and the pull-back is weighted by sin²(πt) — an ease-out on the
+ * way up and an ease-in on the way down — so zoom has zero slope at both ends
+ * and joins the stops either side with no V-shaped snap. The pull-back never
+ * zooms *in* past the ramp: a short hop between two long legs just rides the
+ * ramp.
  */
-function autoTravelZoom(timeline: Timeline, legIndex: number, t: number): number {
+function travelZoom(timeline: Timeline, legIndex: number, t: number): number {
   const from = boundaryZoom(timeline, legIndex);
   const to = boundaryZoom(timeline, legIndex + 1);
-  const cruise = zoomForDistance(timeline.legs[legIndex].distanceKm);
+  const peak = flightPeakZoom(timeline.legs[legIndex].distanceKm);
   const ramp = from + (to - from) * smoothstep(t);
-  const s = Math.sin(Math.PI * t);
-  return ramp - Math.max(0, ramp - cruise) * s * s;
+  const s = Math.sin(Math.PI * clamp(t, 0, 1));
+  return ramp - Math.max(0, ramp - peak) * s * s;
 }
 
 function zoomFor(timeline: Timeline, frame: FrameState): number {
-  const { legs } = timeline;
-
-  if (timeline.pacing === 'auto') {
-    return frame.segment.kind === 'travel'
-      ? autoTravelZoom(timeline, frame.segment.legIndex, frame.segmentT)
-      : boundaryZoom(timeline, frame.segment.stopIndex);
-  }
-
-  if (frame.segment.kind === 'travel') {
-    const cruise = zoomForDistance(legs[frame.segment.legIndex].distanceKm);
-    const rest = restZoom(cruise);
-    // sin() peaks at mid-leg: closest at both ends, widest in the middle.
-    return rest - (rest - cruise) * Math.sin(Math.PI * frame.segmentT);
-  }
-
-  const stopIndex = frame.segment.stopIndex;
-  const neighbour = legs[stopIndex] ?? legs[stopIndex - 1];
-  return restZoom(zoomForDistance(neighbour?.distanceKm ?? 500));
+  return frame.segment.kind === 'travel'
+    ? travelZoom(timeline, frame.segment.legIndex, flightT(frame.segment, frame.segmentT))
+    : boundaryZoom(timeline, frame.segment.stopIndex);
 }
 
 /**
- * Progress through the intro or outro. Manual pacing keeps its original linear
- * ramp. Auto pacing eases it with smoothstep: the flight that follows the
- * intro (and precedes the outro) has zero zoom velocity at the join, so a
- * linear ramp would hand over at full speed into a standstill.
+ * Progress through the intro or outro, eased with smoothstep in both pacing
+ * modes. The flight that follows the intro (and precedes the outro) has zero
+ * zoom velocity at the join, so a linear ramp would hand over at full speed
+ * into a standstill. (Manual pacing used a linear ramp before FV-31.)
  */
-function introOutroT(timeline: Timeline, t: number): number {
-  return timeline.pacing === 'auto' ? smoothstep(t) : t;
+function introOutroT(t: number): number {
+  return smoothstep(t);
 }
 
 /**
@@ -350,7 +370,7 @@ function referencePose(
     frame.segment === first &&
     first.kind === 'dwell'
   ) {
-    const t = introOutroT(timeline, frame.segmentT);
+    const t = introOutroT(frame.segmentT);
     const wide = Math.min(base.zoom, 1.4);
     return { ...base, zoom: wide + (base.zoom - wide) * t, pitch: options.pitch * t };
   }
@@ -365,7 +385,7 @@ function referencePose(
     frame.segment === last &&
     last.kind === 'dwell'
   ) {
-    const t = introOutroT(timeline, frame.segmentT);
+    const t = introOutroT(frame.segmentT);
     return {
       ...base,
       center: [

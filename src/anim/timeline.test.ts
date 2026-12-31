@@ -9,7 +9,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { autoEase, buildTimeline, flightDurationMs, sampleFrame } from './timeline';
+import {
+  ARRIVAL_HOLD_MS,
+  autoEase,
+  buildTimeline,
+  flightDurationMs,
+  flightT,
+  sampleFrame,
+} from './timeline';
 import { buildLegs, type Stop } from '../trip';
 
 const stop = (name: string, coord: [number, number]): Stop => ({
@@ -182,8 +189,9 @@ test('auto pacing: intro dwell, back-to-back flights, outro dwell', () => {
     cursor += seg.durationMs;
   }
   const legs = buildLegs(STOPS);
-  const expected = 900 + legs.reduce((s, l) => s + flightDurationMs(l.distanceKm), 0) + 900;
-  assert.ok(Math.abs(tl.totalMs - expected) < 1e-9, 'total = intro + ΣT(d) + outro');
+  const expected =
+    900 + legs.reduce((s, l) => s + flightDurationMs(l.distanceKm) + ARRIVAL_HOLD_MS, 0) + 900;
+  assert.ok(Math.abs(tl.totalMs - expected) < 1e-9, 'total = intro + Σ(T(d) + hold) + outro');
   assert.notEqual(Math.round(tl.totalMs), AUTO.totalMs, 'totalMs option is ignored');
 });
 
@@ -251,4 +259,61 @@ test('arrivalAgeMs: null before the first landing, then time since the last one'
       }
     });
   }
+});
+
+/* -------------------------------------------------- arrival hold (FV-31) */
+
+test('arrival hold: the named token is the 20 ms the product owner asked for', () => {
+  assert.equal(ARRIVAL_HOLD_MS, 20);
+});
+
+test('arrival hold: auto total = intro + Σ(T(dᵢ) + hold) + outro, for any hold', () => {
+  const legs = buildLegs(STOPS);
+  const sumT = legs.reduce((s, l) => s + flightDurationMs(l.distanceKm), 0);
+  for (const hold of [0, 20, 250]) {
+    const tl = buildTimeline(STOPS, legs, { ...AUTO, arrivalHoldMs: hold });
+    const expected = 900 + sumT + legs.length * hold + 900;
+    assert.ok(Math.abs(tl.totalMs - expected) < 1e-9, `hold=${hold}: ${tl.totalMs} vs ${expected}`);
+    // Every flight still takes exactly T(d); the hold never eats into it.
+    tl.segments
+      .filter((s) => s.kind === 'travel')
+      .forEach((s, i) => {
+        const flying = s.durationMs - (s.holdMs ?? 0);
+        assert.ok(Math.abs(flying - flightDurationMs(legs[i].distanceKm)) < 1e-9);
+      });
+  }
+});
+
+test('arrival hold: stands still at the stop, vehicle drawn, then departs on f(t)', () => {
+  const tl = autoTimeline();
+  const travel = tl.segments.filter((s) => s.kind === 'travel');
+  assert.equal(travel[0].holdMs, 0, 'the intro dwell already precedes the first flight');
+  for (const seg of travel.slice(1)) {
+    assert.equal(seg.holdMs, ARRIVAL_HOLD_MS);
+    const stopCoord = tl.stops[seg.stopIndex].coord;
+    for (const dt of [0, 5, ARRIVAL_HOLD_MS - 1e-6]) {
+      const f = sampleFrame(tl, seg.startMs + dt)!;
+      assert.equal(f.atRest, false, 'a dwell would hide the vehicle for a frame');
+      const off = Math.hypot(f.position[0] - stopCoord[0], f.position[1] - stopCoord[1]);
+      assert.ok(off < 1e-9, `still at the stop at +${dt}ms`);
+      assert.ok(Math.abs(f.arrivalAgeMs! - dt) < 1e-6, 'age counts from the landing, not the hold');
+      assert.equal(flightT(f.segment, f.segmentT), 0);
+    }
+    // Then the flight runs on f(t) over its own duration.
+    const T = seg.durationMs - ARRIVAL_HOLD_MS;
+    const f = sampleFrame(tl, seg.startMs + ARRIVAL_HOLD_MS + 0.1 * T)!;
+    const leg = tl.legs[seg.legIndex];
+    const before = tl.legs.slice(0, seg.legIndex).reduce((s, l) => s + l.distanceKm, 0);
+    assert.ok(Math.abs(f.distanceKm - before - leg.distanceKm * autoEase(0.1)) < 1e-6);
+  }
+  // After the last landing the hold lengthens the outro.
+  assert.equal(tl.segments.at(-1)!.durationMs, AUTO.dwellMs + ARRIVAL_HOLD_MS);
+});
+
+test('arrival hold: manual pacing ignores it, totals unchanged', () => {
+  const a = buildTimeline(STOPS, buildLegs(STOPS), OPTS);
+  const b = buildTimeline(STOPS, buildLegs(STOPS), { ...OPTS, arrivalHoldMs: 500 });
+  assert.deepEqual(a.segments, b.segments);
+  assert.equal(a.totalMs, b.totalMs);
+  assert.ok(a.segments.every((s) => s.holdMs === undefined));
 });
