@@ -21,6 +21,7 @@ import { cancelExport, runExport, selectExporting, useExportStore } from '../sto
 import { MAX_DURATION_SEC, MIN_DURATION_SEC, usePlaybackStore } from '../store/playback';
 import { selectShowUpcomingRoute, useStyleStore } from '../store/style';
 import { useTripStore } from '../store/trip';
+import { selectRoutesPending, useRoutesStore } from '../store/routes';
 import { ExportPanel } from './ExportPanel';
 import { countRender } from './renderLog';
 
@@ -63,6 +64,8 @@ export function SettingsPanel() {
   const notice = useExportStore((s) => s.notice);
   const exporting = useExportStore(selectExporting);
   const canAnimate = useCanAnimate();
+  const stops = useTripStore((s) => s.stops);
+  const routesPending = useRoutesStore(selectRoutesPending(stops));
 
   return (
     <div className="fv-settings">
@@ -161,10 +164,12 @@ export function SettingsPanel() {
           <button
             type="button"
             className="fv-primary"
-            disabled={!canAnimate || !isExportSupported()}
+            disabled={!canAnimate || !isExportSupported() || routesPending}
             onClick={runExport}
             title={
-              isExportSupported()
+              routesPending
+                ? 'Waiting for driving routes'
+                : isExportSupported()
                 ? 'Render the animation to a video file'
                 : 'This browser cannot record video'
             }
@@ -179,6 +184,9 @@ export function SettingsPanel() {
           {stopCount} stops · {legs.length} legs ·{' '}
           {Math.round(totalDistanceKm(legs)).toLocaleString()} km
         </p>
+      )}
+      {routesPending && (
+        <p className="fv-notice" role="status">Export waits until driving routes are found.</p>
       )}
       {notice && <p className="fv-notice">{notice}</p>}
 

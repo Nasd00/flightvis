@@ -20,6 +20,7 @@ import { snapshotDocument } from '../persist/document';
 import { scheduleSave, startAutosave } from '../persist/trips';
 import { usePlaybackStore } from './playback';
 import { useStyleStore } from './style';
+import { startRouting } from './routes';
 import { startHistoryShortcuts, useTripStore } from './trip';
 import type { SavedTrip } from './savedTrip';
 
@@ -45,6 +46,13 @@ export function startPersistence(): () => void {
     usePlaybackStore.subscribe(scheduleSave),
     startHistoryShortcuts(),
     startAutosave(),
+    // FV-43: road geometry for car legs, fetched before playback and cached.
+    startRouting({
+      getStops: () => useTripStore.getState().stops,
+      subscribe: (listener) => useTripStore.subscribe((s, prev) => {
+        if (s.stops !== prev.stops) listener();
+      }),
+    }),
   ];
   return () => {
     for (const off of unsubscribes) off();
