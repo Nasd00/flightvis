@@ -10,6 +10,12 @@
  * `active` is encoded as a radius in the feature rather than a `['case', …]`
  * over a boolean, so FV-12's pill treatment can vary sizing per stop without
  * rewriting the paint expression.
+ *
+ * The ring that radiates out of a stop on arrival (FV-08) is deliberately *not*
+ * here: it changes every frame and this payload changes once per arrival, so
+ * sharing a source would mean rebuilding the stop collection sixty times a
+ * second to redraw one circle. It lives in `arrivalRing.ts`, one layer below the
+ * dot.
  */
 
 import type { GeoJSONSource, Map as MLMap } from 'maplibre-gl';

@@ -1,0 +1,298 @@
+/**
+ * The arrival beat: a thin white ring that radiates out of a stop the moment
+ * the traveller lands on it.
+ *
+ * It is a layer of its own rather than two more properties on a stop feature,
+ * for one reason: `StopLayer`'s payload is deliberately *static through a
+ * dwell* — three numbers and a stop array — and the manager skips the write
+ * when nothing in it changed. A ring that moves every frame shares none of
+ * that. Put in the same source it would force the whole stop collection to be
+ * rebuilt and re-parsed sixty times a second (which is exactly the cost FV-03
+ * removed), and the dedupe tests that guard it would have had to be deleted.
+ * One source per cadence, so each keeps its own.
+ *
+ * **The phase is a pure function of timeline position** (`CLAUDE.md` invariant
+ * 1). There is no "fire on arrival" trigger and nothing remembers that a ring
+ * has played: every frame asks `ringAt()` where the ring is *right now*, given
+ * the dwell segment and how far into it the timeline sits. So scrubbing
+ * backwards replays the ring, scrubbing to 300 ms past an arrival shows the
+ * same pixels playback showed at that instant, and the exporter — which calls
+ * the very same `applyFrame` — captures it frame for frame.
+ *
+ * "Fires once per arrival" falls out of that rather than being enforced: a
+ * dwell segment starts exactly once per arrival, so the window
+ * `[arrival, arrival + 520 ms)` occurs once per stop, and nothing retriggers
+ * while the dwell continues.
+ *
+ * Values are `docs/SPEC.md` §4. Do not improvise them here.
+ */
+
+import type { GeoJSONSource, Map as MLMap } from 'maplibre-gl';
+import type { Feature, FeatureCollection, Point } from 'geojson';
+import type { LngLat } from '../../geo/greatCircle';
+import type { Stop } from '../../trip';
+import type { MapLayer } from '../layerManager';
+import { colorFrom, emptyCollection, numberFrom, pointFeature } from './geojson';
+import type { RouteTheme } from './theme';
+
+export const SRC_ARRIVAL_RINGS = 'fv-arrival-rings';
+export const LAYER_ARRIVAL_RING = 'fv-arrival-ring';
+
+/** How long one ring lives, in timeline milliseconds. `docs/SPEC.md` §4. */
+export const ARRIVAL_RING_MS = 520;
+/** The ring grows from the marker's own size to this multiple of it. */
+export const ARRIVAL_RING_SCALE = 2.2;
+/**
+ * Where the ring starts: the outer edge of the arrived-at stop's dot, which is
+ * `DOT_RADIUS_ACTIVE` (7) plus its 2.5 px stroke. Repeated rather than imported
+ * because no layer module may import a sibling — see `registry.test.ts`.
+ */
+export const ARRIVAL_RING_RADIUS = 9.5;
+/** Thin, per the reference: the ring reads as a line, not as a disc. */
+export const ARRIVAL_RING_WIDTH = 1.5;
+
+/** `cubic-bezier(.16, 1, .3, 1)` — `docs/SPEC.md` §4. */
+const EASE_X1 = 0.16;
+const EASE_Y1 = 1;
+const EASE_X2 = 0.3;
+const EASE_Y2 = 1;
+
+function clamp01(x: number): number {
+  return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+/** One axis of a cubic Bézier whose end points are pinned at 0 and 1. */
+function bezier(t: number, p1: number, p2: number): number {
+  const c = 3 * p1;
+  const b = 3 * (p2 - p1) - c;
+  const a = 1 - c - b;
+  return ((a * t + b) * t + c) * t;
+}
+
+function bezierSlope(t: number, p1: number, p2: number): number {
+  const c = 3 * p1;
+  const b = 3 * (p2 - p1) - c;
+  const a = 1 - c - b;
+  return (3 * a * t + 2 * b) * t + c;
+}
+
+/**
+ * The spec's easing curve, evaluated the way a browser evaluates
+ * `cubic-bezier()`: solve the x polynomial for the curve parameter, then read y
+ * off it. Newton–Raphson first, bisection when the slope goes flat — this curve
+ * ends with y pinned at 1, so the tail is exactly where Newton stalls.
+ *
+ * Pure float arithmetic with no state, so two calls with the same progress
+ * return the same number whatever order they happen in. That is what makes a
+ * scrubbed frame and a played frame identical rather than merely similar.
+ */
+export function arrivalEase(progress: number): number {
+  const x = clamp01(progress);
+  if (x === 0 || x === 1) return x;
+
+  let t = x;
+  for (let i = 0; i < 8; i++) {
+    const error = bezier(t, EASE_X1, EASE_X2) - x;
+    if (Math.abs(error) < 1e-7) return bezier(t, EASE_Y1, EASE_Y2);
+    const slope = bezierSlope(t, EASE_X1, EASE_X2);
+    if (Math.abs(slope) < 1e-7) break;
+    t = clamp01(t - error / slope);
+  }
+
+  let lo = 0;
+  let hi = 1;
+  t = x;
+  for (let i = 0; i < 40; i++) {
+    const value = bezier(t, EASE_X1, EASE_X2);
+    if (Math.abs(value - x) < 1e-7) break;
+    if (value > x) hi = t;
+    else lo = t;
+    t = (lo + hi) / 2;
+  }
+  return bezier(t, EASE_Y1, EASE_Y2);
+}
+
+/**
+ * The part of a timeline segment this layer needs.
+ *
+ * Structural on purpose: `sampleFrame`'s `Segment` satisfies it, but the map
+ * does not import the animation module to say so.
+ */
+export interface ArrivalSegment {
+  kind: string;
+  /** The stop being rested at, for a dwell. */
+  stopIndex: number;
+  durationMs: number;
+}
+
+export interface ArrivalRingPayload {
+  /** The itinerary, so the ring can be anchored on the arrived-at stop. */
+  stops: Stop[];
+  /** The segment being played, straight from `sampleFrame`. */
+  segment: ArrivalSegment | null;
+  /** 0..1 within that segment, straight from `sampleFrame`. */
+  segmentT: number;
+}
+
+/** Nothing has just arrived. A module constant, so the manager dedupes it. */
+export const NO_ARRIVAL_RING: ArrivalRingPayload = {
+  stops: [],
+  segment: null,
+  segmentT: 0,
+};
+
+export interface ArrivalRing {
+  stopIndex: number;
+  coord: LngLat;
+  /** 0..1 across the ring's life. */
+  progress: number;
+  /** 1 → 2.2. */
+  scale: number;
+  /** 1 → 0. */
+  opacity: number;
+  /** Screen-space radius in CSS pixels. */
+  radius: number;
+}
+
+/**
+ * Timeline milliseconds since the traveller landed, or `null` when no arrival
+ * is in play.
+ *
+ * A dwell segment *is* an arrival, so its elapsed time is the age of the ring —
+ * no separate arrival timestamp is needed, and none can drift from the one the
+ * camera and the vehicle already agree on. The first stop is excluded because
+ * nothing has arrived there: the animation opens resting on it.
+ */
+export function msSinceArrival(
+  segment: ArrivalSegment | null,
+  segmentT: number,
+): number | null {
+  if (!segment || segment.kind !== 'dwell') return null;
+  if (segment.stopIndex <= 0) return null;
+  return clamp01(segmentT) * segment.durationMs;
+}
+
+/**
+ * The ring as it stands at this timeline position, or `null` when none shows.
+ *
+ * Pure, total and directly testable — which is the point. Everything the layer
+ * draws, and everything `samePayload` compares, comes from here.
+ */
+export function ringAt(payload: ArrivalRingPayload): ArrivalRing | null {
+  const { segment, segmentT, stops } = payload;
+  const elapsed = msSinceArrival(segment, segmentT);
+  if (segment === null || elapsed === null || elapsed >= ARRIVAL_RING_MS) return null;
+
+  const stopIndex = segment.stopIndex;
+  const coord = stops[stopIndex]?.coord;
+  if (!coord) return null;
+
+  const progress = elapsed / ARRIVAL_RING_MS;
+  const eased = arrivalEase(progress);
+  const scale = 1 + (ARRIVAL_RING_SCALE - 1) * eased;
+
+  return {
+    stopIndex,
+    coord,
+    progress,
+    scale,
+    opacity: 1 - eased,
+    radius: ARRIVAL_RING_RADIUS * scale,
+  };
+}
+
+export class ArrivalRingLayer implements MapLayer<ArrivalRingPayload> {
+  readonly id = 'arrivalRing';
+
+  private map: MLMap;
+  private theme: RouteTheme;
+
+  constructor(map: MLMap, theme: RouteTheme) {
+    this.map = map;
+    this.theme = theme;
+  }
+
+  install(): void {
+    const map = this.map;
+
+    if (!map.getSource(SRC_ARRIVAL_RINGS)) {
+      map.addSource(SRC_ARRIVAL_RINGS, {
+        type: 'geojson',
+        data: emptyCollection<Point>(),
+      });
+    }
+
+    if (!map.getLayer(LAYER_ARRIVAL_RING)) {
+      map.addLayer({
+        id: LAYER_ARRIVAL_RING,
+        type: 'circle',
+        source: SRC_ARRIVAL_RINGS,
+        paint: {
+          // Radius and opacity ride in the feature, so one frame is one
+          // `setData` rather than two paint writes (see `geojson.ts`).
+          'circle-radius': numberFrom('radius', ARRIVAL_RING_RADIUS),
+          // A ring, not a disc: the outline carries it and the fill stays off.
+          'circle-color': colorFrom('color', this.theme.dot),
+          'circle-opacity': 0,
+          'circle-stroke-width': numberFrom('strokeWidth', ARRIVAL_RING_WIDTH),
+          'circle-stroke-color': colorFrom('color', this.theme.dot),
+          'circle-stroke-opacity': numberFrom('opacity', 1),
+        },
+      });
+    }
+  }
+
+  setTheme(theme: RouteTheme): void {
+    this.theme = theme;
+  }
+
+  /**
+   * Compare what would be *drawn*, not the payload that produced it.
+   *
+   * The timeline advances every frame, so a field-by-field comparison would
+   * always differ and the ring would rewrite the source for the whole
+   * animation. What matters is the ring: while one is expanding every frame
+   * differs and must be written; the moment it is over, every frame is the same
+   * empty collection and none of them is.
+   */
+  samePayload(prev: ArrivalRingPayload, next: ArrivalRingPayload): boolean {
+    const a = ringAt(prev);
+    const b = ringAt(next);
+    if (a === null || b === null) return a === b;
+    return (
+      a.stopIndex === b.stopIndex &&
+      a.radius === b.radius &&
+      a.opacity === b.opacity
+    );
+  }
+
+  update(payload: ArrivalRingPayload): void {
+    const ring = ringAt(payload);
+    const features: Array<Feature<Point>> = ring
+      ? [
+          pointFeature(ring.coord, {
+            stopIndex: ring.stopIndex,
+            radius: ring.radius,
+            strokeWidth: ARRIVAL_RING_WIDTH,
+            opacity: ring.opacity,
+            color: this.theme.dot,
+          }),
+        ]
+      : [];
+
+    const data: FeatureCollection<Point> = {
+      type: 'FeatureCollection',
+      features,
+    };
+    const src = this.map.getSource(SRC_ARRIVAL_RINGS) as
+      | GeoJSONSource
+      | undefined;
+    src?.setData(data);
+  }
+
+  destroy(): void {
+    const map = this.map;
+    if (map.getLayer(LAYER_ARRIVAL_RING)) map.removeLayer(LAYER_ARRIVAL_RING);
+    if (map.getSource(SRC_ARRIVAL_RINGS)) map.removeSource(SRC_ARRIVAL_RINGS);
+  }
+}
