@@ -80,6 +80,10 @@ import {
   drawnBetween,
   knotEase,
   placeLabelsOver,
+  holdAnchor,
+  arrivalVehicleTimes,
+  type AnchorName,
+  type ArrivalLabelWindow,
   type CameraPose,
   type PlacementView,
   knotsAround,
@@ -334,11 +338,19 @@ export class StopLayer implements MapLayer<StopPayload> {
     poses: null,
   };
   /** Knot decisions, valid for one clock epoch, stop list and canvas size. */
-  private memo: { epoch: object | null; stops: Stop[] | undefined; key: string; at: Map<number, Map<number, LabelPlacement>> } = {
+  private memo: {
+    epoch: object | null;
+    stops: Stop[] | undefined;
+    key: string;
+    at: Map<number, Map<number, LabelPlacement>>;
+    /** FV-41b: each arrival's held anchor, by its reveal instant. */
+    held: Map<number, AnchorName | null>;
+  } = {
     epoch: null,
     stops: undefined,
     key: '',
     at: new Map(),
+    held: new Map(),
   };
   /** Text widths per (canvas size, name), for widths at other knots' zooms. */
   private measured = new Map<string, { full: string; short: string; fullW: number; shortW: number; padX: number } | null>();
@@ -620,10 +632,7 @@ export class StopLayer implements MapLayer<StopPayload> {
 
   /** The decision at knot `k`, memoised: a pure function of (clock epoch, stops, canvas, k). */
   private decisionAt(clock: PlacementClock, k: number, W: number, H: number): Map<number, LabelPlacement> {
-    const key = `${W}x${H}`;
-    if (this.memo.epoch !== clock.epoch || this.memo.stops !== this.last?.stops || this.memo.key !== key) {
-      this.memo = { epoch: clock.epoch, stops: this.last?.stops, key, at: new Map() };
-    }
+    this.validateMemo(clock, W, H);
     const hit = this.memo.at.get(k);
     if (hit) return hit;
     const scenes = new Map<number, KnotScene | null>();
@@ -650,11 +659,50 @@ export class StopLayer implements MapLayer<StopPayload> {
         }
         views.push(this.viewOf({ ...scene, visibleCount: knot.visibleCount, arrivalAgeMs: scene.arrivalAgeMs }, vehicle, W, H, clock));
       }
+      // FV-41b: inside an arrival's hold the destination keeps the anchor
+      // picked once for the whole approach and early departure.
+      // A knot just past the hold keeps it too, so the crossfade to the
+      // free anchor runs wholly after the hold, never during it.
+      const w = clock.arrivalWindow?.(k) ?? clock.arrivalWindow?.(knotsAround(k - 1e-6, clock.boundaries)[0]);
+      const fixed = w ? this.heldAnchor(clock, w, W, H) : null;
+      if (w && fixed && views[0]) {
+        views[0] = { ...views[0], labels: views[0].labels.map((l) => (l.id === w.stopIndex ? { ...l, fixed } : l)) };
+      }
       for (const pl of placeLabelsOver(views, { width: W, height: H })) d.set(pl.id, pl);
     }
     if (this.memo.at.size > 256) this.memo.at.clear();
     this.memo.at.set(k, d);
     return d;
+  }
+
+  private validateMemo(clock: PlacementClock, W: number, H: number): void {
+    const key = `${W}x${H}`;
+    if (this.memo.epoch !== clock.epoch || this.memo.stops !== this.last?.stops || this.memo.key !== key) {
+      this.memo = { epoch: clock.epoch, stops: this.last?.stops, key, at: new Map(), held: new Map() };
+    }
+  }
+
+  /**
+   * FV-41b: the anchor the destination of arrival `w` holds, chosen once from
+   * the scenes at `arrivalVehicleTimes(w)` (each with its own vehicle), so it
+   * clears the final approach and the next departure. Memoised like knots: a
+   * pure function of (clock epoch, stops, canvas, arrival).
+   */
+  private heldAnchor(clock: PlacementClock, w: ArrivalLabelWindow, W: number, H: number): AnchorName | null {
+    this.validateMemo(clock, W, H);
+    if (this.memo.held.has(w.revealMs)) return this.memo.held.get(w.revealMs) ?? null;
+    const views: PlacementView[] = [];
+    let approach = 0;
+    for (const t of arrivalVehicleTimes(w)) {
+      const scene = clock.sceneAt(t);
+      if (!scene) continue;
+      const vehicle: Array<[VehicleSample, number]> = scene.vehicle ? [[scene.vehicle, 1]] : [];
+      views.push(this.viewOf(scene, vehicle, W, H, clock));
+      if (t <= w.landMs) approach = views.length;
+    }
+    const a = holdAnchor(views, w.stopIndex, { width: W, height: H }, approach);
+    this.memo.held.set(w.revealMs, a);
+    return a;
   }
 
   /** Place every pill visible in `scene`, as framed by `scene.pose` (the static preview). */

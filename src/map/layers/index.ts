@@ -59,7 +59,16 @@ import {
   type LegArc,
   type Vehicle3DPayload,
 } from './vehicle3d';
-import { labelRevealAt, labelRevealStartMs, type PlacementClock, type RevealSegment, type VehicleSample } from '../labelPlacement';
+import {
+  arrivalLabelWindowAt,
+  arrivalLabelWindows,
+  labelRevealAt,
+  labelRevealStartMs,
+  type ArrivalLabelWindow,
+  type PlacementClock,
+  type RevealSegment,
+  type VehicleSample,
+} from '../labelPlacement';
 import type { CameraPose } from '../labelPlacement';
 import type { FrameState } from '../../anim/timeline';
 import type { LegPath } from '../../geo/legPath';
@@ -251,6 +260,8 @@ export class RouteLayers {
       boundaries: segments ? this.revealKnots(clock.boundaries, segments) : clock.boundaries,
       epoch: clock.epoch,
       vehicleSizePx,
+      // FV-41b: the destination pill holds one anchor through its arrival.
+      arrivalWindow: segments ? (t) => arrivalLabelWindowAt(this.arrivalWindows(segments), t) : undefined,
       sceneAt: (t) => {
         const r = clock.at(t);
         if (!r) return null;
@@ -285,6 +296,14 @@ export class RouteLayers {
     this.knots = { segments, count: boundaries.length, to };
     return to;
   }
+
+  /** Every arrival's label hold (FV-41b); memoised per timeline. */
+  private arrivalWindows(segments: readonly RevealSegment[]): readonly ArrivalLabelWindow[] {
+    if (this.holds.segments !== segments) this.holds = { segments, to: arrivalLabelWindows(segments) };
+    return this.holds.to;
+  }
+
+  private holds: { segments: readonly RevealSegment[] | null; to: readonly ArrivalLabelWindow[] } = { segments: null, to: [] };
 
   private knots: { segments: readonly RevealSegment[] | null; count: number; to: readonly number[] } = {
     segments: null,
