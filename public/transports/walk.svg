@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- FlightVis original artwork. Walker seen from above, facing north. -->
+  <defs>
+    <radialGradient id="head" cx="0.4" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#ffe2c4"/>
+      <stop offset="1" stop-color="#b9805a"/>
+    </radialGradient>
+    <radialGradient id="jacket" cx="0.45" cy="0.35" r="0.75">
+      <stop offset="0" stop-color="#ffb066"/>
+      <stop offset="1" stop-color="#c25a12"/>
+    </radialGradient>
+    <linearGradient id="pack" x1="0" x2="1">
+      <stop offset="0" stop-color="#2a3442"/>
+      <stop offset="0.5" stop-color="#4c5a6e"/>
+      <stop offset="1" stop-color="#1f2732"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2"/>
+    </filter>
+  </defs>
+  <g transform="translate(64 64) scale(1.45) translate(-64 -64)">
+  <ellipse cx="66" cy="70" rx="26" ry="18" fill="#000" opacity="0.35" filter="url(#shadow)"/>
+  <ellipse cx="56" cy="44" rx="5" ry="9" fill="#2a3442"/>
+  <ellipse cx="72" cy="84" rx="5" ry="9" fill="#2a3442"/>
+  <ellipse cx="64" cy="66" rx="24" ry="14" fill="url(#jacket)" stroke="#8a3d08" stroke-width="0.7"/>
+  <rect x="53" y="70" width="22" height="13" rx="4" fill="url(#pack)"/>
+  <circle cx="64" cy="61" r="9.5" fill="url(#head)" stroke="#8a5a3a" stroke-width="0.6"/>
+  <path d="M55 61a9 9 0 0 1 18 0c-3-4-15-4-18 0z" fill="#3b2a1e"/>
+</g>
+</svg>
