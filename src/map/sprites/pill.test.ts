@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   PILL,
+  PILL_ASPECT,
   PILL_MIN_SCALE,
+  pillAspectScale,
   PILL_ZOOM,
   pillFamily,
   pillId,
@@ -41,7 +43,7 @@ test('pill size is a fraction of height: 4K is 4x 1080p, 9:16 follows its own he
   assert.equal(hd.height, Math.round(PILL.height * 1080));
   assert.ok(Math.abs(uhd.height - 2 * hd.height) <= 1);
   const portrait = pillMetrics(1920, 1080);
-  assert.ok(portrait.height > hd.height);
+  assert.ok(portrait.height < hd.height, '9:16 type is smaller (aspect scale)');
   assert.equal(portrait.maxWidth, Math.round(PILL.maxWidthOfMap * 1080));
 });
 
@@ -135,4 +137,31 @@ test('crossfade steps of one stop share a family and are kept while it is shown'
   assert.equal(sink.images.size, 3);
   set.sync([spec('Lyon')]);
   assert.equal(sink.images.size, 1, 'a removed stop takes all its steps with it');
+});
+
+test('aspect scale: 16:9 unchanged, 9:16 at tallScale, continuous and monotone between', () => {
+  assert.equal(pillAspectScale(1920, 1080), 1);
+  assert.equal(pillAspectScale(3840, 1080), 1);
+  assert.equal(pillAspectScale(1080, 1920), PILL_ASPECT.tallScale);
+  assert.equal(pillAspectScale(500, 2000), PILL_ASPECT.tallScale);
+  assert.equal(pillAspectScale(0, 0), 1);
+  let prev = 0;
+  for (let a = 0.4; a <= 2.2; a += 0.01) {
+    const s = pillAspectScale(a * 1000, 1000);
+    assert.ok(s >= prev - 1e-12);
+    // No jump: a 0.01 step in aspect moves the scale by under 0.005.
+    if (prev) assert.ok(s - prev < 0.005);
+    prev = s;
+  }
+  // 16:9 metrics are exactly the pre-aspect values.
+  const hd = pillMetrics(1080, 1920);
+  assert.equal(hd.fontSize, Math.round(PILL.fontSize * 1080));
+  assert.equal(hd.height, Math.round(PILL.height * 1080));
+});
+
+test('at 9:16 a 12-character name fits the width cap at the largest size', () => {
+  const m = pillMetrics(1920, 1080);
+  // Bold system sans averages about 0.5 em per character; 0.55 leaves margin.
+  const textW = 'Western Cape'.length * 0.55 * m.fontSize;
+  assert.ok(2 * m.padX + textW <= m.maxWidth, `${2 * m.padX + textW} > ${m.maxWidth}`);
 });

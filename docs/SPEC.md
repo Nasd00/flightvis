@@ -138,6 +138,7 @@ statistics.
 | Token | Value | Why |
 |---|---|---|
 | Size | Rasterised once at the 0.041 font; `icon-size` = `PILL_MIN_SCALE` (0.030 / 0.041 ≈ 0.73) at reference zoom ≤ **3**, 1 at ≥ **7**, `cubic-bezier(.42, 0, .58, 1)` between (`PILL_ZOOM`) | Padding, radius, height and shadow scale with the type. 7 sits just under `HOME_ZOOM` (7.2), so every resting view is full size; 3 and wider is continent / whole-globe framing |
+| Aspect scale | Whole capsule (font, height, padding, shadow; not the dot gap) × `pillAspectScale(W/H)`: **1** at ≥ 16:9, **0.45** at ≤ 9:16, linear in W/H between (`PILL_ASPECT`). **Owner decision 2026-12-31** | Keeps the 28 %-of-width cap but lets typical names ("Western Cape", "Pittsburgh") fit untruncated at 9:16; 16:9 is unchanged and there is no hard switch |
 | Zoom units | Reference-frame zoom (800 px short side); the expression's stops are shifted by `framingFor(viewport).zoomOffset` and rebuilt on resize | Same framing → same pill size at 720p, 4K, 16:9 and 9:16 |
 | Short name | Parenthesised 2–5 capital/digit code (`LAX airport (LAX)` → `LAX`), else the text before the first comma (`Paris, France` → `Paris`), else the name (`shortName`, `src/map/labelText.ts`) | Deterministic. A user-editable short name is a trip-model follow-up (lane C) |
 | Crossfade band | Short at reference zoom ≤ **4.0**, full at ≥ **5.0**, smootherstep between (`SHORT_NAME_BAND`) | Only long-flight zoom-outs and the closing globe go short (the 50-stop fixture's widest flight is ≈ 4.1) |

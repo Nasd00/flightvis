@@ -47,6 +47,26 @@ export const PILL = {
  */
 export const PILL_ZOOM = { from: 3, to: 7 } as const;
 
+/**
+ * Aspect scaling (FV-38, owner decision 2026-12-31): narrower frames get
+ * smaller type so typical names fit the 28 %-of-width cap. The whole capsule
+ * (font, height, padding, shadow) is multiplied by `pillAspectScale`: 1 at
+ * `wide` (16:9) and wider, `tallScale` at `tall` (9:16) and narrower, linear in
+ * width / height between, so there is no hard switch. At 9:16 a 12-character
+ * name such as "Western Cape" fits at the largest (closest) size.
+ */
+export const PILL_ASPECT = { tall: 9 / 16, wide: 16 / 9, tallScale: 0.45 } as const;
+
+/** Size multiplier for a map of `width` × `height` (any unit). */
+export function pillAspectScale(width: number, height: number): number {
+  if (!(width > 0) || !(height > 0)) return 1;
+  const { tall, wide, tallScale } = PILL_ASPECT;
+  const a = width / height;
+  if (a >= wide) return 1;
+  if (a <= tall) return tallScale;
+  return tallScale + ((1 - tallScale) * (a - tall)) / (wide - tall);
+}
+
 /** Smallest `icon-size` the zoom scaling reaches (≈ 0.73). */
 export const PILL_MIN_SCALE = PILL.fontSizeMin / PILL.fontSize;
 
@@ -162,12 +182,15 @@ export interface PillMetrics {
 /** CSS-pixel geometry for one pill. Rounded so equal heights share a sprite. */
 export function pillMetrics(mapHeight: number, mapWidth: number): PillMetrics {
   const h = Math.max(1, Math.round(mapHeight));
-  const height = Math.max(8, Math.round(PILL.height * h));
+  // Type and capsule follow the aspect scale; the gap to the dot does not, as
+  // the dot itself is sized from height alone.
+  const sh = h * pillAspectScale(mapWidth, h);
+  const height = Math.max(8, Math.round(PILL.height * sh));
   return {
     height,
-    fontSize: Math.max(6, Math.round(PILL.fontSize * h)),
-    padX: Math.round(PILL.padX * h),
-    shadowPad: Math.ceil((PILL.shadowBlur + PILL.shadowOffsetY) * h) + 1,
+    fontSize: Math.max(6, Math.round(PILL.fontSize * sh)),
+    padX: Math.round(PILL.padX * sh),
+    shadowPad: Math.ceil((PILL.shadowBlur + PILL.shadowOffsetY) * sh) + 1,
     dotGap: Math.round(PILL.dotGap * h),
     maxWidth: Math.round(PILL.maxWidthOfMap * Math.max(1, mapWidth)),
   };
@@ -261,8 +284,9 @@ export function renderPill(spec: PillSpec): PillImage {
   const r = PILL.radius * m.height;
   ctx.save();
   ctx.shadowColor = PILL_SHADOW;
-  ctx.shadowBlur = PILL.shadowBlur * spec.mapHeight;
-  ctx.shadowOffsetY = PILL.shadowOffsetY * spec.mapHeight;
+  const sh = spec.mapHeight * pillAspectScale(spec.mapWidth, spec.mapHeight);
+  ctx.shadowBlur = PILL.shadowBlur * sh;
+  ctx.shadowOffsetY = PILL.shadowOffsetY * sh;
   roundRect(ctx, x, y, pillW, m.height, r);
   ctx.fillStyle = PILL_BG;
   ctx.fill();
