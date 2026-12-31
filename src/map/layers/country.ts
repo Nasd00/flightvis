@@ -6,17 +6,20 @@
  *
  *   - **Marks** (`setCountries`): map-anchored country labels. Still dormant —
  *     `docs/SPEC.md` fixes no values for them; nothing calls it.
- *   - **Region highlights (FV-46)**: when the vehicle enters a new country or
- *     state/province, that region's outline is drawn in the active leg's
- *     colour with a slight glow, fading in / holding / fading out on timeline
- *     time (`REGION_HIGHLIGHT` in `../regions.ts`, `docs/SPEC.md` §4). The
- *     crossing table is computed once per timeline; each frame only looks up
- *     the active highlight, so scrub = play and preview = export.
+ *   - **Region highlights (FV-46, refined FV-49)**: when the vehicle enters a
+ *     new state/province (or, at continental zoom, country), that region is
+ *     filled with the active leg's colour at low opacity and outlined in it
+ *     with a thick, round-joined line and a slight glow. Fill and outline fade
+ *     in / hold / fade out together on timeline time (`REGION_HIGHLIGHT` in
+ *     `../regions.ts`, `docs/SPEC.md` §4). The crossing table is computed once
+ *     per timeline; each frame only looks up the active highlight, so
+ *     scrub = play and preview = export.
  *
- * The outline layers are inserted **beneath** every other `fv-*` layer (the
- * route, arcs, rings, pills and vehicle) and above the basemap. The polygon is
- * written to the source only when the highlighted region changes; opacity,
- * colour and width are paint properties, so a fade costs no GeoJSON re-parse.
+ * The highlight layers (fill, glow, line — bottom to top) are inserted
+ * **beneath** every other `fv-*` layer (the route, arcs, rings, pills and
+ * vehicle) and above the basemap. Geometry is written to the sources only when
+ * the highlighted region changes; opacity, colour and width are paint
+ * properties, so a fade costs no GeoJSON re-parse.
  *
  * Boundary data (Natural Earth admin-0 50m and admin-1 10m, public domain,
  * simplified + quantised TopoJSON in `public/boundaries/`) is fetched lazily
@@ -25,7 +28,7 @@
  */
 
 import type { GeoJSONSource, Map as MLMap } from 'maplibre-gl';
-import type { Feature, FeatureCollection, MultiLineString, Point } from 'geojson';
+import type { Feature, FeatureCollection, MultiLineString, MultiPolygon, Point } from 'geojson';
 import type { LngLat } from '../../geo/greatCircle';
 import { greatCirclePath, type LegPath } from '../../geo/legPath';
 import { sampleFrame, type Timeline } from '../../anim/timeline';
@@ -55,6 +58,8 @@ import { LABEL_FONT, type RouteTheme } from './theme';
 export const SRC_COUNTRIES = 'fv-countries';
 export const LAYER_COUNTRY_LABEL = 'fv-country-label';
 export const SRC_REGION = 'fv-region';
+export const SRC_REGION_FILL = 'fv-region-area';
+export const LAYER_REGION_FILL = 'fv-region-fill';
 export const LAYER_REGION_GLOW = 'fv-region-glow';
 export const LAYER_REGION_LINE = 'fv-region-line';
 
@@ -62,15 +67,17 @@ const COUNTRY_LABEL_SIZE = 16;
 const COUNTRY_HALO = 1.6;
 
 /**
- * Outline geometry as fractions of output height (`CLAUDE.md` invariant 4;
- * `docs/SPEC.md` §4 "Region highlight"). 1080 px values: line 2 px, glow 9 px
- * blurred 6 px at 45 % of the line's opacity.
+ * Highlight geometry as fractions of output height (`CLAUDE.md` invariant 4;
+ * `docs/SPEC.md` §4 "Region highlight"). 1080 px values: line 5 px (2.5× FV-46's
+ * 2 px), glow 14 px blurred 8 px at 45 % of the line's opacity; the interior
+ * filled at 16 % of the line's opacity — all three on one envelope.
  */
 export const REGION_STROKE = {
-  line: 2 / 1080,
-  glow: 9 / 1080,
-  glowBlur: 6 / 1080,
+  line: 5 / 1080,
+  glow: 14 / 1080,
+  glowBlur: 8 / 1080,
   glowOpacity: 0.45,
+  fillOpacity: 0.16,
 } as const;
 
 /** Boundary files, relative to the app's base URL. Lazy — never in the bundle. */
@@ -190,6 +197,15 @@ export function outlineOf(region: Region): Feature<MultiLineString> {
   };
 }
 
+/** The region's polygons, for the fill. Natural Earth already splits at the antimeridian. */
+export function fillOf(region: Region): Feature<MultiPolygon> {
+  return {
+    type: 'Feature',
+    properties: { id: region.id, name: region.name, tier: region.tier },
+    geometry: { type: 'MultiPolygon', coordinates: region.polygons },
+  };
+}
+
 interface Drawn {
   /** `tier:id` of the highlighted region, or '' for none. */
   key: string;
@@ -200,6 +216,7 @@ interface Drawn {
 }
 
 const EMPTY_OUTLINE: FeatureCollection<MultiLineString> = { type: 'FeatureCollection', features: [] };
+const EMPTY_FILL: FeatureCollection<MultiPolygon> = { type: 'FeatureCollection', features: [] };
 
 const NOTHING: Drawn = { key: '', opacity: 0, color: '', height: 0 };
 
@@ -242,9 +259,27 @@ export class CountryLayer implements MapLayer<CountryPayload> {
         data: EMPTY_OUTLINE,
       });
     }
+    if (!map.getSource(SRC_REGION_FILL)) {
+      map.addSource(SRC_REGION_FILL, {
+        type: 'geojson',
+        data: EMPTY_FILL,
+      });
+    }
     // Beneath every other overlay: before the first `fv-*` layer that is not
-    // ours. Found by prefix so this file never imports a sibling layer.
+    // ours. Found by prefix so this file never imports a sibling layer. Added
+    // fill → glow → line, each before the same id, so they stack in that order.
     const before = this.firstOverlayId();
+    if (!map.getLayer(LAYER_REGION_FILL)) {
+      map.addLayer(
+        {
+          id: LAYER_REGION_FILL,
+          type: 'fill',
+          source: SRC_REGION_FILL,
+          paint: { 'fill-opacity': 0, 'fill-color': '#ffffff', 'fill-antialias': false },
+        },
+        before,
+      );
+    }
     if (!map.getLayer(LAYER_REGION_GLOW)) {
       map.addLayer(
         {
@@ -305,7 +340,7 @@ export class CountryLayer implements MapLayer<CountryPayload> {
     // `getLayersOrder` includes custom layers (the elevated arcs, the 3D
     // vehicle); `getStyle().layers` silently omits them.
     const ids = this.map.getLayersOrder?.() ?? [];
-    const ours = new Set([LAYER_REGION_GLOW, LAYER_REGION_LINE]);
+    const ours = new Set([LAYER_REGION_FILL, LAYER_REGION_GLOW, LAYER_REGION_LINE]);
     return ids.find((id) => id.startsWith('fv-') && !ours.has(id));
   }
 
@@ -403,6 +438,7 @@ export class CountryLayer implements MapLayer<CountryPayload> {
   private drawRegions(payload: CountryPayload): void {
     const map = this.map;
     const src = map.getSource(SRC_REGION) as GeoJSONSource | undefined;
+    const fillSrc = map.getSource(SRC_REGION_FILL) as GeoJSONSource | undefined;
     if (!src) return;
     const next = this.drawnFor(payload);
     const prev = this.drawn;
@@ -410,10 +446,9 @@ export class CountryLayer implements MapLayer<CountryPayload> {
     if (next.key !== prev.key) {
       const clock = payload.regions;
       const active = clock && next.key ? highlightAt(this.tableFor(clock), clock.timeMs) : null;
-      const data: FeatureCollection<MultiLineString> = active
-        ? { type: 'FeatureCollection', features: [outlineOf(active.highlight.region)] }
-        : EMPTY_OUTLINE;
-      src.setData(data);
+      const region = active?.highlight.region;
+      src.setData(region ? { type: 'FeatureCollection', features: [outlineOf(region)] } : EMPTY_OUTLINE);
+      fillSrc?.setData(region ? { type: 'FeatureCollection', features: [fillOf(region)] } : EMPTY_FILL);
     }
     if (!map.setPaintProperty || !map.getLayer(LAYER_REGION_LINE)) {
       this.drawn = next;
@@ -422,10 +457,14 @@ export class CountryLayer implements MapLayer<CountryPayload> {
     if (next.opacity !== prev.opacity) {
       map.setPaintProperty(LAYER_REGION_LINE, 'line-opacity', next.opacity);
       map.setPaintProperty(LAYER_REGION_GLOW, 'line-opacity', next.opacity * REGION_STROKE.glowOpacity);
+      if (map.getLayer(LAYER_REGION_FILL)) {
+        map.setPaintProperty(LAYER_REGION_FILL, 'fill-opacity', next.opacity * REGION_STROKE.fillOpacity);
+      }
     }
     if (next.color && next.color !== prev.color) {
       map.setPaintProperty(LAYER_REGION_LINE, 'line-color', next.color);
       map.setPaintProperty(LAYER_REGION_GLOW, 'line-color', next.color);
+      if (map.getLayer(LAYER_REGION_FILL)) map.setPaintProperty(LAYER_REGION_FILL, 'fill-color', next.color);
     }
     if (next.height && next.height !== prev.height) {
       const h = next.height;
@@ -441,10 +480,10 @@ export class CountryLayer implements MapLayer<CountryPayload> {
   destroy(): void {
     const map = this.map;
     this.unlisten();
-    for (const id of [LAYER_COUNTRY_LABEL, LAYER_REGION_LINE, LAYER_REGION_GLOW]) {
+    for (const id of [LAYER_COUNTRY_LABEL, LAYER_REGION_LINE, LAYER_REGION_GLOW, LAYER_REGION_FILL]) {
       if (map.getLayer(id)) map.removeLayer(id);
     }
-    for (const id of [SRC_COUNTRIES, SRC_REGION]) {
+    for (const id of [SRC_COUNTRIES, SRC_REGION, SRC_REGION_FILL]) {
       if (map.getSource(id)) map.removeSource(id);
     }
   }
