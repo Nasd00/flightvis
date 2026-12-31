@@ -101,6 +101,51 @@ export function mercator(c: LngLat): [number, number] {
   return [x, y];
 }
 
+/** MapLibre's sphere radius (`GLOBE_RADIUS` in its globe prelude, `earthRadius` in mercator), metres. */
+const EARTH_RADIUS_M = 6371008.8;
+
+/**
+ * Mercator units (the [0, 1] world of `mercator()`) per metre of altitude at
+ * mercator `y`: MapLibre's `mercatorZfromAltitude`, `1 / (2πR·cos φ)`. The
+ * mercator matrix MapLibre hands custom layers takes elevation in these units,
+ * while the globe half of `projectTileFor3D` takes metres (FV-48).
+ */
+export function mercatorUnitsPerMetre(y: number): number {
+  const t = Math.exp(Math.PI - y * Math.PI * 2);
+  const cosLat = (2 * t) / (t * t + 1);
+  return 1 / (2 * Math.PI * EARTH_RADIUS_M * cosLat);
+}
+
+/**
+ * `projectArc3D(mercPos, metres)`: `projectTileFor3D` with the elevation in
+ * the right unit for each half of the globe→mercator blend (FV-48).
+ *
+ * MapLibre's globe draws as pure globe below zoom ~11, then blends toward
+ * mercator until ~12 and draws pure mercator above it. Its own
+ * `projectTileFor3D` feeds one elevation to both halves, but for a custom
+ * layer the mercator (fallback) matrix wants mercator units, not metres, so
+ * through the blend every lifted vertex shot ~40,000 km up and the arc and
+ * vehicle vanished or streaked off-screen. Fully globe, this calls MapLibre's
+ * helper unchanged, so frames below zoom 11 are bit-identical to before.
+ */
+export const PROJECT_3D_GLSL = `
+float arcMercPerMetre(float y) {
+  float t = exp(PI - y * PI * 2.0);
+  return (t * t + 1.0) / (2.0 * t * 2.0 * PI * ${EARTH_RADIUS_M.toFixed(1)});
+}
+vec4 projectArc3D(vec2 p, float elev) {
+#ifdef GLOBE
+  if (u_projection_transition > 0.999) return projectTileFor3D(p, elev);
+  vec3 sp = projectToSphereOffset(p, p);
+  vec3 lifted = sp * (1.0 + elev / GLOBE_RADIUS) + globeTileOrigin() * (elev / GLOBE_RADIUS);
+  vec4 globePos = u_projection_matrix * vec4(lifted, 1.0);
+  vec4 flatPos = u_projection_fallback_matrix * vec4(p, elev * arcMercPerMetre(p.y), 1.0);
+  return mix(flatPos, globePos, u_projection_transition);
+#else
+  return u_projection_matrix * vec4(p, elev * arcMercPerMetre(p.y), 1.0);
+#endif
+}`;
+
 /** Floats per vertex: pos(2) elev(1) prev(3) next(3) side(1) s(1). */
 export const STRIDE = 11;
 
@@ -300,6 +345,7 @@ const ATTRS: ReadonlyArray<readonly [string, number, number]> = [
 const vertexSource = (prelude: string, define: string): string => `#version 300 es
 ${prelude}
 ${define}
+${PROJECT_3D_GLSL}
 in vec2 a_pos; in float a_elev; in vec3 a_prev; in vec3 a_next;
 in float a_side; in float a_s;
 uniform vec2 u_viewport;
@@ -307,9 +353,9 @@ uniform float u_half;
 out float v_s; out float v_px;
 vec2 toScreen(vec4 c) { return (c.xy / c.w) * u_viewport * 0.5; }
 void main() {
-  vec4 cur = projectTileFor3D(a_pos, a_elev);
-  vec4 prv = projectTileFor3D(a_prev.xy, a_prev.z);
-  vec4 nxt = projectTileFor3D(a_next.xy, a_next.z);
+  vec4 cur = projectArc3D(a_pos, a_elev);
+  vec4 prv = projectArc3D(a_prev.xy, a_prev.z);
+  vec4 nxt = projectArc3D(a_next.xy, a_next.z);
   vec2 d = toScreen(nxt) - toScreen(prv);
   vec2 dir = length(d) > 1e-6 ? normalize(d) : vec2(1.0, 0.0);
   vec2 n = vec2(-dir.y, dir.x);

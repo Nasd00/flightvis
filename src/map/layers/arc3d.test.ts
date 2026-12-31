@@ -16,6 +16,7 @@ import { arcPoints, type LngLat } from '../../geo/greatCircle';
 import { buildLegs, type Stop } from '../../trip';
 import {
   NO_ARCS,
+  PROJECT_3D_GLSL,
   STRIDE,
   aheadDashes,
   apexMeters,
@@ -25,6 +26,7 @@ import {
   buildArcGeometry,
   headProgress,
   mercator,
+  mercatorUnitsPerMetre,
   parseColor,
 } from './arc3d';
 import { zoomWidthScale } from './route';
@@ -179,4 +181,29 @@ test('colour parsing covers the palette and theme formats', () => {
   assert.ok(Math.abs(c[0] - 8 / 255) < 1e-12 && c[3] === 0.82);
   assert.deepEqual(parseColor('rgb(255, 0, 0)'), [1, 0, 0, 1]);
   assert.deepEqual(parseColor('nonsense'), [1, 1, 1, 1]);
+});
+
+/* ── FV-48: elevation units through the globe→mercator blend ── */
+
+test('mercatorUnitsPerMetre is MapLibre mercatorZfromAltitude: 1 / (2πR·cos φ)', () => {
+  const R = 6371008.8;
+  assert.ok(Math.abs(mercatorUnitsPerMetre(0.5) * 2 * Math.PI * R - 1) < 1e-12);
+  const y60 = mercator([0, 60])[1];
+  assert.ok(Math.abs(mercatorUnitsPerMetre(y60) * 2 * Math.PI * R - 2) < 1e-9);
+  // Same scale as the ground: a metre north moves mercator y by one metre's worth.
+  for (const lat of [-45, 0, 40.44, 70]) {
+    const dLat = 1e-4;
+    const metres = (dLat * Math.PI / 180) * R;
+    const dy = mercator([0, lat])[1] - mercator([0, lat + dLat])[1];
+    const want = metres * mercatorUnitsPerMetre(mercator([0, lat + dLat / 2])[1]);
+    assert.ok(Math.abs(dy / want - 1) < 1e-6, `lat ${lat}`);
+  }
+});
+
+test('projectArc3D feeds the mercator matrix mercator units and the globe metres', () => {
+  // Fully globe, MapLibre's own helper is used unchanged (frames below z11 identical).
+  assert.match(PROJECT_3D_GLSL, /u_projection_transition > 0\.999\) return projectTileFor3D\(p, elev\)/);
+  assert.match(PROJECT_3D_GLSL, /u_projection_fallback_matrix \* vec4\(p, elev \* arcMercPerMetre\(p\.y\), 1\.0\)/);
+  assert.match(PROJECT_3D_GLSL, /#else\s+return u_projection_matrix \* vec4\(p, elev \* arcMercPerMetre\(p\.y\), 1\.0\)/);
+  assert.match(PROJECT_3D_GLSL, /mix\(flatPos, globePos, u_projection_transition\)/);
 });
