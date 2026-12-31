@@ -17,10 +17,11 @@ import { ROUTE_WIDTH } from '../map/palette';
 import { BASEMAPS, hasMapTiler } from '../map/basemaps';
 import { totalDistanceKm } from '../trip';
 import { useCanAnimate, useLegs, useTimeline } from '../store/derived';
-import { EXPORT_FPS_OPTIONS, cancelExport, runExport, selectExporting, useExportStore } from '../store/export';
+import { cancelExport, runExport, selectExporting, useExportStore } from '../store/export';
 import { MAX_DURATION_SEC, MIN_DURATION_SEC, usePlaybackStore } from '../store/playback';
 import { selectShowUpcomingRoute, useStyleStore } from '../store/style';
 import { useTripStore } from '../store/trip';
+import { ExportPanel } from './ExportPanel';
 import { countRender } from './renderLog';
 
 const PACING_OPTIONS: { id: Pacing; label: string; hint: string }[] = [
@@ -47,8 +48,6 @@ export function SettingsPanel() {
   const setShowUpcoming = useStyleStore((s) => s.setShowUpcomingRoute);
   const previewFps = usePlaybackStore((s) => s.previewFps);
   const setPreviewFps = usePlaybackStore((s) => s.setPreviewFps);
-  const exportFps = useExportStore((s) => s.fps);
-  const setExportFps = useExportStore((s) => s.setFps);
 
   const durationSec = usePlaybackStore((s) => s.durationSec);
   const setDurationSec = usePlaybackStore((s) => s.setDurationSec);
@@ -183,19 +182,7 @@ export function SettingsPanel() {
           </label>
         </fieldset>
 
-        <fieldset className="fv-group">
-          <legend>Export</legend>
-          <label className="fv-field">
-            <span>Frame rate</span>
-            <select value={exportFps} onChange={(e) => setExportFps(Number(e.target.value))}>
-              {EXPORT_FPS_OPTIONS.map((f) => (
-                <option key={f} value={f}>
-                  {f} fps
-                </option>
-              ))}
-            </select>
-          </label>
-        </fieldset>
+        <ExportPanel />
       </details>
 
       <div className="fv-actions">

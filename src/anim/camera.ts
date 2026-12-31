@@ -33,6 +33,18 @@ export interface CameraOptions {
   endingZoomOut: boolean;
   /** Camera tilt in degrees at cruise. */
   pitch: number;
+  /**
+   * The output frame the camera composes for, in CSS pixels of the map
+   * viewport. Absent means "frame for the reference viewport", which is what
+   * every pose computed before FV-15 assumed. See `framingFor`.
+   */
+  viewport?: Viewport;
+}
+
+/** Width and height of the frame the camera composes for, in CSS pixels. */
+export interface Viewport {
+  width: number;
+  height: number;
 }
 
 export const DEFAULT_CAMERA: CameraOptions = {
@@ -228,7 +240,81 @@ function introOutroT(timeline: Timeline, t: number): number {
   return timeline.pacing === 'auto' ? smoothstep(t) : t;
 }
 
+/**
+ * Short side, in CSS pixels, of the frame every zoom constant in this file was
+ * tuned for. `docs/SPEC.md` § 4 "Output framing (FV-15)".
+ */
+export const REFERENCE_SHORT_SIDE = 800;
+
+/** Pitch multiplier at 9:16 and taller. `docs/SPEC.md` § 4. */
+export const TALL_FRAME_PITCH_SCALE = 0.7;
+
+/** The aspect at which `TALL_FRAME_PITCH_SCALE` is fully applied. */
+const TALL_ASPECT = 9 / 16;
+
+export interface Framing {
+  /** Added to every zoom the choreography produces. */
+  zoomOffset: number;
+  /** Multiplies the configured pitch. */
+  pitchScale: number;
+}
+
+/**
+ * How the choreography adapts to the shape and size of the output frame.
+ *
+ * Two adjustments, both pure functions of the viewport, so the preview and an
+ * export that renders the same viewport at a higher pixel ratio agree:
+ *
+ * - **Zoom** is normalised to the frame's *short side*. MapLibre zoom is
+ *   absolute — zoom `z` is a fixed number of CSS pixels per degree — so without
+ *   this a smaller preview showed less of the world, and a 9:16 frame cut the
+ *   sides off a composition tuned for 16:9. Scaling by the short side keeps a
+ *   leg the same fraction of the narrow dimension at every aspect, which is
+ *   what makes a vertical frame reframe rather than crop.
+ * - **Pitch** eases down in tall frames. The extra height of a 9:16 frame sits
+ *   above the vehicle, where a tilted camera looks far down-range — at globe
+ *   zooms, into space. Wide and square frames keep the full pitch.
+ */
+export function framingFor(viewport?: Viewport): Framing {
+  if (!viewport || !(viewport.width > 0) || !(viewport.height > 0)) {
+    return { zoomOffset: 0, pitchScale: 1 };
+  }
+  const short = Math.min(viewport.width, viewport.height);
+  const aspect = viewport.width / viewport.height;
+  const tallness = clamp((1 - aspect) / (1 - TALL_ASPECT), 0, 1);
+  return {
+    zoomOffset: Math.log2(short / REFERENCE_SHORT_SIDE),
+    pitchScale: 1 - (1 - TALL_FRAME_PITCH_SCALE) * tallness,
+  };
+}
+
+/**
+ * The camera pose at `frame`, composed for `options.viewport`.
+ *
+ * The choreography below works in reference-frame zoom. The overview arrives
+ * already fitted to the real viewport (`cameraForBounds`), so it is taken into
+ * reference terms on the way in and everything is taken back out together.
+ */
 export function computeCamera(
+  timeline: Timeline,
+  frame: FrameState,
+  options: CameraOptions,
+  overview: OverviewFrame | null,
+): CameraPose {
+  const { zoomOffset, pitchScale } = framingFor(options.viewport);
+  if (zoomOffset === 0 && pitchScale === 1) {
+    return referencePose(timeline, frame, options, overview);
+  }
+  const pose = referencePose(
+    timeline,
+    frame,
+    { ...options, pitch: options.pitch * pitchScale },
+    overview && { ...overview, zoom: overview.zoom - zoomOffset },
+  );
+  return { ...pose, zoom: pose.zoom + zoomOffset };
+}
+
+function referencePose(
   timeline: Timeline,
   frame: FrameState,
   options: CameraOptions,

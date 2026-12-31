@@ -6,7 +6,18 @@
  */
 
 import { create } from 'zustand';
-import { downloadBlob, exportVideo } from '../anim/export';
+import {
+  ASPECTS,
+  DEFAULT_ASPECT,
+  DEFAULT_RESOLUTION,
+  RESOLUTIONS,
+  downloadBlob,
+  exportVideo,
+  outputSizeFor,
+  type AspectId,
+  type ResolutionId,
+} from '../anim/export';
+import type { OutputSize } from '../anim/compositor';
 import { getMap, getPlayer, showFullRoute, usePlaybackStore } from './playback';
 import { getTimeline } from './derived';
 
@@ -20,7 +31,15 @@ export interface ExportState {
   /** Export frame rate. Independent of the preview rate. */
   fps: number;
   notice: string | null;
+  /** Output framing. The editor's map viewport takes this aspect live. */
+  aspect: AspectId;
+  resolution: ResolutionId;
+  /** Draw the HUD safe-area guide over the editor frame (never exported). */
+  showSafeArea: boolean;
   setFps: (fps: number) => void;
+  setAspect: (aspect: AspectId) => void;
+  setResolution: (resolution: ResolutionId) => void;
+  setShowSafeArea: (show: boolean) => void;
   setPct: (pct: number | null) => void;
   setNotice: (notice: string | null) => void;
 }
@@ -29,12 +48,32 @@ export const useExportStore = create<ExportState>()((set) => ({
   pct: null,
   fps: EXPORT_FPS,
   notice: null,
+  aspect: DEFAULT_ASPECT,
+  resolution: DEFAULT_RESOLUTION,
+  showSafeArea: true,
+  setAspect: (aspect) =>
+    set(ASPECTS.some((a) => a.id === aspect) ? { aspect } : { aspect: DEFAULT_ASPECT }),
+  setResolution: (resolution) =>
+    set(
+      RESOLUTIONS.some((r) => r.id === resolution)
+        ? { resolution }
+        : { resolution: DEFAULT_RESOLUTION },
+    ),
+  setShowSafeArea: (showSafeArea) => set({ showSafeArea }),
   setFps: (fps) => set({ fps: Number.isFinite(fps) && fps > 0 ? Math.round(fps) : EXPORT_FPS }),
   setPct: (pct) => set({ pct }),
   setNotice: (notice) => set({ notice }),
 }));
 
 export const selectExporting = (s: ExportState): boolean => s.pct !== null;
+
+/**
+ * The exact output size of the current preset. Returns a fresh object, so
+ * subscribe to `aspect` and `resolution` and derive this, rather than passing
+ * it to `useExportStore` directly.
+ */
+export const selectOutputSize = (s: Pick<ExportState, 'aspect' | 'resolution'>): OutputSize =>
+  outputSizeFor(s.aspect, s.resolution);
 
 /** A cancelled export is a normal outcome, not a failure to report as one. */
 export function exportNoticeFor(error: unknown): string {
@@ -64,8 +103,12 @@ export async function runExport(): Promise<void> {
   setNotice(null);
 
   try {
+    const state = useExportStore.getState();
+    const size = selectOutputSize(state);
     const result = await exportVideo(map, player, timeline, {
-      fps: useExportStore.getState().fps,
+      fps: state.fps,
+      width: size.width,
+      height: size.height,
       bitrateMbps: EXPORT_BITRATE_MBPS,
       signal: controller.signal,
       onProgress: (f) => setPct(Math.round(f * 100)),
@@ -73,7 +116,7 @@ export async function runExport(): Promise<void> {
       // position, so say so before the user waits out the whole export.
       onWarning: (message) => setNotice(message),
     });
-    downloadBlob(result.blob, `flightvis-trip.${result.extension}`);
+    downloadBlob(result.blob, `flightvis-trip-${result.width}x${result.height}.${result.extension}`);
     setNotice(
       [
         `Saved ${result.frames} frames at ${result.width}x${result.height} to your downloads.`,
