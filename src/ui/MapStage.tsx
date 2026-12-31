@@ -12,22 +12,79 @@
  * its timeline before the map was ready and drew nothing.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import type { CameraOptions } from '../anim/camera';
 import { getCompositor } from '../anim/compositor';
+import { fitFrame } from '../anim/export';
+import { HUD_SAFE_AREA } from '../hud';
 import { Player } from '../anim/player';
 import { useMapInstance } from '../map/useMapInstance';
 import { clearFrame, writeFrame } from '../store/frame';
 import { useTimeline } from '../store/derived';
+import { selectOutputSize, useExportStore } from '../store/export';
 import { attachMap, attachPlayer, usePlaybackStore } from '../store/playback';
 import { selectCameraOptions, useStyleStore } from '../store/style';
 import { countRender } from './renderLog';
 
+/** Clear space between the editor frame and the stage edge, CSS px (`--sp-4`). */
+const FRAME_GUTTER = 16;
+
+interface Box {
+  width: number;
+  height: number;
+}
+
+/**
+ * The editor frame: the stage's largest box of the output aspect (FV-15).
+ *
+ * The map viewport *is* this box, so the camera composes for the output's
+ * shape and every map overlay sized as a fraction of the viewport is already a
+ * fraction of the output. The export then renders this same viewport at a
+ * higher pixel ratio — see `exportVideo`.
+ */
+function useFrameBox(stageRef: RefObject<HTMLDivElement | null>): Box {
+  const aspect = useExportStore((s) => s.aspect);
+  const resolution = useExportStore((s) => s.resolution);
+  const [stage, setStage] = useState<Box>({ width: 0, height: 0 });
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const width = el.clientWidth;
+      const height = el.clientHeight;
+      setStage((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height },
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [stageRef]);
+
+  const { width, height } = fitFrame(
+    stage.width,
+    stage.height,
+    selectOutputSize({ aspect, resolution }),
+    FRAME_GUTTER,
+  );
+  return useMemo(() => ({ width, height }), [width, height]);
+}
+
 export function MapStage() {
   countRender('MapStage');
 
+  const stageRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const basemapId = useStyleStore((s) => s.basemapId);
-  const cameraOptions = useStyleStore(selectCameraOptions);
+  const styleCamera = useStyleStore(selectCameraOptions);
+  const showSafeArea = useExportStore((s) => s.showSafeArea);
+  const box = useFrameBox(stageRef);
+  const cameraOptions = useMemo<CameraOptions>(
+    () => (box.width > 0 ? { ...styleCamera, viewport: box } : styleCamera),
+    [styleCamera, box],
+  );
   const speed = usePlaybackStore((s) => s.speed);
   const setMapReady = usePlaybackStore((s) => s.setMapReady);
   const setPlaying = usePlaybackStore((s) => s.setPlaying);
@@ -65,9 +122,23 @@ export function MapStage() {
     };
   }, [map, layers, ready, setPlaying]);
 
+  // Resize before the camera hears about the new frame: the player fits its
+  // overview with `cameraForBounds`, which reads the map's current size, and
+  // MapLibre's own resize observer would only catch up a frame later.
+  useEffect(() => {
+    if (map && box.width > 0) map.resize();
+  }, [map, box]);
+
   useEffect(() => {
     player?.setCamera(cameraOptions);
   }, [player, cameraOptions]);
+
+  // A new frame shape while paused: recompose the frame on screen.
+  useEffect(() => {
+    if (!player || player.isPlaying || box.width === 0) return;
+    if (player.currentMs > 0) player.seek(player.currentMs);
+    else player.showFullRoute();
+  }, [player, box]);
 
   useEffect(() => {
     player?.setSpeed(speed);
@@ -91,7 +162,20 @@ export function MapStage() {
 
   return (
     <>
-      <div className="fv-map" ref={containerRef} />
+      <div className="fv-stage" ref={stageRef}>
+        <div className="fv-frame" style={{ width: box.width, height: box.height }}>
+          <div className="fv-map" ref={containerRef} />
+          {showSafeArea && box.height > 0 && (
+            // Editor-only guide at the HUD's corner inset. It is DOM, so it can
+            // never reach the video (invariant 3).
+            <div
+              className="fv-safe-area"
+              aria-hidden="true"
+              style={{ inset: Math.round(box.height * HUD_SAFE_AREA) }}
+            />
+          )}
+        </div>
+      </div>
       {!ready && !error && <div className="fv-boot">Loading the globe…</div>}
       {error && (
         <div className="fv-boot fv-boot-error" role="alert">

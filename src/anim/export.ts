@@ -86,6 +86,120 @@ export const APPROXIMATE_TIMING_WARNING =
 const PAINT_TIMEOUT_MS = 600;
 
 /* ------------------------------------------------------------------ *
+ * Output presets (FV-15) — pure.
+ * ------------------------------------------------------------------ */
+
+export type AspectId = '16:9' | '9:16' | '1:1' | '4:5';
+export type ResolutionId = '720p' | '1080p' | '4k';
+
+export interface AspectPreset {
+  id: AspectId;
+  label: string;
+  /** Width and height in lowest terms. */
+  w: number;
+  h: number;
+}
+
+export const ASPECTS: readonly AspectPreset[] = [
+  { id: '16:9', label: 'Landscape 16:9', w: 16, h: 9 },
+  { id: '9:16', label: 'Vertical 9:16', w: 9, h: 16 },
+  { id: '1:1', label: 'Square 1:1', w: 1, h: 1 },
+  { id: '4:5', label: 'Portrait 4:5', w: 4, h: 5 },
+];
+
+export interface ResolutionPreset {
+  id: ResolutionId;
+  label: string;
+  /** Pixels on the frame's short side. */
+  shortSide: number;
+}
+
+/**
+ * Named by the short side, the way phones and platforms name them: "1080p"
+ * vertical is 1080×1920. Every preset × aspect lands on even dimensions and
+ * inside MapLibre's default 4096 px `maxCanvasSize`, so the map canvas renders
+ * at full resolution and never needs the compositor to upscale it.
+ */
+export const RESOLUTIONS: readonly ResolutionPreset[] = [
+  { id: '720p', label: '720p', shortSide: 720 },
+  { id: '1080p', label: '1080p', shortSide: 1080 },
+  { id: '4k', label: '4K', shortSide: 2160 },
+];
+
+export const DEFAULT_ASPECT: AspectId = '16:9';
+export const DEFAULT_RESOLUTION: ResolutionId = '1080p';
+
+export function aspectPreset(id: AspectId): AspectPreset {
+  return ASPECTS.find((a) => a.id === id) ?? ASPECTS[0];
+}
+
+export function resolutionPreset(id: ResolutionId): ResolutionPreset {
+  return RESOLUTIONS.find((r) => r.id === id) ?? RESOLUTIONS[1];
+}
+
+/** The exact output size of a preset, e.g. `9:16` at `1080p` → 1080×1920. */
+export function outputSizeFor(aspect: AspectId, resolution: ResolutionId): OutputSize {
+  const a = aspectPreset(aspect);
+  const short = resolutionPreset(resolution).shortSide;
+  const unit = short / Math.min(a.w, a.h);
+  return { width: Math.round(a.w * unit), height: Math.round(a.h * unit) };
+}
+
+/**
+ * The editor's frame box: the largest box of the output's aspect that fits the
+ * stage, in whole CSS pixels.
+ *
+ * Whole multiples of the aspect's lowest terms, not a free letterbox: MapLibre
+ * sizes its canvas as `round(clientWidth × pixelRatio)` from *integer* client
+ * dimensions, so a box of exactly `k·w × k·h` CSS pixels rendered at a pixel
+ * ratio of `output.height / (k·h)` produces a canvas of exactly the output
+ * size. A fractional box would land a pixel off and force a resample.
+ *
+ * Falls back to a plain integer fit when the stage is smaller than one aspect
+ * unit, which only happens for odd custom sizes.
+ */
+export function fitFrame(
+  stageW: number,
+  stageH: number,
+  output: OutputSize,
+  gutter = 0,
+): OutputSize {
+  const availW = Math.max(0, stageW - 2 * gutter);
+  const availH = Math.max(0, stageH - 2 * gutter);
+  if (availW === 0 || availH === 0 || output.width <= 0 || output.height <= 0) {
+    return { width: 0, height: 0 };
+  }
+  const g = gcd(output.width, output.height);
+  const w = output.width / g;
+  const h = output.height / g;
+  const k = Math.floor(Math.min(availW / w, availH / h));
+  if (k >= 1) return { width: k * w, height: k * h };
+  const scale = Math.min(availW / output.width, availH / output.height);
+  return {
+    width: Math.max(1, Math.floor(output.width * scale)),
+    height: Math.max(1, Math.floor(output.height * scale)),
+  };
+}
+
+function gcd(a: number, b: number): number {
+  let x = Math.abs(Math.round(a));
+  let y = Math.abs(Math.round(b));
+  while (y) [x, y] = [y, x % y];
+  return x || 1;
+}
+
+/**
+ * Pixel ratio that renders a viewport `cssHeight` tall at `output.height`
+ * device pixels. The camera and every map overlay are laid out in CSS pixels,
+ * so raising only the pixel ratio changes the resolution of the frame and
+ * nothing about its composition — which is how the export reproduces the
+ * preview exactly at a different size.
+ */
+export function exportPixelRatio(cssHeight: number, output: OutputSize): number {
+  return cssHeight > 0 ? output.height / cssHeight : 1;
+}
+
+/* ------------------------------------------------------------------ *
  * Frame plan — pure, and the part that was wrong.
  * ------------------------------------------------------------------ */
 
@@ -396,8 +510,17 @@ export async function exportVideo(
   const compositor = getCompositor(map);
   const wasPlaying = player.isPlaying;
   player.pause();
-  // Render at the requested size for the duration of the export, then hand the
-  // preview back its own framing.
+  // Render the map itself at the output size. The editor sizes the map
+  // viewport to the output's aspect (`fitFrame`), so raising the pixel ratio
+  // alone makes the map canvas exactly `size` while the camera, the pills, the
+  // route and the vehicle — all laid out in CSS pixels as fractions of the
+  // viewport — compose exactly as the preview did. The HUD is drawn at `size`
+  // by the compositor, so it is a fraction of the same output height.
+  //
+  // If the viewport does not have the output's aspect (a caller that bypassed
+  // the editor), the compositor's cover crop still yields an exact `size`.
+  const cssHeight = map.getContainer().clientHeight;
+  map.setPixelRatio(exportPixelRatio(cssHeight, size));
   compositor.setOutputSize(size);
 
   try {
@@ -405,6 +528,9 @@ export async function exportVideo(
       ? await encodeWithWebCodecs(map, player, timeline, plan, size, options)
       : await recordWithMediaRecorder(map, player, timeline, plan, size, options);
   } finally {
+    // MapLibre reads `override ?? devicePixelRatio`, so clearing the override
+    // hands the preview back the screen's own ratio, and keeps tracking it.
+    map.setPixelRatio(undefined as unknown as number);
     compositor.useViewportSize();
     if (wasPlaying) player.play();
   }

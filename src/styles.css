@@ -84,12 +84,27 @@ body { background: var(--bg); overflow: hidden; }
 
 .fv-app { position: relative; height: 100%; }
 
+/*
+ * The stage is the map area right of the panel and above the transport bar; the
+ * frame inside it is the output's aspect, sized in whole pixels by MapStage
+ * (FV-15). The map fills the frame, so MapLibre's own chrome sits inside it
+ * and needs no offset for the panel or the bar.
+ */
+.fv-stage {
+  position: absolute;
+  top: 0; right: 0; bottom: var(--bar-h); left: var(--panel-w);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.fv-frame { position: relative; outline: 1px solid var(--border); }
 .fv-map { position: absolute; inset: 0; }
 .fv-map canvas { outline: none; }
-
-/* Keep MapLibre's own chrome clear of the panel and transport bar. */
-.maplibregl-ctrl-bottom-right { bottom: var(--bar-h); }
-.maplibregl-ctrl-bottom-left { bottom: var(--bar-h); left: var(--panel-w); }
+.fv-safe-area {
+  position: absolute;
+  border: 1px dashed var(--line-soft);
+  pointer-events: none;
+}
 
 .fv-boot {
   position: absolute;
@@ -527,7 +542,7 @@ input[type='range'] { width: 100%; accent-color: var(--accent); }
   :root { --panel-w: 100%; --bar-h: 64px; }
 
   .fv-app { display: flex; flex-direction: column; }
-  .fv-map { position: relative; inset: auto; flex: 1; min-height: 45vh; }
+  .fv-stage { position: relative; inset: auto; flex: 1; min-height: 45vh; }
 
   .fv-panel {
     position: relative;
