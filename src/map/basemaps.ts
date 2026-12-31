@@ -153,8 +153,14 @@ export function styleFor(basemap: Basemap): string | StyleSpecification {
       attribution: raster.attribution,
     },
   };
+  // Raster tiles cross-fade parent → child over 300 ms of wall clock by
+  // default — the raster twin of the symbol fade `fadeDuration: 0` turns off in
+  // useMapInstance. Left on, two renders of the same timeline position differ
+  // by a few LSB wherever a tile has just arrived, so preview and export cannot
+  // be proven equal by hash (invariant 1 and 2; measured in FV-04).
+  const paint = { 'raster-fade-duration': 0 };
   const layers: StyleSpecification['layers'] = [
-    { id: 'base', type: 'raster', source: 'base' },
+    { id: 'base', type: 'raster', source: 'base', paint },
   ];
 
   if (basemap.overlay) {
@@ -165,7 +171,7 @@ export function styleFor(basemap: Basemap): string | StyleSpecification {
       maxzoom: 19,
       attribution: basemap.overlay.attribution,
     };
-    layers.push({ id: 'overlay', type: 'raster', source: 'overlay' });
+    layers.push({ id: 'overlay', type: 'raster', source: 'overlay', paint });
   }
 
   return {
