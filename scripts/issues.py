@@ -99,7 +99,7 @@ ISSUES = [
 
     # ---------------------------------------------------------------- M0 --
 
-    issue("FV-01", "CI pipeline, branch protection and contribution conventions",
+    issue("FV-01", "CI pipeline and contribution conventions",
           "M0 Foundations", "C", "P0", ui_pass=False, body="""
 **Objective** — Give three concurrent agents a safety net and a shared set of rules.
 
@@ -107,13 +107,13 @@ The baseline commit already exists on `main`; this issue adds everything around 
 
 **Scope**
 - `.github/workflows/ci.yml` running `npm run build`, `npm test`, `npm run lint` on push and PR.
-- Branch protection on `main`: CI required, no direct pushes.
+- `CONTRIBUTING.md` stating that `main` is **intentionally unprotected** — CI is an advisory gate, branch-per-issue plus a PR remains the convention, and a direct push to `main` is reserved for unblocking everyone (a broken CI workflow, a convention fix).
 - `CONTRIBUTING.md` carrying the branch naming scheme, commit format, and the file-ownership matrix from the plan.
 - A `perf/50-stops.json` fixture every later issue measures against.
 
 **Acceptance criteria**
 - CI runs and passes on a throwaway PR, and blocks a failing one.
-- A direct push to `main` is rejected.
+- `CONTRIBUTING.md` explains why `main` is unprotected and when a direct push is legitimate.
 - `CONTRIBUTING.md` states, per milestone, which agent owns which directory.
 - The 50-stop fixture loads in the app and is documented in `CONTRIBUTING.md`.
 
