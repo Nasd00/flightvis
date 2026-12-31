@@ -63,9 +63,19 @@ export async function runExport(): Promise<void> {
       bitrateMbps: EXPORT_BITRATE_MBPS,
       signal: controller.signal,
       onProgress: (f) => setPct(Math.round(f * 100)),
+      // The MediaRecorder fallback cannot stamp a frame with its timeline
+      // position, so say so before the user waits out the whole export.
+      onWarning: (message) => setNotice(message),
     });
     downloadBlob(result.blob, `flightvis-trip.${result.extension}`);
-    setNotice(`Saved ${result.frames} frames to your downloads.`);
+    setNotice(
+      [
+        `Saved ${result.frames} frames at ${result.width}x${result.height} to your downloads.`,
+        result.warning,
+      ]
+        .filter(Boolean)
+        .join(' '),
+    );
   } catch (e) {
     setNotice(exportNoticeFor(e));
   } finally {
