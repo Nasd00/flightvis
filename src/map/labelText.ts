@@ -8,18 +8,42 @@
  */
 
 /**
- * The short name for distant views, derived deterministically from the full
- * one:
+ * Separator between a full name and the user's short-name override inside a
+ * label key (FV-47). ASCII "unit separator": no geocoder or person types it,
+ * so it can never collide with a real name.
+ */
+const KEY_SEP = '\u001f';
+
+/**
+ * The one string that identifies a pill's text: the full name, plus the
+ * user's short name (FV-47) when one is set. The stop layer hands this to the
+ * sprite registry in place of the bare name, so the sprite cache key — and
+ * therefore a re-render — follows an edited short name with no extra field.
+ * A blank or missing override yields the bare name, unchanged.
+ */
+export function labelKey(name: string, short?: unknown): string {
+  const s = typeof short === 'string' ? short.trim() : '';
+  return s ? `${name}${KEY_SEP}${s}` : name;
+}
+
+/** Split a `labelKey` back into the full name and the override, if any. */
+export function parseLabelKey(key: string): { name: string; short?: string } {
+  const at = key.indexOf(KEY_SEP);
+  if (at < 0) return { name: key };
+  const short = key.slice(at + 1).trim();
+  return short ? { name: key.slice(0, at), short } : { name: key.slice(0, at) };
+}
+
+/**
+ * The short name derived from the full one, used when the user has not set
+ * their own:
  *
  * 1. a parenthesised code — 2 to 5 capitals or digits — wins
  *    (`LAX airport (LAX)` → `LAX`);
  * 2. otherwise the part before the first comma (`Paris, France` → `Paris`);
  * 3. otherwise the name itself.
- *
- * A user-editable short name belongs on the trip model (lane C) and is a
- * follow-up, not part of this derivation.
  */
-export function shortName(full: string): string {
+export function derivedShortName(full: string): string {
   const name = full.trim();
   const code = /\(\s*([A-Z0-9]{2,5})\s*\)/.exec(name);
   if (code) return code[1];
@@ -29,6 +53,28 @@ export function shortName(full: string): string {
     if (head) return head;
   }
   return name;
+}
+
+/**
+ * The short name for distant views. Takes a bare name or a `labelKey`: the
+ * user's override (FV-47) wins when set, otherwise `derivedShortName`.
+ */
+export function shortName(key: string): string {
+  const { name, short } = parseLabelKey(key);
+  return short ?? derivedShortName(name);
+}
+
+/** The full name a pill shows up close, from a bare name or a `labelKey`. */
+export function fullName(key: string): string {
+  return parseLabelKey(key).name.trim();
+}
+
+/**
+ * Whether a pill has two distinct texts to crossfade between. One that does
+ * not stays on a single sprite at every zoom.
+ */
+export function hasShortForm(key: string): boolean {
+  return shortName(key) !== fullName(key);
 }
 
 /**
@@ -86,10 +132,11 @@ export interface FittedLabel {
  * The two texts a pill can show, each fitted to the width cap. A full name too
  * wide for the cap falls back to the short name when that fits (the issue's
  * "ellipsize or switch to the short name"); only when neither fits is it cut.
+ * `key` is a bare name or a `labelKey` carrying the user's short name.
  */
-export function fitLabel(name: string, maxPx: number, measure: (s: string) => number): FittedLabel {
-  const short = ellipsize(shortName(name), maxPx, measure);
-  const fullRaw = name.trim();
+export function fitLabel(key: string, maxPx: number, measure: (s: string) => number): FittedLabel {
+  const short = ellipsize(shortName(key), maxPx, measure);
+  const fullRaw = fullName(key);
   if (measure(fullRaw) <= maxPx) return { full: fullRaw, short };
   if (short !== fullRaw && !short.endsWith('…')) return { full: short, short };
   return { full: ellipsize(fullRaw, maxPx, measure), short };

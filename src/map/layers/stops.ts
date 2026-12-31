@@ -59,7 +59,7 @@ import {
   pillMetrics,
   pillZoomScale,
 } from '../sprites';
-import { fitLabel, fullNameBlend, quantizeBlend, shortName } from '../labelText';
+import { fitLabel, fullNameBlend, hasShortForm, labelKey, quantizeBlend } from '../labelText';
 import { framingFor } from '../../anim/camera';
 import { statsBandTop, type TripStats } from '../../anim/stats';
 import { DISTANCE_READOUT } from '../../hud/elements/DistanceReadout';
@@ -390,12 +390,12 @@ export class StopLayer implements MapLayer<StopPayload> {
     this.blend = blend;
     this.ids = this.sprites.sync(
       shown.map((s) => ({
-        name: s.name,
+        name: labelKey(s.name, s.shortName),
         mapHeight: canvas.clientHeight,
         mapWidth: canvas.clientWidth,
         dpr,
         // Names with no shorter form stay on one sprite at every zoom.
-        blend: shortName(s.name) === s.name.trim() ? 1 : blend,
+        blend: hasShortForm(labelKey(s.name, s.shortName)) ? blend : 1,
       })),
     );
     this.shown = shown;
@@ -598,7 +598,7 @@ export class StopLayer implements MapLayer<StopPayload> {
       x: p.x,
       y: p.y,
       visible: p.visible,
-      w: this.capsuleWidthAt(stop.name, blend, i, vp.height, vp.width) * S,
+      w: this.capsuleWidthAt(labelKey(stop.name, stop.shortName), blend, i, vp.height, vp.width) * S,
       h: m.height * S,
       gap: m.dotGap * S,
     };
@@ -618,7 +618,7 @@ export class StopLayer implements MapLayer<StopPayload> {
   private capsuleWidthAt(name: string, blend: number, i: number, H: number, W: number): number {
     const t = this.textWidths(name, H, W);
     if (!t) return this.widths.get(this.ids[i]) ?? imageCapsuleWidth(this.map, this.ids[i], H);
-    const b = t.full === t.short || shortName(name) === name.trim() ? 1 : blend;
+    const b = t.full === t.short || !hasShortForm(name) ? 1 : blend;
     return Math.ceil(2 * t.padX + t.shortW + (t.fullW - t.shortW) * b);
   }
 

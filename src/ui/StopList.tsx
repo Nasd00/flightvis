@@ -4,7 +4,8 @@
  * Reordering: drag the grip (dnd-kit; pointer, touch and keyboard sensors) or
  * use the up/down buttons, which stay as the plain accessible path. Every
  * route ends in `moveStopTo`, so one reorder is one undo step. A name is
- * edited in place (double-click, F2, or the pencil button).
+ * edited in place (double-click, F2, or the pencil button), together with
+ * the optional short label place pills show from a distance (FV-47).
  *
  * The list reads the trip slice directly and nothing else. In particular it
  * never sees frame state — the "currently here" highlight is applied
@@ -31,7 +32,8 @@ import {
 } from '@dnd-kit/sortable';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { CSS } from '@dnd-kit/utilities';
-import { TRANSPORTS, type Stop, type TransportMode } from '../trip';
+import { TRANSPORTS, stopEditPatch, type Stop, type TransportMode } from '../trip';
+import { derivedShortName } from '../map/labelText';
 import { distanceKm } from '../geo/greatCircle';
 import { useTripStore } from '../store/trip';
 import { legRouteState, routeKey, PATH_PROVIDERS, useRoutesStore } from '../store/routes';
@@ -57,38 +59,62 @@ function Icon({ d }: { d: string }) {
 const GRIP = 'M3 2h2v2H3zM7 2h2v2H7zM3 5h2v2H3zM7 5h2v2H7zM3 8h2v2H3zM7 8h2v2H7z';
 const PENCIL = 'M1.5 8.8 7.8 2.5l1.7 1.7-6.3 6.3H1.5zM8.5 1.8l.9-.9a.7.7 0 0 1 1 0l.7.7a.7.7 0 0 1 0 1l-.9.9z';
 
-/** Inline name field. Enter or blur commits, Escape cancels. */
-function NameEditor({
-  initial,
-  label,
+/**
+ * Inline stop editor: the name, and beside it the short label pills show from
+ * a distance (FV-47). The short field's placeholder is the automatic short
+ * name, recomputed as the name is typed; leaving it empty keeps that. Enter
+ * or focus leaving the pair commits both as one undo step, Escape cancels.
+ * Tab moves between the two fields without committing.
+ */
+function StopEditor({
+  stop,
+  index,
   onDone,
 }: {
-  initial: string;
-  label: string;
-  onDone: (name: string | null) => void;
+  stop: Stop;
+  index: number;
+  onDone: (edit: { name: string; short: string } | null) => void;
 }) {
-  const [value, setValue] = useState(initial);
+  const [name, setName] = useState(stop.name);
+  const [short, setShort] = useState(stop.shortName ?? '');
   const settled = useRef(false);
-  const finish = (name: string | null) => {
+  const finish = (commit: boolean) => {
     if (settled.current) return;
     settled.current = true;
-    onDone(name);
+    onDone(commit ? { name, short } : null);
   };
   return (
-    <input
-      className="fv-stop-edit"
-      value={value}
-      aria-label={label}
-      autoFocus
-      onFocus={(e) => e.currentTarget.select()}
-      onChange={(e) => setValue(e.target.value)}
-      onBlur={() => finish(value)}
+    <span
+      className="fv-stop-editor"
+      style={{ gridArea: 'name', display: 'flex', flexDirection: 'column', gap: 'var(--sp-half)', minWidth: 0 }}
+      onBlur={(e) => {
+        // Moving between the two fields is not "done".
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) finish(true);
+      }}
       onKeyDown={(e) => {
         e.stopPropagation(); // keep dnd-kit and global shortcuts out of typing
-        if (e.key === 'Enter') finish(value);
-        else if (e.key === 'Escape') finish(null);
+        if (e.key === 'Enter') finish(true);
+        else if (e.key === 'Escape') finish(false);
       }}
-    />
+    >
+      <input
+        className="fv-stop-edit"
+        value={name}
+        aria-label={`Name of stop ${index + 1}`}
+        autoFocus
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setName(e.target.value)}
+      />
+      <input
+        className="fv-stop-edit"
+        style={{ fontSize: 'var(--fs-caption)' }}
+        value={short}
+        placeholder={derivedShortName(name.trim() || stop.name)}
+        aria-label={`Short label for stop ${index + 1} (empty: automatic)`}
+        title="Label shown when zoomed out. Leave empty to use the automatic short name."
+        onChange={(e) => setShort(e.target.value)}
+      />
+    </span>
   );
 }
 
@@ -105,7 +131,6 @@ function StopRow({ stop, index: i, count, prev, editing, onEdit }: RowProps) {
   const moveStop = useTripStore((s) => s.moveStop);
   const removeStop = useTripStore((s) => s.removeStop);
   const updateStop = useTripStore((s) => s.updateStop);
-  const renameStop = useTripStore((s) => s.renameStop);
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: stop.id });
   const routeProvider = useRoutesStore((s) => s.providerId);
@@ -169,11 +194,12 @@ function StopRow({ stop, index: i, count, prev, editing, onEdit }: RowProps) {
         </span>
 
         {editing ? (
-          <NameEditor
-            initial={stop.name}
-            label={`Name of stop ${i + 1}`}
-            onDone={(name) => {
-              if (name !== null) renameStop(i, name);
+          <StopEditor
+            stop={stop}
+            index={i}
+            onDone={(edit) => {
+              const patch = edit && stopEditPatch(stop, edit.name, edit.short);
+              if (patch) updateStop(i, patch);
               onEdit(null);
             }}
           />
