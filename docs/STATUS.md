@@ -89,6 +89,10 @@ npm run build && npm test && npm run lint   # must be green before you start
 4. ✅ **Outro movement** — owner preferred the old whole-dwell pull-back; restored (#113), stats
    timing and pill shrink unchanged.
 
+5. ✅ **FV-25 intro + country titles** — merged (#116). Owner to decide: descent is still the 900 ms
+   first dwell (reference ≈2.25 s needs an `introMs` in frozen timeline.ts); title size at 9:16;
+   persist the two toggles / include in share links.
+
 **Next after those:** FV-25 (intro). #85 (globe colours)
 and #86 (controls revamp) have no body — need the owner's direction before an agent can run.
 
