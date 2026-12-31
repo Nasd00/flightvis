@@ -19,7 +19,8 @@
  *      mapped back to timeline ms through the same easing `sampleFrame` uses.
  *   3. Tier selection by the camera zoom at the crossing (`zoomAt`, supplied by
  *      the caller so this file never imports the camera): continental zoom
- *      shows countries, regional zoom shows states/provinces.
+ *      shows countries, regional zoom and closer shows states/provinces.
+ *      Admin-1 is the finest tier; there is no city tier (FV-49).
  *   4. `highlightsFor` lays the fade-in / hold / fade-out windows out and
  *      truncates any that a later one of the same tier would overlap, so a tier
  *      never shows two at once.
@@ -63,11 +64,11 @@ export const REGION_HIGHLIGHT = {
    * shown instead of the country tier ("Regional" in the issue's hierarchy).
    * Under the FV-32 camera a ~1,000 km leg flies at ≈ 6.2 and anything under
    * ~450 km at the 7.2 home zoom, so this splits at roughly a 1,000 km leg —
-   * the owner's 100 / 1,000 km distance bands (city tier would take < 100 km).
+   * the owner's 100 / 1,000 km distance bands. Admin-1 is the finest tier:
+   * short hops (< 100 km) highlight the state/province they enter too — there
+   * is no city tier (FV-49).
    */
   stateMinZoom: 6.3,
-  /** Reserved for the city tier (not delivered — see the PR). */
-  cityMinZoom: 9,
   /**
    * A same-tier crossing is dropped if it would start before the previous
    * highlight has finished fading in and holding (`inMs + holdMs`). Without
