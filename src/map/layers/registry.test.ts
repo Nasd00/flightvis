@@ -125,6 +125,10 @@ class FakeMap {
     return data;
   }
 
+  /** `VehicleLayer` listens for `idle`; there is no render loop to fire it. */
+  on(): void {}
+  off(): void {}
+
   asMap(): MLMap {
     return this as unknown as MLMap;
   }
@@ -150,12 +154,8 @@ function timeline(): Timeline {
 /**
  * The mapping `Player.applyFrame` performs, frame to scene.
  *
- * One deviation: the vehicle payload is pinned to hidden. The vehicle is a DOM
- * `Marker` until FV-04 moves it into the map canvas, and a `Marker` needs a
- * real document and a real `getCanvasContainer()` — there is neither in node.
- * Faking enough of MapLibre to construct one would test the fake, not the
- * registry, so the vehicle's own dedupe is covered directly below by exercising
- * `samePayload`, which touches no DOM.
+ * The same mapping `Player.applyFrame` performs, including the vehicle,
+ * which is a symbol layer in the map since FV-13.
  */
 function sceneAt(tl: Timeline, timeMs: number): SceneState {
   const frame = sampleFrame(tl, timeMs);
@@ -171,7 +171,11 @@ function sceneAt(tl: Timeline, timeMs: number): SceneState {
       visibleCount: frame.reachedStops,
       activeIndex: frame.activeStopIndex,
     },
-    vehicle: { coord: null, bearing: frame.heading, transport: frame.transport },
+    vehicle: {
+      coord: frame.atRest ? null : frame.position,
+      bearing: frame.heading,
+      transport: frame.transport,
+    },
     ring: { stops: tl.stops, segment: frame.segment, segmentT: frame.segmentT },
   };
 }
@@ -209,6 +213,7 @@ test('a style reload replays the route, the stops and the vehicle', () => {
   assert.equal(map.collection('fv-route-done').features.length, travelledBefore);
   assert.equal(map.collection('fv-route-ahead').features.length, aheadBefore);
   assert.equal(map.collection('fv-stops').features.length, stopsBefore);
+  assert.equal(map.collection('fv-vehicle').features.length, 1);
 });
 
 test('replay survives a reload that happens before any frame is drawn', () => {
@@ -239,6 +244,7 @@ test('every layer is rebuilt in draw order after a reload', () => {
     'fv-arrival-ring',
     'fv-stop-dot',
     'fv-stop-label',
+    'fv-vehicle',
   ]);
 });
 
@@ -657,15 +663,24 @@ test('the vehicle is skipped while it is not moving, and never while it is', () 
   );
 });
 
-test('the vehicle adds nothing to the style, so a reload cannot lose it', () => {
+test('the vehicle is a symbol in the map, so the export canvas contains it', () => {
   const map = new FakeMap();
   const vehicle = new VehicleLayer(map.asMap(), THEMES.satellite);
   vehicle.install();
-  vehicle.update({ coord: null, bearing: 0, transport: null });
 
-  assert.equal(map.sources.size, 0);
-  assert.equal(map.layers.size, 0);
+  const layer = map.getLayer('fv-vehicle');
+  assert.ok(layer, 'the vehicle must be a style layer, not a DOM marker');
+  assert.equal(layer.type, 'symbol');
+
+  vehicle.update({ coord: [10, 20], bearing: 370, transport: TRANSPORTS.boat });
+  const [feature] = map.collection('fv-vehicle').features;
+  assert.deepEqual(feature.properties, { icon: 'fv-vehicle-boat', rotate: 10 });
+
+  vehicle.update({ coord: null, bearing: 10, transport: TRANSPORTS.boat });
+  assert.equal(map.collection('fv-vehicle').features.length, 0, 'hidden during a dwell');
+
   vehicle.destroy();
+  assert.equal(map.getLayer('fv-vehicle'), undefined);
 });
 
 /* ------------------------------------------- manager, independent of layers */

@@ -249,6 +249,23 @@ as a per-layer paint value. FV-03's themed glow is gone: under per-leg colour it
 painted one theme's hue beneath seven different lines, and the casing does the
 job it was there for.
 
+
+### Vehicle (FV-13)
+
+The vehicle is a symbol layer in the map canvas (`fv-vehicle`), not a DOM
+marker, so it is in every exported frame. Artwork is one shaded top-down SVG
+per transport mode in `public/transports/`, nose to north, on a 128 × 128 box.
+
+| Value | Setting | Why |
+|---|---|---|
+| Sprite box | **0.12** of output height, at zoom scale 1 | Measured off the reference: the airliner's nose-to-tail runs 0.09 (t = 21 s, wider framing, foreshortened) to 0.15 (t = 7 s) of frame height. 0.12 is the middle |
+| Zoom scaling | ×0.6 at z1, ×1.0 at z6, linear, clamped outside | Judgement. A whole-globe framing shrinks it so it does not cover a country; leg framings (z6+) all get the full size |
+| Heading | `icon-rotate` = `frame.heading` (great-circle bearing at `t`), normalised to [0, 360) | `icon-rotation-alignment: map`, so MapLibre subtracts the camera bearing; correct in every camera mode with no extra input |
+| Pitch | `icon-pitch-alignment: map` — lies on the globe | `viewport` reads closer to the reference's model but MapLibre rotates that combination on the CPU from the previous frame's camera, so scrubbed and played frames hashed differently |
+| Raster | Each SVG rasterised once at 2 × the map's pixel ratio | Only ever minified, so it stays sharp at 1× and 2× DPR |
+| Collision | `icon-allow-overlap`, `icon-ignore-placement` | Never hidden by a label, never hides one |
+| During a dwell | Hidden | Unchanged from before |
+
 ---
 
 ## 4 · Motion
