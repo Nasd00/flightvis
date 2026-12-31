@@ -29,7 +29,7 @@ import {
 import { OUTRO_PILL_HEADROOM } from '../map/labelPlacement';
 import { cameraPathFor, outroEase, sampleCameraPath, type PathZooms } from './cameraPath';
 import { outroAnchor, placesOf, statsBandTop, tripStats } from './stats';
-import { autoEase, flightT, LONG_LEG_KM, MEDIUM_LEG_KM, outroPullbackT, type FrameState, type Timeline } from './timeline';
+import { autoEase, flightT, LONG_LEG_KM, MEDIUM_LEG_KM, type FrameState, type Timeline } from './timeline';
 
 export type CameraMode = 'follow' | 'heading' | 'overview' | 'orbit';
 
@@ -912,9 +912,10 @@ function referencePose(
   if (closing && frame.segment === last && last.kind === 'dwell' && timeline.segments.length > 1) {
     const end = outroFrame(timeline, aspectOf(options.viewport), options.pitch);
     if (end) {
-      // FV-40: the pull-back phase only — the destination settles first, and
-      // the camera is at rest before the statistics appear and the hold.
-      const t = outroEase(outroPullbackT(timeline, frame.timeMs) ?? frame.segmentT);
+      // Owner decision 2026-12-31: the pull-back spans the whole final dwell
+      // (the FV-35 movement), not just FV-40's pull-back phase; the statistics
+      // keep FV-40's timing.
+      const t = outroEase(frame.segmentT);
       const zoom = base.zoom + (end.zoom - base.zoom) * t;
       const H = REFERENCE_SHORT_SIDE / Math.min(1, aspectOf(options.viewport));
       const lat = base.center[1];

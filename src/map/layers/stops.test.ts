@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { outroLabelStyle, OUTRO_LABEL, pullbackProgress, revisitedLater, StopLayer, swapBetween, type StopPayload } from './stops';
 import { computeCamera, DEFAULT_CAMERA } from '../../anim/camera';
 import { outroEase } from '../../anim/cameraPath';
-import { buildTimeline, OUTRO_MS, outroPhases, outroPullbackT, sampleFrame } from '../../anim/timeline';
+import { buildTimeline, OUTRO_MS, sampleFrame } from '../../anim/timeline';
 import { buildLegs, type Stop } from '../../trip';
 import { LABEL_ANCHORS, knotEase, labelRevealAt, type LabelPlacement } from '../labelPlacement';
 import { THEMES } from './theme';
@@ -70,19 +70,18 @@ for (const pacing of ['auto', 'manual'] as const) {
     const pose = (t: number) => computeCamera(tl, sampleFrame(tl, t)!, DEFAULT_CAMERA);
     const last = tl.segments.at(-1)!;
     const poses = { start: pose(last.startMs), end: pose(tl.totalMs) };
-    const ph = outroPhases(tl)!;
     let prev = 0;
     for (let t = last.startMs; t <= tl.totalMs; t += 1000 / 60) {
       const p = pullbackProgress(poses, pose(t));
-      const expected = outroEase(outroPullbackT(tl, t)!);
+      const expected = outroEase((t - last.startMs) / last.durationMs);
       assert.ok(Math.abs(p - expected) < 1e-9, `${t - last.startMs} ms: ${p} vs ${expected}`);
       assert.ok(p >= prev - 1e-12, 'monotone');
       prev = p;
     }
-    assert.equal(pullbackProgress(poses, pose(ph.pullbackMs)), 0, 'nothing before the pull-back');
-    assert.equal(pullbackProgress(poses, pose(ph.revealMs)), 1, 'done when the stats appear');
+    assert.equal(pullbackProgress(poses, pose(last.startMs)), 0, 'nothing before the final dwell');
+    assert.equal(pullbackProgress(poses, pose(tl.totalMs)), 1, 'done on the last frame');
     // Scrub = play: a pure function of the pose at t, whichever way t was reached.
-    const t = (ph.pullbackMs + ph.revealMs) / 2;
+    const t = last.startMs + last.durationMs / 2;
     assert.equal(pullbackProgress(poses, pose(t)), pullbackProgress(poses, pose(t)));
   });
 }

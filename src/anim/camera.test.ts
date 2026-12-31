@@ -975,39 +975,26 @@ test('FV-40: four closing phases sum to OUTRO_MS (≈ 4.5 s) and fall in order a
   assert.equal(outroPullbackT(paced(MIXED, 'auto'), 0), null);
 });
 
-test('FV-40: the camera settles through the arrival phase and is at rest before the stats and the hold', () => {
+test('outro: the camera pulls back across the whole final dwell and comes to rest on the last frame', () => {
   const frameMs = 1000 / 60;
   for (const viewport of [LANDSCAPE, VERTICAL]) {
     for (const stops of [MIXED, REF_MEDIUM, WORLD]) {
       for (const pacing of BOTH) {
         const tl = outroTimeline(stops, pacing);
-        const p = outroPhases(tl)!;
+        const last = tl.segments.at(-1)!;
         const opts = { ...DEFAULT_CAMERA, viewport };
         const label = `${viewport.width}x${viewport.height} ${stops.length} stops ${pacing}`;
-        // Zoom and pitch are keyed on the pull-back alone: identical before it…
-        const a0 = poseAt(tl, p.startMs, opts);
-        const a1 = poseAt(tl, p.pullbackMs, opts);
-        assert.ok(Math.abs(a0.zoom - a1.zoom) < 1e-9 && a0.pitch === a1.pitch, `${label}: settles first`);
-        // …and identical from the reveal to the last frame: velocity 0.
-        const r = poseAt(tl, p.revealMs, opts);
-        let peakC = 0;
-        let prev = poseAt(tl, p.pullbackMs, opts);
-        for (let t = p.pullbackMs + frameMs; t < p.revealMs; t += frameMs) {
-          const q = poseAt(tl, t, opts);
-          peakC = Math.max(peakC, distanceKmLL(q.center, prev.center));
-          prev = q;
-        }
-        for (const t of [p.revealMs + frameMs, p.holdMs, tl.totalMs]) {
-          const q = poseAt(tl, t, opts);
-          assert.ok(Math.abs(q.zoom - r.zoom) < 1e-9, `${label}: zoom moving at ${t - p.revealMs} ms`);
-          assert.equal(q.pitch, 0);
-          // The centre rides the damped path: its residual drift is negligible.
-          assert.ok(distanceKmLL(q.center, r.center) < 0.01 * peakC + 1e-6, `${label}: centre drifting`);
-        }
-        const h0 = poseAt(tl, p.holdMs, opts);
-        const h1 = poseAt(tl, p.holdMs + frameMs, opts);
-        const dh = distanceKmLL(h0.center, h1.center);
-        assert.ok(dh < 1e-4 * peakC, `${label}: still in the hold (${dh} km/frame vs peak ${peakC})`);
+        const mid = last.startMs + last.durationMs / 2;
+        const z0 = poseAt(tl, last.startMs, opts).zoom;
+        const zm = poseAt(tl, mid, opts).zoom;
+        const z1 = poseAt(tl, tl.totalMs, opts).zoom;
+        // Still moving through the middle of the dwell, not parked early.
+        assert.ok(Math.abs(zm - z0) > 1e-3 && Math.abs(z1 - zm) > 1e-3, `${label}: pull-back spans the dwell`);
+        // Slows to a stop: the last frame step is tiny next to a mid-dwell step.
+        const dMid = Math.abs(poseAt(tl, mid + frameMs, opts).zoom - zm);
+        const dEnd = Math.abs(z1 - poseAt(tl, tl.totalMs - frameMs, opts).zoom);
+        assert.ok(dEnd < 0.05 * dMid + 1e-9, `${label}: at rest on the last frame (${dEnd} vs ${dMid})`);
+        assert.equal(poseAt(tl, tl.totalMs, opts).pitch, 0);
       }
     }
   }
