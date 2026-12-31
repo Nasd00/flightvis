@@ -37,27 +37,34 @@ Plus two fixes pushed straight to `main` outside the board:
 
 ---
 
-## In flight when the session ended
+## Pushed but not merged — pick these up first
 
-Four agents were mid-task. **Each was asked to push its branch and open a draft PR describing exactly where it got to — check `gh pr list` first; those PR bodies are more current than this file.**
+Four agents were stopped mid-task when the session ended. **All four branches are on the remote with a real commit.** Only FV-04 opened a PR; the other three are branches with no PR yet. None were reviewed by me, and each was interrupted during its own final verification, so treat the commit messages and PR bodies as claims to check rather than facts.
 
-| Issue | Branch | Local worktree (same machine only) |
-|---|---|---|
-| **FV-04** compositor + deterministic encoder | `feat/fv-04-compositor-encoder` | `.claude/worktrees/agent-a9152de1fa03977f0` |
-| **FV-07** route weight + per-leg colour | `feat/fv-07-route-weight-colour` | `.claude/worktrees/agent-a269bd8ecf26280e0` |
-| **FV-08** arrival ring | `feat/fv-08-arrival-ring` | `.claude/worktrees/agent-ad0755246085f65ed` |
-| **FV-18** trips, undo/redo, autosave | `feat/fv-18-trips-undo-autosave` | `.claude/worktrees/agent-a75895705e8a05b6a` |
+| Issue | Branch | PR | Merges into `main` | Files |
+|---|---|---|---|---|
+| **FV-04** compositor + deterministic encoder | `feat/fv-04-compositor-encoder` | [#31](../../pull/31) | ⚠️ **conflicts in `src/App.tsx`** | 14 |
+| **FV-07** route weight + per-leg colour | `feat/fv-07-route-weight-colour` | none | clean | 6 |
+| **FV-08** arrival ring | `feat/fv-08-arrival-ring` | none | clean | 7 |
+| **FV-18** trips, undo/redo, autosave | `feat/fv-18-trips-undo-autosave` | none | clean | 17 |
 
-Worktrees are `git worktree`s inside `.claude/worktrees/` (gitignored). If a branch never reached the remote, recover it there with `git -C <path> log` — but only on the original machine.
+### What to do with each
 
-**FV-04 is the critical path.** It gates the in-canvas vehicle (FV-13), the whole HUD layer (FV-10 → FV-11) and all format work (FV-15 → FV-16 → FV-17). Verify it before anything else.
+**FV-04 — do this one first.** It is the critical path: it gates the in-canvas vehicle (FV-13), the whole HUD layer (FV-10 → FV-11) and all format work (FV-15 → FV-16 → FV-17). It branched before FV-02 rewrote `App.tsx` down to 50 lines, so it conflicts there; rebase on `main` and resolve against the new store slices. Its PR body claims a real `ffprobe` run — a 30 s timeline at 30 fps producing exactly 900 frames and `duration=30.000000`, zero drift — and claims the watermark is present in a decoded mid-flight frame. **Re-verify both after the rebase**, because the conflict is in the file that wires the export surface.
 
-### Two things to check before trusting the in-flight work
+It also reports a third source of preview/export disagreement, now fixed and written into `docs/SPEC.md` §1: MapLibre fades symbols over 300 ms of **wall clock** (`fadeDuration`, default 300), so two renders of the same timeline position hash differently where a label has just appeared. The map is now created with `fadeDuration: 0`. That is a genuinely useful finding — keep it.
 
-1. **FV-07 and the palette.** `docs/SPEC.md` §3 holds a seven-hue route palette still marked *draft*. FV-07's owner was told to run the `dataviz` skill, validate it against satellite / dark-gray / light-gray grounds, and mark it final. **If §3 still says draft, the validation did not happen** — do not treat those hues as authoritative, because several later issues depend on that table.
-2. **FV-04 and export duration.** The original exporter produced a **103.8-second file from a 9-second animation** (`captureStream(0)` stamps wall-clock time). An export is only verified when `ffprobe` confirms duration matches the timeline to within one frame. Container, codec and frame count are *not* sufficient — that exact mistake was made once already.
+**FV-07 — the palette question is resolved.** Contrary to the warning in the pinned handoff issue, this branch *did* run `dataviz`'s `validate_palette.js` over adjacent pairs including the 7→1 wrap, in both modes and against every ground, and pulled five sampled hues into the OKLCH lightness band (the reference's yellow at L 0.891 was out). `docs/SPEC.md` §3 on that branch is final, not draft. Merge this and the palette becomes authoritative for every later visual issue.
 
----
+**FV-08 and FV-18 — unreviewed, merge cleanly.** FV-08's risk is whether the ring is genuinely a pure function of timeline position; scrub backwards through an arrival before trusting it. FV-18's risk is the `flightvis.trip.v1` migration — verify an existing single-trip save survives an upgrade before merging, because getting that wrong is data loss.
+
+### Suggested order
+
+1. Rebase and verify **FV-04**, then merge — everything downstream waits on it.
+2. Merge **FV-07** (clean, palette validated), then **FV-08**, then **FV-18**.
+3. Re-run `python3 scripts/issues.py` after each merge and recompute what is dispatchable.
+
+Local worktrees, same machine only, if you need an agent's full working state: `.claude/worktrees/agent-*` (gitignored). `git worktree list` maps them to branches.
 
 ## Start here next
 
