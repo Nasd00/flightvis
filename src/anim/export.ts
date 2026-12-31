@@ -16,7 +16,7 @@
  * without WebCodecs, and says plainly that its timing is approximate.
  *
  * The encoder is driven through `mediabunny`, which wraps `VideoEncoder` and
- * muxes the result. Writing the WebM by hand was rejected, and so was
+ * muxes the result (MP4/H.264 first, WebM as fallback; see `./mux`). Writing the WebM by hand was rejected, and so was
  * `webm-muxer`: measured, it writes Matroska's `Duration` as the *last frame's
  * timestamp* rather than that timestamp plus the frame's duration, so a
  * 30.000 s timeline produced a file `ffprobe` read as 29.966 s — one frame
@@ -31,20 +31,31 @@
 import {
   BufferTarget,
   CanvasSource,
-  canEncodeVideo,
   Output,
-  WebMOutputFormat,
-  type VideoCodec,
 } from 'mediabunny';
 import type { Map as MLMap } from 'maplibre-gl';
 import { getCompositor, resolveOutputSize, type OutputSize } from './compositor';
 import type { Player } from './player';
 import type { Timeline } from './timeline';
+import {
+  bitrateFor,
+  chooseOutput,
+  createOutputFormat,
+  DEFAULT_QUALITY,
+  probeFormats,
+  UNSUPPORTED_MESSAGE,
+  type FormatId,
+  type QualityId,
+} from './mux';
 
 export interface ExportOptions {
   fps: number;
-  /** Megabits per second. */
-  bitrateMbps: number;
+  /** Megabits per second. Overrides `quality` when given. */
+  bitrateMbps?: number;
+  /** Quality preset; sets the bitrate from the pixel rate. Default `standard`. */
+  quality?: QualityId;
+  /** Preferred container. Default `mp4`, falling back to WebM when unsupported. */
+  format?: FormatId;
   /** Output width in pixels, independent of the window. Defaults to 1920. */
   width?: number;
   /** Output height in pixels, independent of the window. Defaults to 1080. */
@@ -68,6 +79,10 @@ export interface ExportResult {
   /** The duration the file should have, derived from the timeline. */
   durationSec: number;
   encoder: ExportEncoder;
+  /** Codec actually used, e.g. `avc`; absent for the MediaRecorder fallback. */
+  codec?: string;
+  /** Target video bitrate in bits per second. */
+  bitrateBps?: number;
   /** True when the container's timing came from wall clock, not the timeline. */
   approximateTiming: boolean;
   warning?: string;
@@ -258,12 +273,6 @@ export const KEYFRAME_INTERVAL_SEC = 1;
  * Capability detection
  * ------------------------------------------------------------------ */
 
-/**
- * VP9 first, VP8 second. Both are WebM-native and neither carries a licence
- * question. H.264 in MP4 waits for FV-16.
- */
-export const VIDEO_CODECS: readonly VideoCodec[] = ['vp9', 'vp8'];
-
 const CANDIDATE_TYPES = [
   'video/webm;codecs=vp9',
   'video/webm;codecs=vp8',
@@ -294,23 +303,6 @@ export function isMediaRecorderSupported(): boolean {
 
 export function isExportSupported(): boolean {
   return isWebCodecsSupported() || isMediaRecorderSupported();
-}
-
-async function pickCodec(
-  size: OutputSize,
-  bitrate: number,
-  fps: number,
-): Promise<VideoCodec | null> {
-  for (const codec of VIDEO_CODECS) {
-    const ok = await canEncodeVideo(codec, {
-      width: size.width,
-      height: size.height,
-      bitrate,
-      frameRate: fps,
-    });
-    if (ok) return codec;
-  }
-  return null;
 }
 
 /* ------------------------------------------------------------------ *
@@ -383,13 +375,19 @@ async function encodeWithWebCodecs(
   size: OutputSize,
   options: ExportOptions,
 ): Promise<ExportResult> {
-  const bitrate = Math.round(options.bitrateMbps * 1_000_000);
-  const codec = await pickCodec(size, bitrate, plan.fps);
-  if (!codec) throw new Error('This browser cannot encode video at that size.');
+  const quality = options.quality ?? DEFAULT_QUALITY;
+  const probes = await probeFormats(size.width, size.height, plan.fps, quality);
+  const { choice, note } = chooseOutput(probes, options.format ?? 'mp4');
+  if (!choice) throw new Error(UNSUPPORTED_MESSAGE);
+  if (note) options.onWarning?.(note);
+  const codec = choice.codec;
+  const bitrate = options.bitrateMbps
+    ? Math.round(options.bitrateMbps * 1_000_000)
+    : bitrateFor(quality, size.width, size.height, plan.fps, codec);
 
   const compositor = getCompositor(map);
   const output = new Output({
-    format: new WebMOutputFormat(),
+    format: createOutputFormat(choice.format),
     target: new BufferTarget(),
   });
   const source = new CanvasSource(compositor.canvas, {
@@ -430,7 +428,10 @@ async function encodeWithWebCodecs(
     height: size.height,
     durationSec: plan.durationSec,
     encoder: 'webcodecs',
+    codec,
+    bitrateBps: bitrate,
     approximateTiming: false,
+    warning: note,
   };
 }
 
@@ -460,7 +461,10 @@ async function recordWithMediaRecorder(
   const chunks: Blob[] = [];
   const recorder = new MediaRecorder(stream, {
     mimeType,
-    videoBitsPerSecond: Math.round(options.bitrateMbps * 1_000_000),
+    videoBitsPerSecond:
+      options.bitrateMbps
+        ? Math.round(options.bitrateMbps * 1_000_000)
+        : bitrateFor(options.quality ?? DEFAULT_QUALITY, size.width, size.height, plan.fps),
   });
   recorder.ondataavailable = (e) => {
     if (e.data.size > 0) chunks.push(e.data);
