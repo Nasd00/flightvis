@@ -1,0 +1,52 @@
+/* Settings panel (FV-14). Tokens only; nothing here redefines the scale. */
+
+.fv-more { border-top: 1px solid var(--border); padding-top: var(--sp-3); }
+
+.fv-more > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-caption);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--radius-control);
+}
+.fv-more > summary::-webkit-details-marker { display: none; }
+.fv-more > summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.fv-more[open] > summary::before { transform: rotate(45deg); }
+.fv-more > summary:hover { color: var(--text); }
+.fv-more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.fv-group {
+  display: grid;
+  gap: var(--sp-3);
+  margin: var(--sp-3) 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.fv-group > legend {
+  padding: 0 0 var(--sp-2);
+  font-size: var(--fs-note);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.fv-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-body);
+  cursor: pointer;
+}
+.fv-check input { margin: 0; accent-color: var(--accent); }
