@@ -7,14 +7,18 @@
  * any of this.
  */
 
+import './settingsPanel.css';
+import '../store/prefs';
 import { CAMERA_MODES, type CameraMode } from '../anim/camera';
 import { isExportSupported } from '../anim/export';
+import { MAX_PREVIEW_FPS, MIN_PREVIEW_FPS } from '../anim/player';
+import { ROUTE_WIDTH } from '../map/palette';
 import { BASEMAPS, hasMapTiler } from '../map/basemaps';
 import { totalDistanceKm } from '../trip';
 import { useCanAnimate, useLegs } from '../store/derived';
-import { cancelExport, runExport, selectExporting, useExportStore } from '../store/export';
+import { EXPORT_FPS_OPTIONS, cancelExport, runExport, selectExporting, useExportStore } from '../store/export';
 import { MAX_DURATION_SEC, MIN_DURATION_SEC, usePlaybackStore } from '../store/playback';
-import { useStyleStore } from '../store/style';
+import { selectShowUpcomingRoute, useStyleStore } from '../store/style';
 import { useTripStore } from '../store/trip';
 import { countRender } from './renderLog';
 
@@ -25,6 +29,15 @@ export function SettingsPanel() {
   const setBasemap = useStyleStore((s) => s.setBasemap);
   const cameraMode = useStyleStore((s) => s.cameraMode);
   const setCameraMode = useStyleStore((s) => s.setCameraMode);
+
+  const routeWidth = useStyleStore((s) => s.routeWidth);
+  const setRouteWidth = useStyleStore((s) => s.setRouteWidth);
+  const showUpcoming = useStyleStore(selectShowUpcomingRoute);
+  const setShowUpcoming = useStyleStore((s) => s.setShowUpcomingRoute);
+  const previewFps = usePlaybackStore((s) => s.previewFps);
+  const setPreviewFps = usePlaybackStore((s) => s.setPreviewFps);
+  const exportFps = useExportStore((s) => s.fps);
+  const setExportFps = useExportStore((s) => s.setFps);
 
   const durationSec = usePlaybackStore((s) => s.durationSec);
   const setDurationSec = usePlaybackStore((s) => s.setDurationSec);
@@ -68,6 +81,8 @@ export function SettingsPanel() {
         </label>
       </div>
 
+      {/* Pacing slot: FV-28 swaps this for an Auto/Manual control that owns the length slider. */}
+      <div className="fv-pacing">
       <label className="fv-field">
         <span>
           Length <b>{durationSec}s</b>
@@ -81,6 +96,67 @@ export function SettingsPanel() {
           onChange={(e) => setDurationSec(Number(e.target.value))}
         />
       </label>
+      </div>
+
+      <details className="fv-more">
+        <summary>More settings</summary>
+
+        <fieldset className="fv-group">
+          <legend>Route</legend>
+          <label className="fv-field">
+            <span>
+              Line weight <b>{routeWidth}</b>
+            </span>
+            <input
+              type="range"
+              min={ROUTE_WIDTH.min}
+              max={ROUTE_WIDTH.max}
+              step={ROUTE_WIDTH.step}
+              value={routeWidth}
+              onChange={(e) => setRouteWidth(Number(e.target.value))}
+            />
+          </label>
+          <label className="fv-check">
+            <input
+              type="checkbox"
+              checked={showUpcoming}
+              onChange={(e) => setShowUpcoming(e.target.checked)}
+            />
+            <span>Show upcoming route</span>
+          </label>
+        </fieldset>
+
+        <fieldset className="fv-group">
+          <legend>Playback</legend>
+          <label className="fv-field">
+            <span>
+              Preview rate <b>{previewFps} fps</b>
+            </span>
+            <input
+              type="range"
+              min={MIN_PREVIEW_FPS}
+              max={MAX_PREVIEW_FPS}
+              step={1}
+              value={previewFps}
+              onChange={(e) => setPreviewFps(Number(e.target.value))}
+            />
+          </label>
+        </fieldset>
+
+        <fieldset className="fv-group">
+          <legend>Export</legend>
+          <label className="fv-field">
+            <span>Frame rate</span>
+            <select value={exportFps} onChange={(e) => setExportFps(Number(e.target.value))}>
+              {EXPORT_FPS_OPTIONS.map((f) => (
+                <option key={f} value={f}>
+                  {f} fps
+                </option>
+              ))}
+            </select>
+          </label>
+        </fieldset>
+      </details>
 
       <div className="fv-actions">
         <button
