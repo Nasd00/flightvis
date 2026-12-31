@@ -60,7 +60,8 @@ export interface ExportOptions {
   width?: number;
   /** Output height in pixels, independent of the window. Defaults to 1080. */
   height?: number;
-  onProgress?: (fraction: number) => void;
+  /** Fraction complete, plus frame counts and a smoothed ETA (FV-17). */
+  onProgress?: (fraction: number, info: ProgressInfo) => void;
   /** Called once if the export had to fall back to approximate timing. */
   onWarning?: (message: string) => void;
   /** Called with the composite canvas after each frame is drawn, for tests. */
@@ -266,6 +267,88 @@ export function planFrames(totalMs: number, fps: number): FramePlan {
   };
 }
 
+/* ------------------------------------------------------------------ *
+ * Progress and ETA (FV-17) — pure. Wall-clock time is read here only to
+ * *report* how long the export is taking; nothing that renders depends on it.
+ * ------------------------------------------------------------------ */
+
+export interface ProgressInfo {
+  /** Frames finished so far. */
+  frame: number;
+  frameCount: number;
+  fraction: number;
+  elapsedMs: number;
+  /** Smoothed estimate of the time left, or null until there is enough data. */
+  etaMs: number | null;
+  /** Smoothed milliseconds per frame, or null before the first frame. */
+  msPerFrame: number | null;
+}
+
+/** Frames needed before an ETA is shown; one slow first frame is not a rate. */
+export const ETA_WARMUP_FRAMES = 5;
+/**
+ * The ETA is withheld until the render has settled: the cold start (tiles
+ * loading, a zoomed-out opening) runs slower than the rest and gave +50% on the
+ * reference fixture. Both conditions must hold.
+ */
+export const ETA_MIN_FRACTION = 0.15;
+export const ETA_MIN_ELAPSED_MS = 2000;
+/** Smoothing floor: later frames each move the estimate by at most this much. */
+export const ETA_SMOOTHING = 0.08;
+
+/**
+ * Smoothed per-frame time. The first frames are a plain running mean (so the
+ * estimate is not dominated by whichever frame came first), then an
+ * exponential average with weight `ETA_SMOOTHING`, which follows a changing
+ * rate (a tile-heavy stretch of the route) without jittering on every frame.
+ */
+export function createProgressTracker(
+  frameCount: number,
+  now: () => number = () => performance.now(),
+): (framesDone: number) => ProgressInfo {
+  const start = now();
+  let last = start;
+  let done = 0;
+  let avg: number | null = null;
+  return (framesDone) => {
+    const t = now();
+    const n = framesDone - done;
+    if (n > 0) {
+      const per = (t - last) / n;
+      for (let k = 0; k < n; k++) {
+        done += 1;
+        avg = avg === null ? per : avg + Math.max(1 / done, ETA_SMOOTHING) * (per - avg);
+      }
+      last = t;
+    }
+    const remaining = Math.max(0, frameCount - framesDone);
+    return {
+      frame: framesDone,
+      frameCount,
+      fraction: frameCount > 0 ? framesDone / frameCount : 1,
+      elapsedMs: t - start,
+      etaMs:
+        avg !== null &&
+        framesDone >= Math.min(ETA_WARMUP_FRAMES, frameCount) &&
+        (framesDone >= frameCount ||
+          (framesDone / frameCount >= ETA_MIN_FRACTION && t - start >= ETA_MIN_ELAPSED_MS))
+          ? remaining * avg
+          : null,
+      msPerFrame: avg,
+    };
+  };
+}
+
+/** `83_000` → `1:23`, `3_725_000` → `1:02:05`. Rounds up so it never shows 0:00 early. */
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const ss = String(s).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
 /** A keyframe a second, so scrubbing the result does not take an age. */
 export const KEYFRAME_INTERVAL_SEC = 1;
 
@@ -315,16 +398,19 @@ export function isExportSupported(): boolean {
  * Resolves on `idle` (all tiles in), but gives up after `timeoutMs` so a slow
  * or missing tile costs one blurry frame rather than the whole export.
  */
-function waitForPaint(map: MLMap, timeoutMs: number): Promise<void> {
+function waitForPaint(map: MLMap, timeoutMs: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     let done = false;
     const finish = () => {
       if (done) return;
       done = true;
       map.off('idle', finish);
+      signal?.removeEventListener('abort', finish);
       clearTimeout(timer);
       resolve();
     };
+    // Cancelling must not wait out a slow tile.
+    signal?.addEventListener('abort', finish);
     const timer = setTimeout(finish, timeoutMs);
     map.once('idle', finish);
     // Nudge a render in case nothing is pending and `idle` already fired.
@@ -348,18 +434,25 @@ async function walkFrames(
   emit: (index: number, canvas: HTMLCanvasElement) => void | Promise<void>,
 ): Promise<void> {
   const compositor = getCompositor(map);
-  for (let i = 0; i < plan.frameCount; i++) {
+  const track = createProgressTracker(plan.frameCount);
+  const throwIfAborted = () => {
     if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  };
+  for (let i = 0; i < plan.frameCount; i++) {
+    throwIfAborted();
 
     const timeMs = frameTimeMs(i, plan.fps);
     const frame = player.applyFrame(timeMs);
     compositor.setHudState({ timeMs, frame, timeline });
-    await waitForPaint(map, PAINT_TIMEOUT_MS);
+    await waitForPaint(map, PAINT_TIMEOUT_MS, options.signal);
+    throwIfAborted();
     compositor.drawFrame();
 
     await emit(i, compositor.canvas);
     await options.onFrameRendered?.(i, compositor.canvas);
-    options.onProgress?.((i + 1) / plan.frameCount);
+    const info = track(i + 1);
+    options.onProgress?.(info.fraction, info);
+    throwIfAborted();
   }
 }
 
@@ -413,7 +506,9 @@ async function encodeWithWebCodecs(
     });
     await output.finalize();
   } catch (e) {
-    await output.cancel();
+    // Closes the encoder and discards the partial file. Never let a failure
+    // here replace the original error (usually the user's own cancel).
+    await output.cancel().catch(() => undefined);
     throw e;
   }
 
@@ -508,6 +603,7 @@ export async function exportVideo(
   timeline: Timeline,
   options: ExportOptions,
 ): Promise<ExportResult> {
+  if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const plan = planFrames(timeline.totalMs, options.fps);
   const size = resolveOutputSize({ width: options.width, height: options.height });
 
