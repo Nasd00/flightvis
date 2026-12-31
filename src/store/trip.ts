@@ -74,6 +74,8 @@ export interface TripState {
   moveStopTo: (from: number, to: number) => void;
   removeStop: (index: number) => void;
   updateStop: (index: number, patch: Partial<Stop>) => void;
+  /** Rename in place. Blank names are rejected, so a stop is never unlabelled. */
+  renameStop: (index: number, name: string) => void;
   sortByDate: () => void;
   setStops: (stops: Stop[]) => void;
   /** Swap the document out without recording an edit — trip switching only. */
@@ -137,6 +139,11 @@ export const useTripStore = create<TripState>()((set, get) => {
         if (JSON.stringify(before) === JSON.stringify(after)) return null;
         return { kind: 'patch', index, before, after };
       }),
+
+    renameStop: (index, name) => {
+      const trimmed = name.trim();
+      if (trimmed) get().updateStop(index, { name: trimmed });
+    },
 
     sortByDate: () =>
       commit((stops) => {
