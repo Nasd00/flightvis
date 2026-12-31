@@ -681,7 +681,7 @@ account and no backend.
 """),
 
     issue("FV-25", "Intro sequence and country titles",
-          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31", "FV-32"], body="""
+          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31", "FV-32", "FV-35"], body="""
 **Objective** — The reference opens with a globe-to-first-stop descent and
 announces each new country. We have an unstyled zoom and no titles.
 
@@ -698,8 +698,7 @@ announces each new country. We have an unstyled zoom and no titles.
 
 **Touches** — `src/hud/elements/CountryTitle.ts`, `src/anim/camera.ts`
 
-**Explicitly out of scope** — the cumulative statistics outro. Declined by the
-product owner.
+**Not in scope** — the closing statistics screen, which is FV-35.
 """),
 
     issue("FV-26", "Elevated 3D arcs (custom layer)",
@@ -1055,6 +1054,57 @@ legs). Symbol layers cannot be elevated, so the vehicle must be drawn in 3D.
 - 50-stop fixture frame time within 10% of main.
 
 **Touches** — `src/map/layers/vehicle.ts`, `src/map/layers/vehicle3d.ts`, `src/map/layers/vehicle3d.test.ts`, `src/map/layers/arc3d.ts`, `public/models/**`
+"""),
+    issue("FV-35", "Closing screen: settle on the trip's centre of gravity and reveal trip statistics",
+          "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-32", "FV-11"], body="""
+**Objective** — Product-owner direction, 2026-12-30, **reversing the earlier
+decision to decline a statistics outro.** At the end of the trip the camera
+pulls back to a closing composition and the trip's totals appear as it slows
+to a stop. Reference: the final frames of `multidevsample.mp4` (four totals in
+a row — `9 PLACES · 14 FLIGHTS · 1 COUNTRY · 5 540 KM` — large numerals over
+small tracked caps labels, lower third, over the zoomed-out globe).
+
+**Camera (outro)**
+- Zoom out and centre **toward, but not exactly on,** the most frequently
+  visited place (visit-count weighted), while fitting as many visited places
+  as possible. Concretely: centre = blend of the visit-weighted centroid and
+  the most-visited stop; zoom = the tightest that frames all stops, **clamped
+  by a maximum zoom-out** (`outroMaxZoomOut`, SPEC token) so a world trip does
+  not become a tiny dot.
+- **Slow to a stop**: the pull-back eases out to zero velocity exactly when
+  the timeline ends (no hard stop, no drift after).
+- Continuous with FV-32's camera trajectory (C¹ at the join; built on its
+  spline/keyframe model, not bolted on).
+- Pure function of timeline position; aspect-aware (16:9 and 9:16).
+
+**Statistics overlay (HUD element)**
+- Appears while the camera is slowing: each column eases in (fade + slight
+  rise, like the FV-11 readout), staggered left to right; fully shown before
+  the final frame. Optional count-up of numerals if it stays deterministic.
+- Columns, left → right: **places** (unique stops), **transport**, **countries**
+  (unique country codes), **distance** (total km, grouped digits `5 540`, or mi
+  per the unit setting).
+- **Transport column:** one row per mode actually used (flights, train rides,
+  drives, boat trips, walks — wording in SPEC), **stacked vertically, the
+  largest total at the bottom**, modes with zero omitted. A trip using one mode
+  shows a single row, matching the reference.
+- Singular/plural labels (`1 COUNTRY`, `2 COUNTRIES`).
+- Sizes are fractions of output height; lower-third placement; legible on all
+  five basemaps; must not collide with place pills in the final frame.
+
+**Timing** — the outro window may need lengthening so the reveal is readable;
+make it a SPEC token and include it in both pacing modes' totals.
+
+**Acceptance criteria**
+- Unit tests: stats (unique places, per-mode counts and stacking order, unique
+  countries, km total) on fixtures incl. revisits and multi-mode trips; outro
+  framing clamps at the max zoom-out; velocity → 0 at the end.
+- Final-frame screenshots at 16:9 and 9:16 beside the reference's last frame.
+- Frame strip of the reveal; scrub-back hash identical; preview and export
+  agree; the exported MP4's last frame shows the full stats.
+
+**Touches** — `src/anim/camera.ts`, `src/anim/cameraPath.ts`, `src/anim/stats.ts`, `src/anim/stats.test.ts`, `src/hud/elements/TripStats.ts`, `src/hud/elements/TripStats.test.ts`
 """),
 ]
 
