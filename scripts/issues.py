@@ -478,7 +478,7 @@ the thickness", plus a toggle for the dotted upcoming-route line.
     # ---------------------------------------------------------------- M3 --
 
     issue("FV-15", "Aspect ratio and resolution presets",
-          "M3 Output", "B", "P0", blocked_by=["FV-04", "FV-06", "FV-05"], body="""
+          "M3 Output", "B", "P0", blocked_by=["FV-04", "FV-06", "FV-05", "FV-27"], body="""
 **Objective** — Output is currently whatever size the window happens to be —
 one captured file measured 4096×2497. For a tool whose purpose is shareable
 clips, and whose dominant format is vertical, this is the biggest product gap
@@ -700,6 +700,122 @@ announces each new country. We have an unstyled zoom and no titles.
 
 **Explicitly out of scope** — the cumulative statistics outro. Declined by the
 product owner.
+"""),
+
+    issue("FV-26", "Elevated 3D arcs (custom layer)",
+          "M2 Visual parity", "A", "P1", blocked_by=["FV-04", "FV-07", "FV-09", "FV-27"], body="""
+**Objective** — Routes bow above the ground like the reference, instead of
+sliding along it. This is the implementation of the FV-22 spike's
+recommendation (see the comment on #22 and branch `spike/fv-22-elevated-arcs`).
+
+**The finding** — The spike proved a custom MapLibre layer in raw WebGL places
+arcs correctly on the v6 globe, is occluded by the globe's depth buffer, hashes
+identically on scrub, costs ~4KB, and matches the reference DC ↔ UVA arc at
+t=20.2s. deck.gl `MapLibreOverlay` also works but costs 347KB gzipped, its
+ArcLayer launches near-vertically, loops long legs into space and cannot draw a
+partially-progressed arc. Decision: custom layer.
+
+**Scope**
+- Port the spike's `ArcLayer3D` into the layer registry behind
+  `install / update / setTheme / destroy`.
+- Arc height `H(d) = 0.2·d / (1 + d/4000km)` with a sine profile; record the
+  curve in `docs/SPEC.md`.
+- Per-leg colour and weight come from the same properties FV-07 emits; ribbon
+  width is a fraction of output height.
+- Drawn progress comes from frame state (timeline position), never wall clock.
+- Depth test on, so far-side legs are hidden behind the globe.
+- Rebuild GPU resources on style reload and on WebGL context loss.
+
+**Acceptance criteria**
+- Screenshot beside the reference at t=20.2s shows a matching bow.
+- Far-side legs hidden on the whole-globe view.
+- Scrub-to-t and play-to-t produce identical canvas hashes.
+- Preview and export agree by frame hash.
+- No regression on the 50-stop performance fixture.
+
+**Touches** — `src/map/layers/arc3d.ts` (new), `src/map/layers/index.ts`, `src/map/layers/route.ts`, `docs/SPEC.md`
+
+**Follow-up, not in scope** — vehicle and place pills riding at the arc height
+`h(s)` rather than on the ground.
+"""),
+
+    issue("FV-27", "Auto pacing: per-flight duration, eased velocity, no pauses",
+          "M1 Motion feel", "B", "P1", ui_pass=False, extra_labels=["from-user-feedback"],
+          blocked_by=["FV-05", "FV-08"], body="""
+**Objective** — Requested by the product owner, 2026-12-30. Today every flight
+is a slice of one fixed total duration, so pacing shifts whenever a stop is
+added. Auto pacing gives each flight its own duration and velocity profile, and
+the total becomes the sum. This is the **sanctioned change to the frozen
+`timeline.ts`** (and a second sanctioned change to `camera.ts`), authorised by
+the product owner.
+
+**1 · Per-flight duration** (seconds, `d` = great-circle km)
+
+`T(d) = 1 + 2·√(d / 20000)`, clamped to `[1, 3]`. Short hops never drop below
+1 s; long flights take slightly longer while travelling proportionally faster.
+
+**2 · Per-flight easing** (`t` = normalised elapsed time, `f` = path fraction)
+
+`f(t) = 0.5·t + 0.5·(1 − cos πt)/2`, so `f'(t) = 0.5 + (π/4)·sin πt`: velocity
+50% → 129% → 50% of the mean. Replaces smoothstep **in auto mode only**;
+manual mode keeps smoothstep so existing trips look unchanged. Easing never
+changes a flight's duration.
+
+**3 · Seamless transitions**
+- In auto mode, **no dwell between flights**: the next flight departs on
+  arrival. The first dwell (intro) and the last dwell (outro) stay.
+- The camera must be continuous across every leg boundary. Today `zoomFor()`
+  ends a leg at `restZoom(cruise(inbound))` and starts the next at
+  `restZoom(cruise(outbound))` — a jump that a dwell used to hide. Make the
+  boundary zoom one value shared by both legs (e.g. derived from both
+  neighbours) so position, zoom and pitch are C0-continuous.
+- **Arrival effects must not depend on dwell segments.** The arrival ring
+  (FV-08) reads its age from `segmentT × dwell.durationMs` and would never fire
+  with zero dwells. Add `arrivalAgeMs` (time since the most recent arrival, or
+  null) to `FrameState` and key the ring on it, so it plays over the start of
+  the next flight. FV-11's distance readout will use the same field.
+
+**4 · Total duration** — in auto mode `totalMs` = intro + Σ T(dᵢ) + outro.
+Adding or removing a flight must not change any other flight's duration.
+Manual mode (today's fixed total) is unchanged.
+
+**API** — `TimelineOptions` gains `pacing: 'auto' | 'manual'` (default
+`'manual'` here; the UI issue FV-28 flips the default for new trips). Record
+`T(d)`, `f(t)` and the boundary-zoom rule in `docs/SPEC.md`.
+
+**Acceptance criteria**
+- Unit tests: T(0)=1, T(20000)=3, clamped beyond; f(0)=0, f(1)=1, f'(0)=0.5,
+  f'(0.5)≈1.285; adding a stop leaves every other leg's duration identical.
+- Camera continuity test: sample both sides of every leg boundary at ±0.5 ms;
+  zoom, centre and pitch differ by less than a frame's worth of motion.
+- Arrival ring visible after each arrival in auto mode; scrub back reproduces it.
+- Manual mode output is byte-identical to before (existing tests unchanged).
+- Preview and export agree by frame hash in auto mode.
+
+**Touches** — `src/anim/timeline.ts`, `src/anim/timeline.test.ts`, `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/map/layers/arrivalRing.ts`, `src/map/layers/arrivalRing.test.ts`, `docs/SPEC.md`
+"""),
+
+    issue("FV-28", "Auto / Manual pacing control and total-duration readout",
+          "M1 Motion feel", "C", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-27", "FV-14", "FV-18"], body="""
+**Objective** — Expose FV-27's pacing modes in the editor.
+
+**Scope**
+- `pacing: 'auto' | 'manual'` in the playback slice; persisted with the trip
+  (optional field — saves without it load as `manual`, so existing trips keep
+  their look). **New trips default to `auto`.**
+- Settings: an Auto / Manual segmented control. In auto, the length slider is
+  replaced by a read-only computed total ("Total 0:23 · auto"); in manual, the
+  slider works as today.
+- The total updates live as stops are added and removed.
+- Undo history records a pacing change as one step.
+
+**Acceptance criteria**
+- Switching modes mid-playback keeps the playhead on the same stop/leg.
+- Old saves load unchanged in manual; a new trip opens in auto.
+- Keyboard-operable control; follows `uianitvibe.md`.
+
+**Touches** — `src/store/playback.ts`, `src/store/derived.ts`, `src/ui/SettingsPanel.tsx`, `src/persist/schema.ts`, `src/store/savedTrip.ts`
 """),
 ]
 
