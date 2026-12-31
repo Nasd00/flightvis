@@ -151,7 +151,14 @@ checked at 390 px wide and in 9:16 export framing.
 
 ## Branching
 
-- `main` protected, CI required, linear history via squash-merge.
+- **`main` is intentionally unprotected.** CI is an advisory gate, not an
+  enforced one. This is a deliberate owner decision: with three concurrent
+  agents, the ability to push a fix straight to `main` when CI itself is
+  broken is worth more than the guarantee that nothing lands unreviewed.
+- **Branch-per-issue plus a PR is still the convention**, and squash-merge
+  keeps history linear. The two-pass model depends on it — pass 2 reviews a
+  PR, so there has to be a PR. Anything touching another agent's lane goes
+  through a PR; only work that unblocks everyone may go direct.
 - One git worktree per agent — `../fv-agent-a` and so on — so three checkouts
   coexist without stashing.
 - `feat/fv-07-route-weight` for pass 1, `polish/fv-07-…` for pass 2. One issue
