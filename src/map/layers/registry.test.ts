@@ -125,10 +125,6 @@ class FakeMap {
     return data;
   }
 
-  /** `VehicleLayer` listens for `idle`; there is no render loop to fire it. */
-  on(): void {}
-  off(): void {}
-
   asMap(): MLMap {
     return this as unknown as MLMap;
   }
