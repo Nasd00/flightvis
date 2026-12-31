@@ -13,8 +13,12 @@
 
 import type { StyleSpecification } from 'maplibre-gl';
 
+// `env?.` rather than `env.`: outside Vite — the Node test runner — there is no
+// `import.meta.env` at all, and reading through it threw on import, which made
+// every module that reaches the style slice untestable. One optional chain
+// instead of a mock. (FV-18; the only line of this file that issue touched.)
 export const MAPTILER_KEY: string =
-  (import.meta.env.VITE_MAPTILER_KEY as string | undefined)?.trim() ?? '';
+  (import.meta.env?.VITE_MAPTILER_KEY as string | undefined)?.trim() ?? '';
 
 export const hasMapTiler = MAPTILER_KEY.length > 0;
 
