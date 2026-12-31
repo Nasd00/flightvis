@@ -21,8 +21,10 @@ import {
   type Pacing,
   type Timeline,
 } from '../anim/timeline';
+import type { LegPath } from '../geo/legPath';
 import { buildLegs, type Leg, type Stop } from '../trip';
 import { getPlayer, usePlaybackStore } from './playback';
+import { legPathsFor, legRouteKey, useRoutesStore, type RouteEntries, type RouteEntry } from './routes';
 import { useTripStore } from './trip';
 
 let legsKey: Stop[] | null = null;
@@ -36,7 +38,39 @@ export function selectLegs(stops: Stop[]): Leg[] {
   return legsValue;
 }
 
+let pathsStops: Stop[] | null = null;
+let pathsProvider = '';
+let pathsEntries: Array<RouteEntry | undefined> = [];
+let pathsValue: LegPath[] = [];
+
+/**
+ * The `LegPath` of every leg (FV-44), memoised on the stops and on the route
+ * entries *this trip's* legs read — a route resolving for some other trip in
+ * the cache does not rebuild the timeline. A pending or failed car leg is its
+ * straight surface line (`legPathFor`) until the road arrives.
+ */
+export function selectLegPaths(stops: Stop[], entries: RouteEntries, providerId: string): LegPath[] {
+  const used: Array<RouteEntry | undefined> = [];
+  for (let i = 1; i < stops.length; i++) {
+    const key = legRouteKey(stops, i, providerId);
+    used.push(key ? entries[key] : undefined);
+  }
+  const same =
+    stops === pathsStops &&
+    providerId === pathsProvider &&
+    used.length === pathsEntries.length &&
+    used.every((e, i) => e === pathsEntries[i]);
+  if (!same) {
+    pathsStops = stops;
+    pathsProvider = providerId;
+    pathsEntries = used;
+    pathsValue = legPathsFor(stops, entries, providerId);
+  }
+  return pathsValue;
+}
+
 let timelineStops: Stop[] | null = null;
+let timelinePaths: LegPath[] | null = null;
 let timelineDuration = -1;
 let timelinePacing: Pacing | null = null;
 let timelineValue: Timeline | null = null;
@@ -46,11 +80,19 @@ export function selectTimeline(
   stops: Stop[],
   durationSec: number,
   pacing: Pacing = 'manual',
+  paths?: LegPath[],
 ): Timeline | null {
-  if (stops === timelineStops && durationSec === timelineDuration && pacing === timelinePacing) {
+  const legPaths = paths ?? null;
+  if (
+    stops === timelineStops &&
+    durationSec === timelineDuration &&
+    pacing === timelinePacing &&
+    legPaths === timelinePaths
+  ) {
     return timelineValue;
   }
   timelineStops = stops;
+  timelinePaths = legPaths;
   timelineDuration = durationSec;
   timelinePacing = pacing;
   timelineValue =
@@ -60,7 +102,7 @@ export function selectTimeline(
           ...DEFAULT_TIMELINE,
           totalMs: durationSec * 1000,
           pacing,
-        });
+        }, paths);
   return timelineValue;
 }
 
@@ -94,13 +136,17 @@ export function useTimeline(): Timeline | null {
   const stops = useTripStore((s) => s.stops);
   const durationSec = usePlaybackStore((s) => s.durationSec);
   const pacing = usePlaybackStore((s) => s.pacing);
-  return selectTimeline(stops, durationSec, pacing);
+  const entries = useRoutesStore((s) => s.entries);
+  const providerId = useRoutesStore((s) => s.providerId);
+  return selectTimeline(stops, durationSec, pacing, selectLegPaths(stops, entries, providerId));
 }
 
 /** The current timeline for callers outside React. */
 export function getTimeline(): Timeline | null {
   const { durationSec, pacing } = usePlaybackStore.getState();
-  return selectTimeline(useTripStore.getState().stops, durationSec, pacing);
+  const { entries, providerId } = useRoutesStore.getState();
+  const stops = useTripStore.getState().stops;
+  return selectTimeline(stops, durationSec, pacing, selectLegPaths(stops, entries, providerId));
 }
 
 /** Whether there is anything to play: two stops, a timeline and a live map. */

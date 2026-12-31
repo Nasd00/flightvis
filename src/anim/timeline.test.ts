@@ -17,8 +17,16 @@ import {
   flightDurationMs,
   flightT,
   sampleFrame,
+  AUTO_FLIGHT_MAX_MS,
+  DEFAULT_TIMELINE,
+  OUTRO_MS,
+  anchorPath,
+  legProgress,
+  sliceByDistance,
 } from './timeline';
 import { buildLegs, type Stop } from '../trip';
+import { distanceKm, type LngLat } from '../geo/greatCircle';
+import { greatCirclePath, polylinePath, type LegPath } from '../geo/legPath';
 
 const stop = (name: string, coord: [number, number]): Stop => ({
   id: name,
@@ -364,4 +372,144 @@ test('FV-52: manual pacing is unchanged', () => {
   const budget = OPTS.totalMs - OPTS.dwellMs * stops.length;
   const sum = w.reduce((a, b) => a + b, 0);
   travel.forEach((ms, i) => assert.ok(Math.abs(ms - (w[i] / sum) * budget) < 1e-6));
+});
+
+/* ───────────── FV-44: road-routed legs, arc-length parameterised ───────────── */
+
+const carStop = (name: string, coord: [number, number]): Stop => ({ ...stop(name, coord), mode: 'car' });
+
+/**
+ * A 1° (≈111 km) road due east along the equator with very uneven vertices:
+ * 200 crammed into the first 2 %, then three spread over the rest. Distance
+ * along it is just `distanceKm(start, p)`, which makes ground speed easy to read.
+ */
+function unevenRoad(): LngLat[] {
+  const pts: LngLat[] = [];
+  for (let i = 0; i <= 200; i++) pts.push([10 + (0.02 * i) / 200, 0]);
+  pts.push([10.3, 0], [10.7, 0], [11, 0]);
+  return pts;
+}
+
+function carTrip(pacing: 'auto' | 'manual' = 'auto') {
+  const stops = [carStop('A', [10, 0]), carStop('B', [11, 0])];
+  const legs = buildLegs(stops);
+  const road = polylinePath(unevenRoad(), 'surface');
+  const timeline = buildTimeline(stops, legs, { ...DEFAULT_TIMELINE, pacing }, [road]);
+  return { stops, legs, road: timeline.paths[0], timeline };
+}
+
+test('FV-44: a car leg arrives exactly at its destination at the leg end', () => {
+  for (const pacing of ['auto', 'manual'] as const) {
+    const { timeline, road } = carTrip(pacing);
+    const travel = timeline.segments.find((s) => s.kind === 'travel')!;
+    assert.equal(legProgress(timeline, travel, 1), 1);
+    const end = road.pointAt(1);
+    assert.ok(Math.abs(end[0] - 11) < 1e-9 && Math.abs(end[1]) < 1e-9, `${pacing}: ${end}`);
+    // The last travelled point is the destination, and the next frame (the
+    // dwell) holds the vehicle there: no jump across the boundary.
+    const justBefore = sampleFrame(timeline, travel.startMs + travel.durationMs - 1e-6)!;
+    assert.ok(distanceKm(justBefore.position, [11, 0]) < 1e-3);
+    const landed = sampleFrame(timeline, travel.startMs + travel.durationMs)!;
+    assert.deepEqual(landed.position, [11, 0]);
+    assert.deepEqual(sliceByDistance(road, 1).at(-1), [11, 0]);
+  }
+});
+
+test('FV-44: speed along an unevenly spaced road follows f\u2032(t), not the vertex density', () => {
+  const { timeline, road } = carTrip('auto');
+  const travel = timeline.segments.find((s) => s.kind === 'travel')!;
+  const flight = travel.durationMs - (travel.holdMs ?? 0);
+  const L = road.lengthKm;
+  const dt = flight / 2000;
+  const fPrime = (u: number) => 0.5 + (Math.PI / 4) * Math.sin(Math.PI * u);
+  let worst = 0;
+  for (let k = 1; k < 2000; k += 7) {
+    const u = k / 2000;
+    const t0 = travel.startMs + (travel.holdMs ?? 0) + u * flight;
+    const a = sampleFrame(timeline, t0)!.position;
+    const b = sampleFrame(timeline, t0 + dt)!.position;
+    const measured = (distanceKm([10, 0], b) - distanceKm([10, 0], a)) / dt; // km per ms
+    const expected = (fPrime(u + 0.5 / 2000) * L) / flight;
+    worst = Math.max(worst, Math.abs(measured / expected - 1));
+  }
+  // Index-based sampling would run ~50× too slow through the crammed 2 %.
+  assert.ok(worst < 0.01, `worst relative speed error ${worst}`);
+  // And the eased fraction is the distance fraction.
+  const mid = travel.startMs + (travel.holdMs ?? 0) + 0.3 * flight;
+  const f = sampleFrame(timeline, mid)!;
+  assert.ok(Math.abs(f.pathS - autoEase(0.3)) < 1e-12);
+  assert.ok(Math.abs(distanceKm([10, 0], f.position) - autoEase(0.3) * L) < 1e-6);
+});
+
+test('FV-44: the road line is revealed by distance and ends under the vehicle', () => {
+  const { timeline } = carTrip('auto');
+  const travel = timeline.segments.find((s) => s.kind === 'travel')!;
+  for (const u of [0.01, 0.2, 0.5, 0.9]) {
+    const f = sampleFrame(timeline, travel.startMs + u * travel.durationMs)!;
+    const line = f.travelled.at(-1)!;
+    assert.deepEqual(line.at(-1), f.position);
+    // Every vertex kept is behind the vehicle.
+    const head = distanceKm([10, 0], f.position);
+    for (const p of line) assert.ok(distanceKm([10, 0], p) <= head + 1e-9);
+  }
+});
+
+test('FV-44: auto total is the sum of driving-distance durations', () => {
+  const stops = [
+    carStop('Pittsburgh', [-79.9959, 40.4406]),
+    carStop('State College', [-77.86, 40.7934]),
+    stop('Chicago', [-87.6298, 41.8781]),
+    carStop('Milwaukee', [-87.9065, 43.0389]),
+  ];
+  const legs = buildLegs(stops);
+  // Roads that wander: 1.4× and 1.2× the great circle, roughly.
+  const detour = (a: LngLat, b: LngLat, bow: number): LegPath =>
+    polylinePath([a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + bow], b], 'surface');
+  const paths = [
+    detour(stops[0].coord, stops[1].coord, 0.8),
+    greatCirclePath(stops[1].coord, stops[2].coord, 'arc'),
+    detour(stops[2].coord, stops[3].coord, 0.3),
+  ];
+  const opts = { ...DEFAULT_TIMELINE, pacing: 'auto' as const };
+  const t = buildTimeline(stops, legs, opts, paths);
+  assert.deepEqual(t.legKm, paths.map((p) => p.lengthKm));
+  assert.ok(t.legKm[0] > legs[0].distanceKm * 1.05);
+  const flights = paths.map((p) => flightDurationMs(p.lengthKm));
+  const expected = opts.dwellMs + flights.reduce((a, b) => a + b, 0) + ARRIVAL_HOLD_MS * legs.length + opts.dwellMs + OUTRO_MS;
+  assert.ok(Math.abs(t.totalMs - expected) < 1e-9, `${t.totalMs} vs ${expected}`);
+  assert.deepEqual(autoFlightDurations(legs, t.legKm), flights);
+  for (const ms of flights) assert.ok(ms <= AUTO_FLIGHT_MAX_MS);
+  // Manual keeps its assigned durations: a resolved road does not re-pace it.
+  const manualOpts = { ...DEFAULT_TIMELINE, pacing: 'manual' as const };
+  assert.deepEqual(
+    buildTimeline(stops, legs, manualOpts, paths).segments,
+    buildTimeline(stops, legs, manualOpts).segments,
+  );
+});
+
+test('FV-44: plane legs are unchanged by passing their great-circle paths', () => {
+  const legs = buildLegs(STOPS);
+  for (const pacing of ['auto', 'manual'] as const) {
+    const opts = { ...DEFAULT_TIMELINE, pacing };
+    const bare = buildTimeline(STOPS, legs, opts);
+    const withPaths = buildTimeline(STOPS, legs, opts, legs.map((l) => greatCirclePath(l.from.coord, l.to.coord, 'arc')));
+    assert.deepEqual(withPaths.segments, bare.segments);
+    assert.deepEqual(withPaths.legPaths, bare.legPaths);
+    for (let ms = 0; ms <= bare.totalMs; ms += bare.totalMs / 97) {
+      assert.deepEqual(sampleFrame(withPaths, ms), sampleFrame(bare, ms));
+    }
+  }
+});
+
+test('FV-44: a snapped road is joined to its stops; a pending car leg is its straight line', () => {
+  const road = polylinePath([[10.001, 0.001], [10.5, 0], [10.999, -0.001]], 'surface');
+  const anchored = anchorPath(road, [10, 0], [11, 0]);
+  assert.deepEqual(anchored.points[0], [10, 0]);
+  assert.deepEqual(anchored.points.at(-1), [11, 0]);
+  const gc = greatCirclePath([10, 0], [11, 0], 'surface', true);
+  assert.equal(anchorPath(gc, [10, 0], [11, 0]), gc);
+  // A pending leg (great-circle surface stand-in) is timed by its straight length.
+  const stops = [carStop('A', [10, 0]), carStop('B', [11, 0])];
+  const t = buildTimeline(stops, buildLegs(stops), { ...DEFAULT_TIMELINE, pacing: 'auto' }, [gc]);
+  assert.equal(t.legKm[0], gc.lengthKm);
 });

@@ -352,7 +352,7 @@ WebGL 1 fallback, chosen exactly as the flat route is.
 | Position | The arc's drawn head: the point at `s` on the chord between the two `legSamples()` either side, `s` from the same `headProgress()` as the arc | The ribbon is straight chords once projected, so this is the head pixel for pixel, in both pacings |
 | Heading | Great-circle tangent at the anchor, `(Â × B̂) × P̂` | Exact on the sphere; continuous across the antimeridian |
 | Tilt | **`pitch = clamp(0.6 × climb, ±12°)`**, `climb = atan2(dh/ds, θ·(R + h))` of the arc profile | Nose up leaving, level at the apex, down landing. 0.6 keeps it slight: ≈ 6° on a 10,000 km leg, the 12° cap on short hops (true climb up to 31°). No bank: a great circle does not turn |
-| Model | Plane: original procedural low-poly airliner (284 triangles: octagonal fuselage, swept low wings with dihedral, two engines, tailplane, blue fin), colours from `plane.svg`. Train / car / boat / walk: their FV-13 SVG on a card, posed and tilted the same way | Built in code: no asset, no licence. Ground modes ride their arc because `arc3d.ts` arcs every leg whatever its mode; a ground vehicle under a bowed route would be the gap this fixed |
+| Model | Plane: original procedural low-poly airliner (284 triangles: octagonal fuselage, swept low wings with dihedral, two engines, tailplane, blue fin), colours from `plane.svg`. Train / car / boat / walk: their FV-13 SVG on a card, posed and tilted the same way | Built in code: no asset, no licence. Ground modes ride their line: since FV-44 a `surface` leg (car, train, boat, walk) is drawn flat and the vehicle sits on it (§7, "Travelling a routed leg") |
 | Size | Nose-to-tail **0.85 ×** the FV-13 sprite box (the airliner fills 0.85 of it), so 0.102 of output height at zoom scale 1 with the same zoom multiplier; card = the whole box. Metres per CSS px = `2πR·cos(centreLat) / (512·2^zoom)` | Same on-screen size as the sprite it replaces; MapLibre scales the globe to match mercator at the camera centre |
 | Lighting | Flat-shaded Lambert, `0.52 + 0.48·max(0, n·l)`, light `(−0.35 E, 0.45 N, 1 U)` in the local frame | High from the north-west, as the SVG artwork is shaded |
 | Drop shadow | Silhouette flattened onto the model's lowest plane, offset **0.04 E, 0.055 S** (× length), black at **35 %**, stencilled so overlaps do not darken | The SVG's own shadow; without it the white airliner vanished on the Light basemap |
@@ -486,7 +486,7 @@ each flight its own duration and velocity profile and makes the total the sum.
 
 | Value | Setting | Why |
 |---|---|---|
-| Flight duration | `T(d) = 1 + 2·√(d / 20000)` s, `d` = great-circle km, clamped to **[1 s, 3 s]** | Square root compresses short-haul against long-haul: a long flight takes a little longer while moving proportionally faster |
+| Flight duration | `T(d) = 1 + 2·√(d / 20000)` s, `d` = the leg's `LegPath.lengthKm` — great-circle km for a flight, **driving km for a routed car leg** (FV-44) — clamped to **[1 s, 3 s]** | Square root compresses short-haul against long-haul: a long flight takes a little longer while moving proportionally faster |
 | Flight easing | `f(t) = 0.5·t + 0.5·(1 − cos πt)/2`; `f'(t) = 0.5 + (π/4)·sin πt` | Velocity 50% → 129% → 50% of the mean (10% → 74%, 25% → 106%). Never reaches zero, so consecutive flights hand over without a standstill. Maps [0,1]→[0,1], so it cannot change a duration |
 | Dwells | Intro (first stop) and outro (last stop) keep `dwellMs`; **none between flights** — only the `arrivalHoldMs` beat (FV-31, below) | The next flight departs on arrival |
 | Total | `intro + Σ (T(dᵢ) + arrivalHoldMs) + outro`; `totalMs` option ignored. FV-50's zoom-aware minimum was removed by FV-52 (below): every flight is plain `T(d)` | Adding or removing a flight changes no other flight |
@@ -719,3 +719,22 @@ verdict (persisted); a network error or 5xx is **unavailable** (not persisted,
 retried on the next change). Either way the leg draws as a surface great circle
 flagged `approximate`, and the stop list says "No driving route — showing
 straight line". Export is disabled while any car leg is pending.
+
+### Travelling a routed leg (FV-44)
+
+The timeline carries each leg's `LegPath` (`Timeline.paths`, from
+`currentLegPaths` via `store/derived.ts`). A flight's path is its great circle,
+so everything below leaves flights bit-identical.
+
+| Value | Setting | Why |
+|---|---|---|
+| Auto duration | `T(lengthKm)`: Pittsburgh → State College is 218 km by road (184 km great circle) → **1.21 s** (1.19 s straight) | One duration law for every mode. Tuned for flights: a 2–3 h drive lasts about as long as a 200 km hop; see the PR for the owner's call |
+| Manual duration | Unchanged: `sqrt(great-circle km)` weights | A route resolving never re-paces a manual trip |
+| Position | `path.pointAt(s)`, **`s = f(t)` as a fraction of distance** (`FrameState.pathS`) | Constant speed profile however unevenly a road's vertices are spaced; exactly at the stop at the leg's end |
+| Ends | A road that does not start / end on its stop (the router snaps to the nearest road) is joined to the stop with a straight piece (`anchorPath`) | The vehicle departs from and lands on the stop dot; the line touches it |
+| Reveal | Travelled line sliced by distance (`sliceByDistance`), ending at `pointAt(s)`; the 3D layer's surface strip uses `s = cumKm / lengthKm` per vertex and `progress = pathS` | The line ends under the car, never ahead or behind it |
+| Drawn | `kind: 'surface'` legs flat on the ground (elevation 0) in the arc layer's own pass; `kind: 'arc'` bowed as before | Same draw order and globe occlusion as flights. Train / boat / walk legs are `surface` great circles, so they lie flat too |
+| Vehicle | On the road at `pathS`, level (pitch 0), nose from `pointAt(s − 0.01)` to `pointAt(s + 0.01)` (`ROAD_HEADING_SPAN`) | Follows the road's course without twitching at each vertex. FV-41's departure turn starts from the road's arrival heading |
+| Pending route | The leg's straight surface line (`legPathFor`, `approximate`), timed by its straight length; the timeline rebuilds when the road arrives | Playback never waits on the network; export is disabled until it resolves |
+| Region crossings | `RegionClock.legPaths = Timeline.paths` | A drive crossing a state line highlights when the car, on its road, crosses it |
+

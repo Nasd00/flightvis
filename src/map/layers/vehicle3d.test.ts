@@ -12,6 +12,7 @@ import { test } from 'node:test';
 
 import { buildTimeline, sampleFrame, type Timeline } from '../../anim/timeline';
 import type { LngLat } from '../../geo/greatCircle';
+import { polylinePath } from '../../geo/legPath';
 import { TRANSPORTS, buildLegs, type Stop } from '../../trip';
 import { apexMeters, arcDraws, arcPayloadFrom } from './arc3d';
 import {
@@ -36,6 +37,9 @@ import {
   metresPerPixel,
   placeVertices,
   poseAt,
+  roadHeadingAt,
+  roadPoseAt,
+  enuFrame,
   toEcef,
   vehicleDraws,
   type Vec3,
@@ -365,4 +369,55 @@ test('FV-41 the first leg has no inbound heading to blend from', () => {
   const seg = timeline.segments.find((x) => x.kind === 'travel' && x.legIndex === 0)!;
   const draw = vehicleDraws(payloadAt(timeline, seg.startMs + seg.durationMs * 0.08)).find((d) => d.leg === 0)!;
   assert.equal(draw.turn, undefined);
+});
+
+/* ───────────── FV-44: the car on its road ───────────── */
+
+test('FV-44: on a surface leg the vehicle sits on the road at the timeline\'s distance fraction, level, nose along the road', () => {
+  const stops: Stop[] = [
+    { id: 'a', name: 'a', context: '', coord: [10, 0], mode: 'car' },
+    { id: 'b', name: 'b', context: '', coord: [11, 0], mode: 'car' },
+  ];
+  // North first, then east, then back south: a great-circle reading would be wrong.
+  const road = polylinePath([[10, 0], [10, 0.5], [11, 0.5], [11, 0]], 'surface');
+  const timeline = buildTimeline(stops, buildLegs(stops), { totalMs: 10_000, dwellMs: 500, pacing: 'auto' }, [road]);
+  const seg = timeline.segments.find((s) => s.kind === 'travel')!;
+  const f = sampleFrame(timeline, seg.startMs + 0.15 * seg.durationMs)!;
+  const draws = vehicleDraws({
+    stops,
+    coord: f.position,
+    transport: f.transport,
+    segment: f.segment,
+    segmentT: f.segmentT,
+    arrivalAgeMs: f.arrivalAgeMs,
+    paths: timeline.paths,
+    pathS: f.pathS,
+  });
+  assert.equal(draws.length, 1);
+  assert.equal(draws[0].s, f.pathS);
+  const pose = roadPoseAt(timeline.paths[0], draws[0].s);
+  const [lng, lat, h] = fromEcef(pose.anchor);
+  assert.ok(Math.abs(lng - f.position[0]) < 1e-9 && Math.abs(lat - f.position[1]) < 1e-9);
+  assert.ok(Math.abs(h) < 1e-6);
+  assert.equal(pose.pitch, 0);
+  // On the northbound first stretch the nose points north.
+  const north = enuFrame(lng, lat).north;
+  const d = pose.forward[0] * north[0] + pose.forward[1] * north[1] + pose.forward[2] * north[2];
+  assert.ok(d > 0.999, `forward·north = ${d}`);
+});
+
+test('FV-44: road heading is smooth over dense vertices and the FV-41 turn starts from the road\'s arrival heading', () => {
+  const zig: LngLat[] = [];
+  for (let i = 0; i <= 400; i++) zig.push([10 + i * 0.0025, i % 2 ? 1e-5 : 0]);
+  const path = polylinePath(zig, 'surface');
+  const east = enuFrame(10.5, 0).east;
+  const h = roadHeadingAt(path, 0.5);
+  assert.ok(h[0] * east[0] + h[1] * east[1] + h[2] * east[2] > 0.999);
+  // Arriving eastbound, departing north on a flight: at turn 0 the nose still points east.
+  const arrival = roadHeadingAt(path, 1);
+  const pose = poseAt(legArc([11, 0], [11, 10]), 0, { from: arrival, w: 0 });
+  const e = enuFrame(11, 0).east;
+  const horiz = pose.forward;
+  const dot = (horiz[0] * e[0] + horiz[1] * e[1] + horiz[2] * e[2]) / Math.cos(pose.pitch);
+  assert.ok(dot > 0.99, `${dot}`);
 });

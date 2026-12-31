@@ -7,7 +7,8 @@
  * scrubbed preview and a rendered file identical.
  */
 
-import { arcPoints, bearing, interpolate, type LngLat } from '../geo/greatCircle';
+import { bearing, type LngLat } from '../geo/greatCircle';
+import { greatCirclePath, polylinePath, type LegPath } from '../geo/legPath';
 import type { Leg, Stop, Transport } from '../trip';
 import { TRANSPORTS } from '../trip';
 
@@ -95,8 +96,20 @@ export interface Timeline {
   totalMs: number;
   legs: Leg[];
   stops: Stop[];
-  /** Precomputed polyline per leg, reused every frame. */
+  /** Precomputed polyline per leg, reused every frame: `paths[i].points`. */
   legPaths: LngLat[][];
+  /**
+   * The geometry each leg is travelled along (FV-44): a great-circle arc for a
+   * flight, the road for a routed car leg. The vehicle sits at
+   * `paths[i].pointAt(s)` with `s` the eased fraction of the leg's *distance*.
+   */
+  paths: LegPath[];
+  /**
+   * Ground length of each leg, km: `paths[i].lengthKm`. For a great-circle
+   * path this is exactly `legs[i].distanceKm`; for a routed car leg it is the
+   * driving distance, which is what auto pacing times (FV-44).
+   */
+  legKm: number[];
   pacing: Pacing;
   /**
    * ms of the final dwell that belong to the closing screen (FV-35); 0 when
@@ -144,8 +157,17 @@ export const LONG_LEG_KM = 1000;
  * the owner's request (2026-12-31, FV-52): the camera now handles band changes
  * by blending the next leg's zoom in late (`camera.ts`), not by padding time.
  */
-export function autoFlightDurations(legs: readonly Leg[]): number[] {
-  return legs.map((leg) => flightDurationMs(leg.distanceKm));
+export function autoFlightDurations(legs: readonly Leg[], legKm?: readonly number[]): number[] {
+  return legs.map((leg, i) => flightDurationMs(legKm?.[i] ?? leg.distanceKm));
+}
+
+/**
+ * The path a leg is travelled along when the caller supplies none: its great
+ * circle, bowed for a flight and on the ground otherwise — the same rule as
+ * `store/routes.ts`' `legPathFor` with no route.
+ */
+export function defaultLegPath(leg: Leg): LegPath {
+  return greatCirclePath(leg.from.coord, leg.to.coord, leg.transport.mode === 'plane' ? 'arc' : 'surface');
 }
 
 /**
@@ -171,12 +193,48 @@ function legWeight(leg: Leg): number {
   return Math.sqrt(Math.max(leg.distanceKm, 1));
 }
 
+/** Further than this (degrees) and a path's end is not its stop. Far above float round-off. */
+const ANCHOR_EPS_DEG = 1e-9;
+
+/**
+ * A surface path that starts and ends on its stops (FV-44). A router snaps
+ * each waypoint to the nearest road, so a road can begin and end metres — up
+ * to a kilometre or two — from the stop dot; joining the stop to the road at
+ * both ends keeps the vehicle departing from and arriving exactly at the stop,
+ * and the drawn line touching the dot. A path that already ends on its stops
+ * (every great circle) is returned as is.
+ */
+export function anchorPath(path: LegPath, from: LngLat, to: LngLat): LegPath {
+  if (path.kind === 'arc') return path;
+  const first = path.points[0];
+  const last = path.points[path.points.length - 1];
+  const off = (a: LngLat, b: LngLat) =>
+    Math.abs(a[0] - b[0]) > ANCHOR_EPS_DEG || Math.abs(a[1] - b[1]) > ANCHOR_EPS_DEG;
+  if (!off(first, from) && !off(last, to)) return path;
+  return polylinePath([from, ...path.points, to], path.kind, path.approximate);
+}
+
+/**
+ * `paths[i]`, when given, is the geometry of `legs[i]` (FV-44): a road-routed
+ * car leg passes its `LegPath` so auto pacing times the driving distance and
+ * the vehicle follows the road. Omitted or short, a leg gets
+ * `defaultLegPath`, which for a flight is byte-identical to the pre-FV-44
+ * model. Manual pacing keeps its `sqrt(great-circle)` weights either way, so a
+ * route resolving never re-paces a manual trip.
+ */
 export function buildTimeline(
   stops: Stop[],
   legs: Leg[],
   options: TimelineOptions = DEFAULT_TIMELINE,
+  paths?: readonly LegPath[],
 ): Timeline {
-  const legPaths = legs.map((leg) => arcPoints(leg.from.coord, leg.to.coord));
+  const legPathObjs = legs.map((leg, i) => {
+    const given = paths?.[i];
+    return given ? anchorPath(given, leg.from.coord, leg.to.coord) : defaultLegPath(leg);
+  });
+  const legPaths = legPathObjs.map((p) => p.points);
+  const legKm = legPathObjs.map((p) => p.lengthKm);
+  const geometry = { legPaths, paths: legPathObjs, legKm };
   const pacing: Pacing = options.pacing ?? 'manual';
 
   if (legs.length === 0) {
@@ -188,7 +246,7 @@ export function buildTimeline(
       totalMs: only.length ? options.dwellMs : 0,
       legs,
       stops,
-      legPaths,
+      ...geometry,
       pacing,
       outroMs: 0,
     };
@@ -213,7 +271,7 @@ export function buildTimeline(
       segments.push({ ...seg, startMs: cursor });
       cursor += seg.durationMs;
     };
-    const flights = autoFlightDurations(legs);
+    const flights = autoFlightDurations(legs, legKm);
     push({ kind: 'dwell', legIndex: -1, stopIndex: 0, durationMs: options.dwellMs });
     legs.forEach((_leg, i) => {
       const holdMs = i > 0 ? hold : 0;
@@ -231,7 +289,7 @@ export function buildTimeline(
       stopIndex: legs.length,
       durationMs: options.dwellMs + hold + outroMs,
     });
-    return { segments, totalMs: cursor, legs, stops, legPaths, pacing, outroMs };
+    return { segments, totalMs: cursor, legs, stops, ...geometry, pacing, outroMs };
   }
 
   // Dwell at every stop, including the first and last.
@@ -263,7 +321,7 @@ export function buildTimeline(
     });
   });
 
-  return { segments, totalMs: cursor, legs, stops, legPaths, pacing, outroMs };
+  return { segments, totalMs: cursor, legs, stops, ...geometry, pacing, outroMs };
 }
 
 export interface FrameState {
@@ -273,6 +331,11 @@ export interface FrameState {
   segmentT: number;
   /** Where the vehicle is right now. */
   position: LngLat;
+  /**
+   * Fraction of the current leg's distance covered (FV-44):
+   * `position = timeline.paths[legIndex].pointAt(pathS)`. 1 at rest.
+   */
+  pathS: number;
   /** Heading in degrees; holds the arrival heading while dwelling. */
   heading: number;
   transport: Transport;
@@ -333,6 +396,37 @@ function sliceUpTo(path: LngLat[], t: number): LngLat[] {
   return head;
 }
 
+/**
+ * The first fraction `s` of `path`'s *distance* (FV-44), ending exactly on
+ * `path.pointAt(s)` — where the vehicle is — however unevenly the vertices
+ * are spaced. A road's vertices bunch at junctions and thin out on straights,
+ * so slicing by vertex index would run the line ahead of the car on one and
+ * behind it on the other.
+ */
+export function sliceByDistance(path: LegPath, s: number): LngLat[] {
+  if (s <= 0) return [];
+  if (s >= 1) return path.points;
+  const d = s * path.lengthKm;
+  const cum = path.cumKm;
+  let lo = 0;
+  let hi = cum.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid] <= d) lo = mid;
+    else hi = mid;
+  }
+  const head = path.points.slice(0, lo + 1);
+  if (d - cum[lo] > 1e-9) head.push(path.pointAt(s));
+  return head;
+}
+
+/** The travelled part of leg path `path` at eased fraction `t`. */
+function sliceLeg(path: LegPath, points: LngLat[], t: number): LngLat[] {
+  // A flight keeps the pre-FV-44 index slice: its samples are evenly spaced,
+  // so the two agree, and this keeps plane frames bit-identical.
+  return path.kind === 'arc' ? sliceUpTo(points, t) : sliceByDistance(path, t);
+}
+
 function findSegmentIndex(timeline: Timeline, timeMs: number): number {
   const segs = timeline.segments;
   // Linear scan: trip lengths are small (tens of segments) and this runs once
@@ -361,6 +455,19 @@ function arrivalAge(
   const prev = timeline.segments[index - 1];
   const dwelt = prev && prev.kind === 'dwell' ? prev.durationMs : 0;
   return dwelt + (timeMs - segment.startMs);
+}
+
+/**
+ * The eased fraction of its leg's *distance* the vehicle has covered at
+ * `segmentT` of travel segment `segment` — the `s` it sits at on
+ * `timeline.paths[legIndex]`. 0 through an auto-paced hold; dwells read 1.
+ * Exported so layers that draw along the path (the road line, the 3D vehicle)
+ * read the very number `sampleFrame` used.
+ */
+export function legProgress(timeline: Timeline, segment: Segment, segmentT: number): number {
+  if (segment.kind !== 'travel') return 1;
+  const ft = flightT(segment, segmentT);
+  return timeline.pacing === 'auto' ? autoEase(ft) : ease(ft);
 }
 
 export function sampleFrame(timeline: Timeline, timeMsRaw: number): FrameState | null {
@@ -392,6 +499,7 @@ export function sampleFrame(timeline: Timeline, timeMsRaw: number): FrameState |
       segment,
       segmentT,
       position: stop.coord,
+      pathS: 1,
       heading,
       transport: inboundLeg?.transport ?? TRANSPORTS[stop.mode],
       atRest: true,
@@ -408,23 +516,25 @@ export function sampleFrame(timeline: Timeline, timeMsRaw: number): FrameState |
 
   const leg = legs[segment.legIndex];
   const path = legPaths[segment.legIndex];
-  const ft = flightT(segment, segmentT);
-  const t = timeline.pacing === 'auto' ? autoEase(ft) : ease(ft);
-  const position = interpolate(leg.from.coord, leg.to.coord, t);
+  const legPath = timeline.paths[segment.legIndex];
+  const t = legProgress(timeline, segment, segmentT);
+  // Arc-length parameterised (FV-44): `t` is a fraction of the leg's distance,
+  // so the vehicle keeps the easing's speed profile along a road however its
+  // vertices are spaced. For a great circle `pointAt` is the same slerp as
+  // before, so flights are unchanged.
+  const position = legPath.pointAt(t);
 
   // Sample the heading slightly ahead so the icon leads the curve rather than
   // lagging it; clamp near the end so it settles on the arrival bearing.
   const lookahead = Math.min(1, t + 0.01);
-  const heading = bearing(
-    interpolate(leg.from.coord, leg.to.coord, Math.max(0, t - 0.01)),
-    interpolate(leg.from.coord, leg.to.coord, lookahead),
-  );
+  const heading = bearing(legPath.pointAt(Math.max(0, t - 0.01)), legPath.pointAt(lookahead));
 
   return {
     timeMs,
     segment,
     segmentT,
     position,
+    pathS: t,
     heading,
     transport: leg.transport,
     atRest: false,
@@ -432,7 +542,7 @@ export function sampleFrame(timeline: Timeline, timeMsRaw: number): FrameState |
     reachedStops: segment.legIndex + 1,
     travelled: [
       ...legPaths.slice(0, segment.legIndex),
-      sliceUpTo(path, t),
+      sliceLeg(legPath, path, t),
     ],
     ahead: legPaths.slice(segment.legIndex + 1),
     distanceKm:
