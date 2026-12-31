@@ -58,6 +58,11 @@ export interface Stop {
   /** Stable client-side id (not the OSM id — a place can be visited twice). */
   id: string;
   name: string;
+  /**
+   * The user's short label for distant views (FV-47). Absent means "derive it
+   * from `name`" (`derivedShortName`, `src/map/labelText.ts`).
+   */
+  shortName?: string;
   context: string;
   countryCode?: string;
   coord: LngLat;
@@ -65,6 +70,25 @@ export interface Stop {
   date?: string;
   /** How the traveller arrived at this stop. Ignored on the first stop. */
   mode: TransportMode;
+}
+
+/**
+ * The patch an inline stop edit (name + short name, FV-47) commits, or `null`
+ * when nothing changed. A blank name keeps the old one; a blank short name
+ * clears the override (`undefined` deletes the field), so the label goes back
+ * to the derived short name. Both fields land in one patch: one undo step.
+ */
+export function stopEditPatch(
+  stop: Pick<Stop, 'name' | 'shortName'>,
+  name: string,
+  short: string,
+): Partial<Stop> | null {
+  const patch: Partial<Stop> = {};
+  const n = name.trim();
+  if (n && n !== stop.name) patch.name = n;
+  const s = short.trim() || undefined;
+  if (s !== (stop.shortName || undefined)) patch.shortName = s;
+  return Object.keys(patch).length ? patch : null;
 }
 
 export interface Leg {
