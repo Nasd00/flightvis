@@ -223,8 +223,12 @@ export class Player {
       },
       // Region boundary highlights (FV-46) precompute their crossings per
       // timeline and look up the active one by position.
-      regions: { timeline, timeMs: frame.timeMs },
+      regions: { timeline, timeMs: frame.timeMs, legPaths: timeline.paths },
       labels: this.labelClock(timeline, timeMs),
+      // FV-44: what each leg is drawn and travelled along, and how far along
+      // the current one the vehicle is, by distance.
+      paths: timeline.paths,
+      pathS: frame.pathS,
     });
 
     const pose = computeCamera(timeline, frame, this.camera, this.overview);
@@ -311,6 +315,7 @@ export class Player {
         activeIndex: -1,
       },
       vehicle: { coord: null, bearing: 0, transport: null },
+      paths: timeline.paths,
     });
     if (this.overview) {
       this.map.easeTo({

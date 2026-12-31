@@ -16,9 +16,9 @@
  *     `VEHICLE_TILT_FACTOR` and capped so it reads as a slight tilt.
  *   - **What.** A plane is an original low-poly mesh built in code below (no
  *     asset, no licence). Ground modes are their existing FV-13 artwork on a
- *     textured card, oriented and tilted the same way. Every leg is an arc in
- *     `arc3d.ts` whatever its mode, so every vehicle rides its arc: a car on the
- *     ground under a bowed route would be the very gap this issue closes.
+ *     textured card, oriented and tilted the same way. Every vehicle rides
+ *     its leg's drawn line: a bowed arc for a flight, the ground for a
+ *     `surface` leg (FV-44, below).
  *   - **How big.** The mesh is `VEHICLE_MODEL_LENGTH` of FV-13's sprite box,
  *     which is a fraction of output height (CLAUDE.md invariant 4). The box is
  *     converted to metres with the globe's scale at the camera centre, so the
@@ -29,6 +29,12 @@
  *     over `VEHICLE_FADE_OUT_MS`; the next leg's vehicle is invisible for its
  *     first `VEHICLE_FADE_IN_DELAY` of flight time, then fades in over a further
  *     `VEHICLE_FADE_IN`.
+ *
+ * **On the road (FV-44).** On a leg whose `LegPath` is `kind: 'surface'` — a
+ * routed drive — the vehicle sits on the path itself, on the ground, at the
+ * timeline's distance fraction (`pathS`), nose along the road's local
+ * direction (`roadHeadingAt`), level. The arc layer reveals that leg's line to
+ * the same `s`, so the line ends under the car. Flights are untouched.
  *
  * Occlusion is MapLibre's own: the globe writes depth and this layer tests
  * against it, so a vehicle past the horizon is hidden by the planet, partly at
@@ -47,7 +53,8 @@ import type {
   CustomRenderMethodInput,
   Map as MLMap,
 } from 'maplibre-gl';
-import type { LngLat } from '../../geo/greatCircle';
+import { bearing, type LngLat } from '../../geo/greatCircle';
+import type { LegPath } from '../../geo/legPath';
 import type { Transport, TransportMode } from '../../trip';
 import type { MapLayer } from '../layerManager';
 import {
@@ -55,6 +62,7 @@ import {
   PROJECT_3D_GLSL,
   apexMeters,
   headProgress,
+  isSurfaceLeg,
   legSamples,
   mercator,
   setProjectionUniforms,
@@ -77,6 +85,12 @@ export const VEHICLE_FADE_IN = 0.08;
 export const VEHICLE_TILT_FACTOR = 0.6;
 /** ...capped at this many degrees either way. */
 export const VEHICLE_TILT_MAX_DEG = 12;
+/**
+ * On a road, the nose points from `s − span` to `s + span` along the path
+ * (fractions of its distance): the same look-around the timeline's heading
+ * uses, so a car follows the road's course without twitching at every vertex.
+ */
+export const ROAD_HEADING_SPAN = 0.01;
 /** Nose-to-tail of the mesh as a fraction of FV-13's sprite box (the airliner fills 0.85 of it). */
 export const VEHICLE_MODEL_LENGTH = 0.85;
 /** The model's lowest point stays at least this fraction of its length above the ground. */
@@ -124,6 +138,10 @@ export interface Vehicle3DPayload {
   segmentT: number;
   /** `FrameState.arrivalAgeMs`; omitted, a dwell's own elapsed time stands in. */
   arrivalAgeMs?: number | null;
+  /** FV-44: each leg's `LegPath`; a `surface` one is driven along on the ground. */
+  paths?: ReadonlyArray<LegPath>;
+  /** FV-44: `FrameState.pathS`, the distance fraction along the current leg. */
+  pathS?: number;
 }
 
 export const NO_VEHICLE_3D: Vehicle3DPayload = {
@@ -237,7 +255,10 @@ export function vehicleDraws(p: Vehicle3DPayload): VehicleDraw[] {
       const ft = seg ? flightFraction(seg, p.segmentT) : 1;
       const alpha = seg ? fadeInAlpha(ft) : 1;
       if (alpha > 0) {
-        const s = headProgress(stops[leg].coord, stops[leg + 1].coord, p.coord);
+        const s =
+          isSurfaceLeg(p.paths, leg) && p.pathS !== undefined
+            ? clamp01(p.pathS)
+            : headProgress(stops[leg].coord, stops[leg + 1].coord, p.coord);
         const turn = leg > 0 ? turnWeight(ft) : 1;
         out.push(turn < 1 ? { leg, s, alpha, mode: p.transport.mode, turn } : { leg, s, alpha, mode: p.transport.mode });
       }
@@ -388,15 +409,56 @@ export function blendHeading(from: Vec3, to: Vec3, radial: Vec3, w: number): Vec
  * Position and orientation of a vehicle at `s` along `arc`. With `turn`, the
  * heading is blended from `turn.from`'s arrival heading (FV-41).
  */
-export function poseAt(arc: LegArc, s: number, turn?: { from: LegArc; w: number }): Pose {
+export function poseAt(arc: LegArc, s: number, turn?: { from: LegArc | Vec3; w: number }): Pose {
   const anchor = arcPointAt(arc, s);
   const radial = norm(anchor);
   // Great-circle heading: the tangent of the circle through A and B, here.
   let horizontal = arcHeading(arc, radial);
   if (turn && turn.w < 1) {
-    horizontal = blendHeading(arcHeading(turn.from, turn.from.b), horizontal, radial, turn.w);
+    horizontal = blendHeading(arrivalHeadingOf(turn.from), horizontal, radial, turn.w);
   }
-  const pitch = shownPitch(arc.km, s);
+  return orient(anchor, radial, horizontal, shownPitch(arc.km, s));
+}
+
+/** The touchdown heading of an inbound leg: an arc's great-circle tangent at its end, or a road heading as given. */
+function arrivalHeadingOf(from: LegArc | Vec3): Vec3 {
+  return Array.isArray(from) ? from : arcHeading(from, from.b);
+}
+
+/** Horizontal unit vector of compass bearing `deg` at `lng, lat`. */
+export function headingVector(lng: number, lat: number, deg: number): Vec3 {
+  const { east, north } = enuFrame(lng, lat);
+  const b = deg * D2R;
+  return norm(add(scale(north, Math.cos(b)), scale(east, Math.sin(b))));
+}
+
+/** FV-44: the road's direction of travel at `s`, horizontal and unit, at the vehicle's point. */
+export function roadHeadingAt(path: LegPath, s: number): Vec3 {
+  const x = clamp01(s);
+  const [lng, lat] = path.pointAt(x);
+  const a = path.pointAt(Math.max(0, x - ROAD_HEADING_SPAN));
+  const b = path.pointAt(Math.min(1, x + ROAD_HEADING_SPAN));
+  if (a[0] === b[0] && a[1] === b[1]) return enuFrame(lng, lat).north;
+  return headingVector(lng, lat, bearing(a, b));
+}
+
+/**
+ * FV-44: a vehicle on the ground at `s` along `path`, level, nose along the
+ * road. With `turn`, the heading is blended from the inbound leg's arrival
+ * heading exactly as `poseAt` does it (FV-41).
+ */
+export function roadPoseAt(path: LegPath, s: number, turn?: { from: LegArc | Vec3; w: number }): Pose {
+  const [lng, lat] = path.pointAt(clamp01(s));
+  const anchor = toEcef(lng, lat, 0);
+  const radial = norm(anchor);
+  let horizontal = roadHeadingAt(path, s);
+  if (turn && turn.w < 1) {
+    horizontal = blendHeading(arrivalHeadingOf(turn.from), horizontal, radial, turn.w);
+  }
+  return orient(anchor, radial, horizontal, 0);
+}
+
+function orient(anchor: Vec3, radial: Vec3, horizontal: Vec3, pitch: number): Pose {
   const c = Math.cos(pitch);
   const sn = Math.sin(pitch);
   const forward = add(scale(horizontal, c), scale(radial, sn));
@@ -802,7 +864,7 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
   setTheme(_theme: RouteTheme): void {}
 
   samePayload(prev: Vehicle3DPayload, next: Vehicle3DPayload): boolean {
-    return prev.stops === next.stops && sameDraws(vehicleDraws(prev), vehicleDraws(next));
+    return prev.stops === next.stops && prev.paths === next.paths && sameDraws(vehicleDraws(prev), vehicleDraws(next));
   }
 
   update(payload: Vehicle3DPayload): void {
@@ -863,6 +925,26 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
       this.arcs.set(key, arc);
     }
     return arc;
+  }
+
+  /** The road of leg `leg`, when it is driven on the ground (FV-44). */
+  private roadFor(leg: number): LegPath | null {
+    return isSurfaceLeg(this.payload.paths, leg) ? this.payload.paths![leg] : null;
+  }
+
+  /** Where leg `leg` ends, facing which way: the FV-41 turn starts from here. */
+  private arrivalFor(leg: number): LegArc | Vec3 | null {
+    const road = this.roadFor(leg);
+    return road ? roadHeadingAt(road, 1) : this.arcFor(leg);
+  }
+
+  private poseFor(d: VehicleDraw): Pose | null {
+    const from = d.turn !== undefined ? this.arrivalFor(d.leg - 1) : null;
+    const turn = from && d.turn !== undefined ? { from, w: d.turn } : undefined;
+    const road = this.roadFor(d.leg);
+    if (road) return roadPoseAt(road, d.s, turn);
+    const arc = this.arcFor(d.leg);
+    return arc ? poseAt(arc, d.s, turn) : null;
   }
 
   /** The sprite box in metres for this camera: `VEHICLE_SIZE` of the viewport, as FV-13 sizes it. */
@@ -1009,10 +1091,8 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     gl.disable(gl.CULL_FACE);
 
     for (const d of this.draws) {
-      const arc = this.arcFor(d.leg);
-      if (!arc) continue;
-      const from = d.turn !== undefined ? this.arcFor(d.leg - 1) : null;
-      const pose = poseAt(arc, d.s, from && d.turn !== undefined ? { from, w: d.turn } : undefined);
+      const pose = this.poseFor(d);
+      if (!pose) continue;
       if (d.mode === 'plane') {
         const n = meshVertices(this.mesh, pose, box * VEHICLE_MODEL_LENGTH, this.meshOut, this.shadowOut);
         const { program, loc } = this.program(gpu, 'mesh', options.shaderData);

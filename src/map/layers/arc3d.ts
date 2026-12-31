@@ -30,6 +30,16 @@
  *     `install()` adds it back (`onAdd` again); a lost WebGL context drops every
  *     handle, and the next `render` rebuilds from the CPU-side arrays.
  *
+ * **Surface legs (FV-44).** A leg whose `LegPath` is `kind: 'surface'` — a
+ * road-routed drive, or a train/boat/walk great circle — is drawn in this same
+ * pass, flat on the ground along its path's own vertices, with `s` the
+ * vertex's fraction of the path's *distance* (`cumKm / lengthKm`). Its
+ * progress is the timeline's distance fraction (`headS`), not the
+ * vehicle-to-origin ratio, which a winding road does not preserve. Drawing it
+ * here rather than in a draped line layer keeps its order and its occlusion
+ * behind the globe exactly as a flight's. Flights (`kind: 'arc'`, or no path
+ * at all) take the unchanged pre-FV-44 code path.
+ *
  * The pure half (heights, geometry, which legs draw how far) is exported and
  * tested in node; nothing in it imports a MapLibre value.
  */
@@ -40,6 +50,7 @@ import type {
   Map as MLMap,
 } from 'maplibre-gl';
 import { arcPoints, distanceKm, type LngLat } from '../../geo/greatCircle';
+import type { LegPath } from '../../geo/legPath';
 import type { MapLayer } from '../layerManager';
 import {
   AHEAD_WIDTH_RATIO,
@@ -185,10 +196,38 @@ export function legSamples(
   };
 }
 
-export function buildArcGeometry(legs: ReadonlyArray<readonly [LngLat, LngLat]>): ArcGeometry {
+/**
+ * The centreline samples of a surface leg (FV-44): the path's own vertices on
+ * the ground, `s` each vertex's fraction of the distance, so the fragment
+ * shader's `s <= progress` reveals the line exactly as far as the vehicle has
+ * driven.
+ */
+export function surfaceSamples(
+  path: LegPath,
+): { km: number; samples: Array<readonly [number, number, number, number]> } {
+  const km = path.lengthKm;
+  const last = path.points.length - 1;
+  return {
+    km,
+    samples: path.points.map((p, i) => {
+      const s = km > 0 ? path.cumKm[i] / km : last > 0 ? i / last : 1;
+      return [p[0], p[1], 0, i === last ? 1 : s] as const;
+    }),
+  };
+}
+
+/** True when leg `i` is drawn on the ground along its path rather than as a bowed arc. */
+export function isSurfaceLeg(paths: ReadonlyArray<LegPath> | undefined, i: number): boolean {
+  return paths?.[i]?.kind === 'surface';
+}
+
+export function buildArcGeometry(
+  legs: ReadonlyArray<readonly [LngLat, LngLat]>,
+  paths?: ReadonlyArray<LegPath>,
+): ArcGeometry {
   const ranges: ArcGeometry['ranges'] = [];
-  const perLeg = legs.map(([a, b]) => {
-    const { km, samples } = legSamples(a, b);
+  const perLeg = legs.map(([a, b], i) => {
+    const { km, samples } = isSurfaceLeg(paths, i) ? surfaceSamples(paths![i]) : legSamples(a, b);
     return {
       km,
       samples: samples.map(([lng, lat, h, s]) => {
@@ -227,6 +266,13 @@ export interface ArcPayload {
   complete: number;
   /** Vehicle position on leg `complete` while in flight; `null` at rest. */
   head: LngLat | null;
+  /**
+   * FV-44: each leg's `LegPath`. A `surface` path is drawn flat along its own
+   * vertices; absent, every leg is a great-circle arc as before.
+   */
+  paths?: ReadonlyArray<LegPath>;
+  /** FV-44: the timeline's distance fraction along leg `complete` (`FrameState.pathS`). */
+  headS?: number;
 }
 
 export const NO_ARCS: ArcPayload = { stops: [], legCount: 0, complete: 0, head: null };
@@ -241,13 +287,29 @@ export function arcPayloadFrom(
   legCount: number,
   stops: ReadonlyArray<{ coord: LngLat }>,
   vehicle: LngLat | null,
+  paths?: ReadonlyArray<LegPath>,
+  headS?: number,
 ): ArcPayload {
   const legs = Math.max(0, Math.min(legCount, stops.length - 1));
   if (legs === 0) return NO_ARCS;
   const complete = vehicle
     ? Math.max(0, travelled.length - 1)
     : Math.min(legs, travelled.length);
-  return { stops, legCount: legs, complete: Math.min(complete, legs), head: vehicle };
+  const out: ArcPayload = { stops, legCount: legs, complete: Math.min(complete, legs), head: vehicle };
+  if (paths) out.paths = paths;
+  if (headS !== undefined) out.headS = headS;
+  return out;
+}
+
+/**
+ * How far along leg `leg` the drawn line reaches when the vehicle is at
+ * `head`. A flight keeps the great-circle ratio (`headProgress`), so its
+ * frames are bit-identical to pre-FV-44; a surface leg reads the timeline's
+ * own distance fraction.
+ */
+export function legHeadProgress(p: ArcPayload, leg: number, head: LngLat): number {
+  if (isSurfaceLeg(p.paths, leg) && p.headS !== undefined) return Math.min(1, Math.max(0, p.headS));
+  return headProgress(p.stops[leg].coord, p.stops[leg + 1].coord, head);
 }
 
 /** Fraction of leg `from → to` flown when the vehicle is at `head`. */
@@ -274,9 +336,7 @@ export function arcDraws(p: ArcPayload, showAhead: boolean): ArcDraw[] {
   }
   for (let i = 0; i < p.complete; i++) out.push({ leg: i, progress: 1, style: 'flown' });
   if (inFlight && p.head) {
-    const from = p.stops[p.complete].coord;
-    const to = p.stops[p.complete + 1].coord;
-    out.push({ leg: p.complete, progress: headProgress(from, to, p.head), style: 'flown' });
+    out.push({ leg: p.complete, progress: legHeadProgress(p, p.complete, p.head), style: 'flown' });
   }
   return out;
 }
@@ -319,9 +379,20 @@ function rgba(css: string): [number, number, number, number] {
   return c;
 }
 
+/**
+ * Geometry identity. A flight is fixed by its endpoints; a surface leg by its
+ * path too, so a road arriving for a pending leg rebuilds the strip. A
+ * plane-only trip's key is the pre-FV-44 one.
+ */
 function legsKey(p: ArcPayload): string {
   let key = '';
   for (let i = 0; i <= p.legCount; i++) key += `${p.stops[i].coord[0]},${p.stops[i].coord[1]};`;
+  for (let i = 0; i < p.legCount; i++) {
+    if (!isSurfaceLeg(p.paths, i)) continue;
+    const path = p.paths![i];
+    const mid = path.points[path.points.length >> 1];
+    key += `|${i}:${path.points.length}:${path.lengthKm}:${mid[0]},${mid[1]}`;
+  }
   return key;
 }
 
@@ -555,7 +626,9 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
       prev.stops === next.stops &&
       prev.legCount === next.legCount &&
       prev.complete === next.complete &&
-      samePoint(prev.head, next.head)
+      samePoint(prev.head, next.head) &&
+      prev.paths === next.paths &&
+      prev.headS === next.headS
     );
   }
 
@@ -571,7 +644,7 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
         for (let i = 0; i < payload.legCount; i++) {
           legs.push([payload.stops[i].coord, payload.stops[i + 1].coord]);
         }
-        this.geometry = buildArcGeometry(legs);
+        this.geometry = buildArcGeometry(legs, payload.paths);
         this.geometryKey = key;
       }
     }

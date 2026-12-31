@@ -62,6 +62,7 @@ import {
 import { labelRevealAt, labelRevealStartMs, type PlacementClock, type RevealSegment, type VehicleSample } from '../labelPlacement';
 import type { CameraPose } from '../labelPlacement';
 import type { FrameState } from '../../anim/timeline';
+import type { LegPath } from '../../geo/legPath';
 import type { RouteTheme } from './theme';
 
 export type { RouteTheme } from './theme';
@@ -107,6 +108,13 @@ export interface SceneState {
    * Omitted by anything that is not a point on the timeline.
    */
   labels?: SceneLabelClock;
+  /**
+   * FV-44: each leg's `LegPath` (`Timeline.paths`). Surface legs — routed
+   * drives — are drawn and driven along it; omitted, every leg is a flight arc.
+   */
+  paths?: readonly LegPath[];
+  /** FV-44: `FrameState.pathS`, distance fraction along the current leg. */
+  pathS?: number;
 }
 
 /** What the player hands over for label placement: plain timeline access. */
@@ -190,6 +198,8 @@ export class RouteLayers {
           scene.route.legCount,
           scene.stops.stops,
           scene.vehicle.coord,
+          scene.paths,
+          scene.pathS,
         ),
       );
     }
@@ -206,6 +216,8 @@ export class RouteLayers {
       segment: scene.ring?.segment ?? null,
       segmentT: scene.ring?.segmentT ?? 0,
       arrivalAgeMs: scene.ring?.arrivalAgeMs,
+      paths: scene.paths,
+      pathS: scene.pathS,
     };
     // The pill fade keys on the same arrival age as the ring. Copied here so
     // the player stays untouched; the layer compares what it would draw, so
@@ -220,7 +232,7 @@ export class RouteLayers {
       ...scene.stops,
       visibleCount: reveal.visibleCount,
       arrivalAgeMs: reveal.ageMs,
-      clock: scene.labels ? this.placementClock(scene.labels, scene.stops.stops, segments) : undefined,
+      clock: scene.labels ? this.placementClock(scene.labels, scene.stops.stops, segments, scene.paths) : undefined,
     });
     if (this.vehicle) this.manager.update(this.vehicle, scene.vehicle);
     if (this.vehicle3d) this.manager.update(this.vehicle3d, vehicle);
@@ -231,6 +243,7 @@ export class RouteLayers {
     clock: SceneLabelClock,
     stops: StopPayload['stops'],
     segments: readonly RevealSegment[] | undefined,
+    paths: readonly LegPath[] | undefined,
   ): PlacementClock {
     return {
       timeMs: clock.timeMs,
@@ -256,6 +269,8 @@ export class RouteLayers {
             segment: f.segment,
             segmentT: f.segmentT,
             arrivalAgeMs: f.arrivalAgeMs,
+            paths,
+            pathS: f.pathS,
           }),
         };
       },
@@ -287,6 +302,12 @@ export class RouteLayers {
   private departingVehicle(v: Vehicle3DPayload): VehicleSample | null {
     for (const d of vehicleDraws(v)) {
       if (d.s >= 1) continue;
+      const road = v.paths?.[d.leg];
+      if (road?.kind === 'surface') {
+        // FV-44: a drive is on the ground, on its road.
+        const [lng, lat] = road.pointAt(d.s);
+        return { lng, lat, altM: 0, weight: d.alpha };
+      }
       const a = v.stops[d.leg]?.coord;
       const b = v.stops[d.leg + 1]?.coord;
       if (!a || !b) continue;

@@ -25,11 +25,15 @@ import {
   arcPayloadFrom,
   buildArcGeometry,
   headProgress,
+  isSurfaceLeg,
+  legHeadProgress,
   mercator,
+  surfaceSamples,
   mercatorUnitsPerMetre,
   parseColor,
 } from './arc3d';
 import { zoomWidthScale } from './route';
+import { greatCirclePath, polylinePath } from '../../geo/legPath';
 
 const stop = (id: string, coord: LngLat): Stop => ({
   id,
@@ -206,4 +210,67 @@ test('projectArc3D feeds the mercator matrix mercator units and the globe metres
   assert.match(PROJECT_3D_GLSL, /u_projection_fallback_matrix \* vec4\(p, elev \* arcMercPerMetre\(p\.y\), 1\.0\)/);
   assert.match(PROJECT_3D_GLSL, /#else\s+return u_projection_matrix \* vec4\(p, elev \* arcMercPerMetre\(p\.y\), 1\.0\)/);
   assert.match(PROJECT_3D_GLSL, /mix\(flatPos, globePos, u_projection_transition\)/);
+});
+
+/* ───────────── FV-44: surface legs drawn along their road ───────────── */
+
+const carStop = (id: string, coord: LngLat): Stop => ({ ...stop(id, coord), mode: 'car' });
+
+test('FV-44: a surface leg is a flat strip along its own vertices, s by distance', () => {
+  const road = polylinePath([[0, 0], [0.01, 0], [0.02, 0], [1, 0]], 'surface');
+  const { km, samples } = surfaceSamples(road);
+  assert.equal(km, road.lengthKm);
+  assert.equal(samples.length, 4);
+  for (const [, , h] of samples) assert.equal(h, 0);
+  assert.deepEqual(samples.map((x) => x[3]), [0, road.cumKm[1] / km, road.cumKm[2] / km, 1]);
+  assert.ok(Math.abs(samples[2][3] - 0.02) < 1e-6, 'by distance, not by vertex index (which would say 2/3)');
+
+  const legs: Array<[LngLat, LngLat]> = [[[0, 0], [1, 0]], [[1, 0], [5, 5]]];
+  const plane = greatCirclePath([1, 0], [5, 5], 'arc');
+  const mixed = buildArcGeometry(legs, [road, plane]);
+  const planeOnly = buildArcGeometry([legs[1]]);
+  // Road strip: two vertices per road vertex, all at elevation 0.
+  assert.equal(mixed.ranges[0].count, 8);
+  for (let v = 0; v < 8; v++) assert.equal(mixed.data[v * STRIDE + 2], 0);
+  // The flight's strip is byte-identical to the pre-FV-44 one.
+  const r = mixed.ranges[1];
+  assert.deepEqual(
+    mixed.data.slice(r.first * STRIDE, (r.first + r.count) * STRIDE),
+    planeOnly.data.slice(0, planeOnly.ranges[0].count * STRIDE),
+  );
+  assert.equal(r.km, planeOnly.ranges[0].km);
+});
+
+test('FV-44: a road line is revealed to the timeline\'s distance fraction, a flight as before', () => {
+  const stops = [carStop('A', [10, 0]), carStop('B', [11, 0]), stop('C', [20, 10])];
+  const road = polylinePath([[10, 0], [10, 0.4], [11, 0.4], [11, 0]], 'surface');
+  const legs = buildLegs(stops);
+  const paths = [road, greatCirclePath(stops[1].coord, stops[2].coord, 'arc')];
+  for (const pacing of ['auto', 'manual'] as const) {
+    const timeline = buildTimeline(stops, legs, { totalMs: 20_000, dwellMs: 500, pacing }, paths);
+    for (const seg of timeline.segments.filter((s) => s.kind === 'travel')) {
+      for (const u of [0.1, 0.5, 0.9]) {
+        const f = sampleFrame(timeline, seg.startMs + u * seg.durationMs)!;
+        const p = arcPayloadFrom(f.travelled, legs.length, stops, f.position, timeline.paths, f.pathS);
+        const head = arcDraws(p, false).at(-1)!;
+        assert.equal(head.leg, seg.legIndex);
+        if (isSurfaceLeg(timeline.paths, seg.legIndex)) {
+          assert.equal(head.progress, f.pathS);
+          // The great-circle ratio would be wrong on a road that doubles back.
+          assert.notEqual(head.progress, headProgress(stops[0].coord, stops[1].coord, f.position));
+        } else {
+          assert.equal(head.progress, headProgress(stops[1].coord, stops[2].coord, f.position));
+          assert.equal(legHeadProgress(p, seg.legIndex, f.position), head.progress);
+        }
+      }
+    }
+  }
+});
+
+test('FV-44: without paths, every leg is an arc as before', () => {
+  assert.equal(isSurfaceLeg(undefined, 0), false);
+  const stops = [stop('A', [0, 0]), stop('B', [10, 0])];
+  const p = arcPayloadFrom([[]], 1, stops, [5, 0]);
+  assert.equal('paths' in p, false);
+  assert.equal(arcDraws(p, false)[0].progress, headProgress([0, 0], [10, 0], [5, 0]));
 });
