@@ -98,6 +98,7 @@ on every keyless basemap layer, 10 of 10 were bit-identical. Every raster layer
 | Place name | Bold 700, white, 1 px dark shadow at 35%, 0.046 of height (FV-30) | FV-12 |
 | Country title | Medium 500, ~2× place-name size, flag at cap height | FV-25 |
 | Distance readout | Medium 500, 100% white (FV-30), unit suffix at 45% of numeral size | FV-11 |
+| Trip statistics | Medium 500 numerals over Semibold 600 tracked caps labels, white (§4 "Closing screen") | FV-35 |
 | Panel / editor | Existing `styles.css` scale | FV-14, FV-19 |
 
 **All overlay sizes are expressed as a fraction of output height, not pixels.**
@@ -439,6 +440,32 @@ values below are in reference-frame zoom (800 px short side, before FV-15's
 | In-flight target | Aircraft + lead (departure lead → lead along the leg, weight `sin²(πu)` → arrival lead, `smootherstep(u)`), then pulled toward the leg anchor by `0.5 · sin⁴(πu)` (`FRAME_HOLD`) | Lets go of the aircraft only as fast as the zoom widens; the aircraft drifts across a frame holding the leg |
 | Damping | Target sampled every **5 ms**; each axis of the unit vector filtered by a critically damped (two-stage) lag of **τ = 80 ms** forward, then backward; Catmull-Rom between samples | Zero-phase: anticipation before departure and follow-through after arrival of the same size (σ ≈ 160 ms), no overshoot, C² and smoother. Computed once per timeline and cached — no frame-to-frame state, so scrub-to-*t* equals play-to-*t* |
 | Frame span | `800 × 2π·6371 km·cos(lat) / (512 · 2^z)` | Converts the frame fractions above to km |
+
+### Closing screen (FV-35)
+
+Product-owner direction, 2026-12-30 (reverses the earlier "no outro" decision).
+At the end the camera pulls back to the trip's centre of gravity and slows to
+a stop while the trip's totals appear. Reference: the last 2.5 s of
+`multidevsample.mp4` (`9 PLACES · 14 FLIGHTS · 1 COUNTRY · 5 540 KM`).
+
+| Value | Setting | Why |
+|---|---|---|
+| Closing window | **`OUTRO_MS = 2800`** (`timeline.ts`), appended to the final dwell. Auto: added to the total (`intro + Σ(T + hold) + dwell + hold + OUTRO_MS`). Manual: `totalMs` unchanged, taken from the travel budget. `TimelineOptions.outroMs` (default 0 = pre-FV-35 bytes); the app passes it via `DEFAULT_TIMELINE`. `Timeline.outroMs` records it | Long enough to pull back, reveal and hold ~1.5 s, as the reference holds ~2 s |
+| Closing anchor | Visit-weighted centroid of all stop entries, slerped **`OUTRO_HOME_PULL = 0.4`** toward the most-visited place (ties: first visited); the centroid alone when nothing is revisited. If even the max zoom-out cannot frame every stop at 16:9, the anchor may step 0.25 / 0.5 / 0.75 toward a visited place when that frames more places (`closingAnchor`) | "Toward, but not completely" onto the favourite; "capture as much as you can" |
+| Fitting window | Stops fitted inside `x ∈ [0.11, 0.89]·W`, `y ∈ [0.15·H, statsBandTop − 0.05·H]` (`OUTRO_FRAME`), anchor at the window's centre (the camera centre is offset screen-down by the lift), measured on the globe's orthographic projection | Keeps every place and its pill above the statistics |
+| Closing zoom | Tightest that fits the window, clamped to **`[OUTRO_MAX_ZOOM_OUT = 2.0, last stop's zoom]`** (reference-frame zoom) | 2.0 ≈ a whole hemisphere (globe ~1.05× the short side at 40°); never zooms in at the end |
+| Motion | `outroEase(t) = smootherstep(1 − (1 − t)²)` over the final dwell, for centre, zoom and pitch (→ 0, top-down). Centre: a keyframe on the FV-32 camera path, through the same damper. Bearing untouched | Zero velocity and acceleration at both ends (C² join with the last flight, still on the last frame), but front-loaded: peak speed at t ≈ 0.29 then a long deceleration under the reveal. Not in overview or orbit mode, nor with `endingZoomOut` off |
+| Distance readout | At the final stop its window is the final dwell **minus** `outroMs` | Gone before the statistics take the lower third |
+| Reveal | Starts **2300 ms** before the end (never before the ordinary final dwell is over). Per column: fade **500 ms** ease-out, rise **0.012** H (ease-out cubic), count-up over **700 ms** (ease-out cubic, ceil), stagger **90 ms** left to right | Reference fades and counts up together in ~0.5 s; fully shown ~1.6 s before the end |
+| Columns | places (unique; stops < **0.5 km** apart are one place) · transport · countries (unique ISO codes; omitted when none) · distance (km, or mi per `distanceUnit`) | |
+| Labels | `PLACE(S)`, `FLIGHT(S)`, `TRAIN RIDE(S)`, `DRIVE(S)`, `BOAT TRIP(S)`, `WALK(S)`, `COUNTRY / COUNTRIES`, `KM` / `MI`; singular only for exactly 1 | |
+| Transport stack | One row per mode used, largest at the bottom (ties: plane, train, car, boat, walk), rows above at **0.6×** size; first stacked baseline **1.1** em above the bottom row's, then **0.8** em apart (bottom-row numeral ems) | Owner: stacked upward, largest at the bottom, zero modes hidden |
+| Type, wide (aspect ≥ 1) | One row. Numeral Medium 500, **0.10** H, tabular, −0.02 em, baseline **0.78** H; label Semibold 600, **0.024** H, +0.16 em, baseline 0.42 numeral-em below; column centres **0.23 W** apart; white, shadow `rgba(0,0,0,.4)` blur 0.25 em | Reference: numeral cap 88/1080 (≈ 0.11), label ≈ 0.026, baselines 0.78 / 0.82, pitch 0.23 W |
+| Type, tall (aspect < 1) | Two rows of two (places, transport / countries, distance): numeral **0.062** H, label **0.016** H, lower baseline **0.84** H, rows **0.115** H apart, centres **0.46 W** apart. Either layout shrinks uniformly if a column would exceed 0.9 of its slot | Four columns do not fit 9:16 or 4:5 at a legible size |
+
+Known limits: a world trip clamps and drops its outliers out of frame; in 9:16
+a long place name's pill can cross the frame edge (pills are sized to height).
+`prefers-reduced-motion` does not yet reach the HUD (same gap as FV-29).
 
 ### Output framing (FV-15)
 

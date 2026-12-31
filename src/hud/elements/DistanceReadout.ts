@@ -66,7 +66,13 @@ export interface DistanceReadoutState {
 export function readoutWindowMs(state: HudFrameState, stopIndex: number): number {
   const segments = state.timeline?.segments ?? [];
   const dwell = segments.find((s) => s.kind === 'dwell' && s.stopIndex === stopIndex);
-  if (dwell) return dwell.durationMs;
+  // The final dwell carries the closing screen (FV-35) after its ordinary
+  // dwell; the readout keeps to the ordinary part and is gone before the trip
+  // statistics take the lower third.
+  if (dwell) {
+    const closing = dwell === segments[segments.length - 1] ? (state.timeline?.outroMs ?? 0) : 0;
+    return dwell.durationMs - closing;
+  }
   const next = segments.find((s) => s.kind === 'travel' && s.stopIndex === stopIndex);
   return next ? Math.min(AUTO_HOLD_MS, next.durationMs * AUTO_HOLD_FRACTION) : 0;
 }

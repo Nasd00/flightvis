@@ -57,11 +57,27 @@ export interface TimelineOptions {
    * on. Defaults to `ARRIVAL_HOLD_MS`. Manual pacing ignores it.
    */
   arrivalHoldMs?: number;
+  /**
+   * Extra length of the final dwell, for the closing pull-back and the trip
+   * statistics (FV-35). Both pacing modes: auto adds it to the total; manual
+   * keeps `totalMs` and takes it from the travel budget. Defaults to 0, which
+   * is byte-identical to the pre-FV-35 model; the app passes `OUTRO_MS` via
+   * `DEFAULT_TIMELINE`. Ignored for a trip with no legs.
+   */
+  outroMs?: number;
 }
+
+/**
+ * Closing window appended to the final dwell (FV-35): long enough for the
+ * camera to pull back and slow to a stop while the trip statistics fade in
+ * and then hold. `docs/SPEC.md` §4 "Closing screen (FV-35)".
+ */
+export const OUTRO_MS = 2800;
 
 export const DEFAULT_TIMELINE: TimelineOptions = {
   totalMs: 30_000,
   dwellMs: 900,
+  outroMs: OUTRO_MS,
 };
 
 export interface Timeline {
@@ -72,6 +88,12 @@ export interface Timeline {
   /** Precomputed polyline per leg, reused every frame. */
   legPaths: LngLat[][];
   pacing: Pacing;
+  /**
+   * ms of the final dwell that belong to the closing screen (FV-35); 0 when
+   * there is none. The final dwell's first `durationMs - outroMs` is the
+   * ordinary arrival dwell.
+   */
+  outroMs: number;
 }
 
 /** Shortest and longest flight in auto pacing, in ms. `docs/SPEC.md` §4. */
@@ -140,8 +162,11 @@ export function buildTimeline(
       stops,
       legPaths,
       pacing,
+      outroMs: 0,
     };
   }
+
+  const outroMs = Math.max(0, options.outroMs ?? 0);
 
   if (pacing === 'auto') {
     // Intro dwell, back-to-back flights, outro dwell. Each flight's duration
@@ -175,14 +200,14 @@ export function buildTimeline(
       kind: 'dwell',
       legIndex: -1,
       stopIndex: legs.length,
-      durationMs: options.dwellMs + hold,
+      durationMs: options.dwellMs + hold + outroMs,
     });
-    return { segments, totalMs: cursor, legs, stops, legPaths, pacing };
+    return { segments, totalMs: cursor, legs, stops, legPaths, pacing, outroMs };
   }
 
   // Dwell at every stop, including the first and last.
   const dwellTotal = options.dwellMs * stops.length;
-  const travelBudget = Math.max(options.totalMs - dwellTotal, legs.length * 400);
+  const travelBudget = Math.max(options.totalMs - dwellTotal - outroMs, legs.length * 400);
   const weightSum = legs.reduce((sum, leg) => sum + legWeight(leg), 0);
 
   const segments: Segment[] = [];
@@ -205,11 +230,11 @@ export function buildTimeline(
       kind: 'dwell',
       legIndex: -1,
       stopIndex: i + 1,
-      durationMs: options.dwellMs,
+      durationMs: options.dwellMs + (i === legs.length - 1 ? outroMs : 0),
     });
   });
 
-  return { segments, totalMs: cursor, legs, stops, legPaths, pacing };
+  return { segments, totalMs: cursor, legs, stops, legPaths, pacing, outroMs };
 }
 
 export interface FrameState {
