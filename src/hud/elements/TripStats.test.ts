@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildTimeline, OUTRO_MS, sampleFrame, type Timeline } from '../../anim/timeline';
+import { statsBandTop, tripStats } from '../../anim/stats';
+import { buildTimeline, OUTRO_MS, outroPhases, sampleFrame, type Timeline } from '../../anim/timeline';
 import { buildLegs, type Stop, type TransportMode } from '../../trip';
 import { createHudRenderer } from '../index';
 import { fontPx, recordingContext } from '../testing';
 import type { HudFrameState } from '../types';
 import { distanceReadoutAt, readoutWindowMs } from './DistanceReadout';
 import tripStatsElement, {
-  STATS_FADE_MS,
-  STATS_REVEAL_LEAD_MS,
-  STATS_STAGGER_MS,
+  countShown,
+  STATS_GRADIENT,
   statsRevealStartMs,
   tripStatsAt,
 } from './TripStats';
@@ -45,11 +45,12 @@ const stateAt = (tl: Timeline, t: number, extra: Partial<HudFrameState> = {}): H
 
 for (const pacing of ['auto', 'manual'] as const) {
   const tl = timeline(REF, pacing);
+  const phases = outroPhases(tl)!;
   const start = statsRevealStartMs(tl)!;
 
-  test(`${pacing}: nothing until the reveal, which starts during the closing window`, () => {
-    assert.equal(start, tl.totalMs - STATS_REVEAL_LEAD_MS);
-    assert.ok(start > tl.segments.at(-1)!.startMs);
+  test(`${pacing}: nothing until the reveal phase, which follows the pull-back`, () => {
+    assert.equal(start, phases.revealMs);
+    assert.ok(start > phases.pullbackMs && phases.pullbackMs > tl.segments.at(-1)!.startMs);
     for (const t of [0, tl.totalMs / 2, tl.segments.at(-1)!.startMs, start - 1]) {
       assert.equal(tripStatsAt(stateAt(tl, t)), null, `${t}ms`);
     }
@@ -64,49 +65,73 @@ for (const pacing of ['auto', 'manual'] as const) {
     assert.ok((distanceReadoutAt(stateAt(tl, last.startMs + 400))?.opacity ?? 0) > 0.9);
   });
 
-  test(`${pacing}: staggered left to right; fully shown, counted up, well before the final frame`, () => {
-    const early = tripStatsAt(stateAt(tl, start + STATS_STAGGER_MS / 2))!;
+  test(`${pacing}: staggered fade left to right, all shown by the hold`, () => {
+    const early = tripStatsAt(stateAt(tl, start + 20))!;
     assert.ok(early[0].opacity > 0 && early[0].opacity < 1);
-    assert.equal(early[1].opacity, 0);
-    const mid = tripStatsAt(stateAt(tl, start + STATS_FADE_MS / 2))!;
+    assert.equal(early.at(-1)!.opacity, 0);
+    const mid = tripStatsAt(stateAt(tl, start + 200))!;
     for (let i = 1; i < mid.length; i++) assert.ok(mid[i].opacity < mid[i - 1].opacity);
-    const done = start + STATS_FADE_MS + STATS_STAGGER_MS * 3;
-    assert.ok(done < tl.totalMs - 1000, 'a second or more of hold');
-    for (const t of [tl.totalMs - 1000, tl.totalMs]) {
-      for (const c of tripStatsAt(stateAt(tl, t))!) {
-        assert.equal(c.opacity, 1, c.id);
-        for (const r of c.rows) assert.equal(r.shown, r.value, `${c.id} counted up`);
-      }
+    for (const t of [phases.holdMs, tl.totalMs]) {
+      for (const c of tripStatsAt(stateAt(tl, t))!) assert.equal(c.opacity, 1, c.id);
     }
   });
 }
 
-test('columns: places, transport, countries, distance — with the reference’s labels', () => {
+test('counters are synchronous: every total of 2+ lands on the hold frame, none before', () => {
+  for (const stops of [REF, MULTI]) {
+    for (const pacing of ['auto', 'manual'] as const) {
+      const tl = timeline(stops, pacing);
+      const { revealMs, holdMs } = outroPhases(tl)!;
+      const frame = 1000 / 60;
+      let prev: number[] | null = null;
+      for (let f = 0; revealMs + f * frame < holdMs - 0.5; f++) {
+        const t = revealMs + f * frame;
+        const cols = tripStatsAt(stateAt(tl, t))!;
+        cols.forEach((c, i) => {
+          if (c.value >= 2) assert.ok(c.shown < c.value, `${c.id} finished early at ${t - revealMs} ms`);
+          assert.ok(c.shown <= c.value && c.shown >= (prev?.[i] ?? 0), 'monotone');
+        });
+        prev = cols.map((c) => c.shown);
+      }
+      for (const c of tripStatsAt(stateAt(tl, holdMs))!) assert.equal(c.shown, c.value, c.id);
+    }
+  }
+});
+
+test('countShown: never 0 once counting, one short until the end, a lone 1 shown at once', () => {
+  assert.equal(countShown(1, 0.01), 1);
+  assert.equal(countShown(4, 0.01), 1);
+  assert.equal(countShown(4, 0.99), 3);
+  assert.equal(countShown(4, 1), 4);
+  assert.equal(countShown(5540, 0.5), 2770);
+});
+
+test('columns: places, one per mode, countries, distance — with the reference’s labels', () => {
   const tl = timeline(REF);
   const cols = tripStatsAt(stateAt(tl, tl.totalMs))!;
   assert.deepEqual(
-    cols.map((c) => [c.id, c.rows.map((r) => `${r.value} ${r.label}`)]),
+    cols.map((c) => [c.id, `${c.value} ${c.label}`]),
     [
-      ['places', ['4 PLACES']],
-      ['transport', ['4 FLIGHTS']],
-      ['countries', ['1 COUNTRY']],
-      ['distance', [`${Math.round(buildLegs(REF).reduce((s, l) => s + l.distanceKm, 0))} KM`]],
+      ['places', '4 PLACES'],
+      ['transport', '4 FLIGHTS'],
+      ['countries', '1 COUNTRY'],
+      ['distance', `${Math.round(buildLegs(REF).reduce((s, l) => s + l.distanceKm, 0))} KM`],
     ],
   );
 });
 
 test('distance follows the unit setting', () => {
   const tl = timeline(REF);
-  const km = tripStatsAt(stateAt(tl, tl.totalMs))!.at(-1)!.rows[0];
-  const mi = tripStatsAt(stateAt(tl, tl.totalMs, { distanceUnit: 'mi' }))!.at(-1)!.rows[0];
+  const km = tripStatsAt(stateAt(tl, tl.totalMs))!.at(-1)!;
+  const mi = tripStatsAt(stateAt(tl, tl.totalMs, { distanceUnit: 'mi' }))!.at(-1)!;
   assert.equal(mi.label, 'MI');
   assert.equal(mi.value, Math.round(km.value / 1.609344));
 });
 
-test('multi-mode: one transport row per mode, largest at the bottom, unused modes absent', () => {
+test('multi-mode: one column per mode used, largest first, unused modes absent', () => {
   const tl = timeline(MULTI);
-  const transport = tripStatsAt(stateAt(tl, tl.totalMs))!.find((c) => c.id === 'transport')!;
-  assert.deepEqual(transport.rows.map((r) => `${r.value} ${r.label}`), ['3 TRAIN RIDES', '2 DRIVES', '1 FLIGHT']);
+  const modes = tripStatsAt(stateAt(tl, tl.totalMs))!.filter((c) => c.id === 'transport');
+  assert.deepEqual(modes.map((r) => `${r.value} ${r.label}`), ['3 TRAIN RIDES', '2 DRIVES', '1 FLIGHT']);
 });
 
 test('countries column is omitted when no stop has a country code', () => {
@@ -123,13 +148,16 @@ test('no closing window, no statistics', () => {
   assert.equal(tripStatsAt(stateAt(lone, lone.totalMs)), null);
 });
 
-/** Draw the final frame and return each text run with its position and size. */
-function drawFinal(stops: Stop[], width: number, height: number) {
+/** Draw the frame at `t` (default: the last) and return the recorded calls. */
+function drawAt(stops: Stop[], width: number, height: number, t?: number) {
   const tl = timeline(stops);
   const { ctx, calls } = recordingContext();
-  createHudRenderer([tripStatsElement]).draw(ctx, width, height, stateAt(tl, tl.totalMs));
-  return calls
-    .filter((c) => c.op === 'fillText')
+  createHudRenderer([tripStatsElement]).draw(ctx, width, height, stateAt(tl, t ?? tl.totalMs));
+  return { tl, calls };
+}
+function drawFinal(stops: Stop[], width: number, height: number, t?: number) {
+  return drawAt(stops, width, height, t)
+    .calls.filter((c) => c.op === 'fillText')
     .map((c) => ({ ch: c.args[0] as string, x: c.args[1] as number, y: c.args[2] as number, px: fontPx(c), alpha: c.globalAlpha }));
 }
 
@@ -145,22 +173,58 @@ test('draw: lower third, fully opaque at the end; sizes scale with output height
   assert.ok(Math.abs(maxPx(big) / maxPx(small) - 3) < 1e-9, 'a fraction of height, never pixels');
 });
 
-test('draw: stacked transport rows rise upward from the bottom row, smaller', () => {
+test('draw: per-mode counts lie in one horizontal row at 16:9 (FV-40), same size as the rest', () => {
   const runs = drawFinal(MULTI, 1920, 1080);
-  // Labels are drawn as whole runs (not tabular), so they can be found by text.
-  const y = (text: string) => runs.find((r) => r.ch === text)!;
-  const trains = y('TRAIN RIDES');
-  const drives = y('DRIVES');
-  const flight = y('FLIGHT');
-  assert.ok(trains.y > drives.y && drives.y > flight.y, 'largest at the bottom');
-  assert.ok(drives.px < trains.px && flight.px === drives.px, 'upper rows smaller');
-  assert.equal(y('PLACES').y, trains.y, 'bottom row shares the other columns’ baseline');
+  const at = (text: string) => runs.find((r) => r.ch === text)!;
+  const labels = ['PLACES', 'TRAIN RIDES', 'DRIVES', 'FLIGHT', 'COUNTRIES', 'KM'].map(at);
+  for (const l of labels) {
+    assert.equal(l.y, labels[0].y, `${l.ch} on the row`);
+    assert.equal(l.px, labels[0].px, `${l.ch} same size`);
+  }
+  for (let i = 1; i < labels.length; i++) assert.ok(labels[i].x > labels[i - 1].x, 'left to right');
+  for (const r of runs) assert.ok(r.x >= 0 && r.x <= 1920, `${r.ch} x=${r.x}`);
 });
 
-test('draw: 9:16 uses two rows of two, every run inside the frame', () => {
-  const runs = drawFinal(REF, 1080, 1920);
-  const places = runs.find((r) => r.ch === 'PLACES')!;
-  const km = runs.find((r) => r.ch === 'KM')!;
-  assert.ok(km.y > places.y, 'distance in the lower row');
-  for (const r of runs) assert.ok(r.x >= 0 && r.x <= 1080, `${r.ch} x=${r.x}`);
+test('draw: 9:16 wraps onto two rows, every run inside the frame', () => {
+  for (const stops of [REF, MULTI]) {
+    const runs = drawFinal(stops, 1080, 1920);
+    const places = runs.find((r) => r.ch === 'PLACES')!;
+    const km = runs.find((r) => r.ch === 'KM')!;
+    assert.ok(km.y > places.y, 'distance in the lower row');
+    for (const r of runs) assert.ok(r.x >= 0 && r.x <= 1080, `${r.ch} x=${r.x}`);
+  }
+});
+
+test('draw: digit x-positions stay constant while counting (tabular cells, right-aligned)', () => {
+  // Twelve places, so the first column counts from one digit to two while shown.
+  const MANY = Array.from({ length: 12 }, (_, i) => stop(`P${i}`, [-80 + i * 1.5, 40], 'plane', 'US'));
+  const tl = timeline(MANY);
+  const { revealMs, holdMs } = outroPhases(tl)!;
+  const W = 1920;
+  const digits = (t: number) =>
+    drawFinal(MANY, W, 1080, t).filter((r) => /^[0-9]$/.test(r.ch) && r.x < 0.3 * W);
+  // A glyph's x is its cell's left edge plus a centring pad that depends only
+  // on the glyph (the test context's "1" is narrower than the other digits).
+  const px = digits(holdMs)[0].px;
+  const cellsFromRight = (t: number) => digits(t).map((d) => d.x - (d.ch === '1' ? 0.1 : 0) * px).reverse();
+  const ref = cellsFromRight(holdMs);
+  assert.equal(ref.length, 2);
+  const lengths = new Set<number>();
+  for (let t = revealMs + 1; t < holdMs; t += 23) {
+    const now = cellsFromRight(t);
+    if (now.length === 0) continue;
+    lengths.add(now.length);
+    now.forEach((x, j) => assert.ok(Math.abs(x - ref[j]) < 1e-6, `cell ${j} from the right moved at ${t - revealMs} ms`));
+  }
+  assert.deepEqual([...lengths].sort(), [1, 2], 'the count crossed from one digit to two');
+});
+
+test('draw: a dark gradient backs the band, from above its top edge, fading in with the reveal', () => {
+  const { tl, calls } = drawAt(REF, 1920, 1080);
+  const rect = calls.find((c) => c.op === 'fillRect')!;
+  const top = statsBandTop(tripStats(tl.stops, tl.legs), 16 / 9);
+  assert.ok(Math.abs((rect.args[1] as number) / 1080 - (top - STATS_GRADIENT.lead)) < 0.002);
+  assert.equal(rect.globalAlpha, 1);
+  const before = drawAt(REF, 1920, 1080, outroPhases(tl)!.revealMs - 1).calls;
+  assert.equal(before.some((c) => c.op === 'fillRect'), false);
 });

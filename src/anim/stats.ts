@@ -159,13 +159,15 @@ export function outroAnchor(stops: readonly Stop[]): LngLat | null {
 
 /**
  * Where the statistics sit, as fractions of output height, and how they are
- * arranged. `docs/SPEC.md` §4 "Closing screen (FV-35)".
+ * arranged. `docs/SPEC.md` §4 "Closing screen (FV-35, FV-40)".
  *
  * Measured on the reference's last frame (1920×1080): numerals cap 88 px
  * (size ≈ 0.11), baseline 0.78; labels cap 20 px (size ≈ 0.026), baseline
  * 0.82, tracked wide; four column centres 0.23 of the width apart. Ours are a
- * touch smaller. Frames narrower than `rowMinAspect` (4:5, 9:16) cannot fit
- * four columns at a legible size and use two rows of two.
+ * touch smaller. Every count is a column of its own, each transport mode
+ * included (FV-40: one horizontal row, owner 2026-12-31). Frames narrower
+ * than `rowMinAspect` (4:5, 9:16) cannot fit three or more columns at a
+ * legible size and wrap them onto two rows.
  */
 export const STATS_LAYOUT = {
   /** Wide frames (16:9, 1:1): one row. */
@@ -176,8 +178,10 @@ export const STATS_LAYOUT = {
     baseline: 0.78,
     /** Column-centre spacing, fraction of output *width*. */
     pitchW: 0.23,
+    /** Widest a row of columns may span, centre to outer slot edges, fraction of width. */
+    spanW: 0.92,
   },
-  /** Tall frames (4:5, 9:16): two rows of two. */
+  /** Tall frames (4:5, 9:16): two rows when there are more than two columns. */
   grid: {
     numeralSize: 0.062,
     labelSize: 0.016,
@@ -186,23 +190,14 @@ export const STATS_LAYOUT = {
     /** Baseline-to-baseline between the two rows. */
     rowPitch: 0.115,
     pitchW: 0.46,
+    spanW: 0.92,
   },
   /** Frames at least this wide (w / h) use the single row. */
   rowMinAspect: 1,
+  /** Most columns a tall frame puts on one row. */
+  tallRowMax: 2,
   /** Label baseline below the numeral baseline, in numeral ems. */
   labelDrop: 0.42,
-  /**
-   * Transport rows above the bottom one (the smaller totals) are drawn at
-   * this fraction of the bottom row's size...
-   */
-  stackScale: 0.6,
-  /**
-   * Baseline of the first stacked row above the bottom row's, in bottom-row
-   * numeral ems: clears the bottom numeral's cap line with its own label.
-   */
-  stackFirst: 1.1,
-  /** Baseline to baseline between further stacked rows, same unit. */
-  stackPitch: 0.8,
   /** Cap height of the HUD face, in ems, for the band's top edge. */
   capHeight: 0.72,
 } as const;
@@ -213,29 +208,43 @@ export function statsArrangement(aspect: number): StatsArrangement {
   return aspect >= STATS_LAYOUT.rowMinAspect ? 'row' : 'grid';
 }
 
+/** Columns the closing statistics print: places, one per mode, countries (if any), distance. */
+export function statsColumnCount(stats: Pick<TripStats, 'modes' | 'countries'>): number {
+  return 2 + stats.modes.length + (stats.countries > 0 ? 1 : 0);
+}
+
+/** How `count` columns are laid out at `aspect`. */
+export interface StatsGrid {
+  arrangement: StatsArrangement;
+  /** Columns on each row, top row first. */
+  rows: number[];
+  /** Column-centre spacing, fraction of output width. */
+  pitchW: number;
+}
+
+/**
+ * Wide frames: one row, the pitch narrowed so the row never spans more than
+ * `spanW`. Tall frames: one row up to `tallRowMax` columns, else two rows,
+ * the top row taking the odd one.
+ */
+export function statsGrid(count: number, aspect: number): StatsGrid {
+  const arrangement = statsArrangement(aspect);
+  const S = STATS_LAYOUT[arrangement];
+  const n = Math.max(1, count);
+  const rows =
+    arrangement === 'row' || n <= STATS_LAYOUT.tallRowMax ? [n] : [Math.ceil(n / 2), Math.floor(n / 2)];
+  const widest = Math.max(...rows);
+  return { arrangement, rows, pitchW: Math.min(S.pitchW, S.spanW / widest) };
+}
+
 /**
  * Top edge of the statistics band, fraction of output height: the cap line
- * of the highest numeral, including any stacked transport rows. The closing
- * camera keeps every place above it.
+ * of the top row's numerals. The closing camera keeps every place above it.
+ * Only the transport modes and countries are read, for the column count.
  */
-export function statsBandTop(stats: TripStats, aspect: number): number {
-  const L = STATS_LAYOUT;
-  const arr = statsArrangement(aspect);
-  const S = L[arr];
-  const extra = Math.max(0, stats.modes.length - 1);
-  // In the grid the transport column sits in the top row (places, transport /
-  // countries, distance), so its stack starts one row higher.
-  const bottomBaseline = arr === 'grid' ? S.baseline - L.grid.rowPitch : S.baseline;
-  return bottomBaseline - stackTopEms(extra) * S.numeralSize;
-}
-
-/** Baseline offset (up, in bottom-row numeral ems) of stacked row `k` (0 = bottom). */
-export function stackRowOffset(k: number): number {
-  return k <= 0 ? 0 : STATS_LAYOUT.stackFirst + (k - 1) * STATS_LAYOUT.stackPitch;
-}
-
-/** Cap line of the top of a transport stack with `extra` rows above the bottom one, in ems. */
-function stackTopEms(extra: number): number {
-  const L = STATS_LAYOUT;
-  return extra > 0 ? stackRowOffset(extra) + L.capHeight * L.stackScale : L.capHeight;
+export function statsBandTop(stats: Pick<TripStats, 'modes' | 'countries'>, aspect: number): number {
+  const grid = statsGrid(statsColumnCount(stats), aspect);
+  const S = STATS_LAYOUT[grid.arrangement];
+  const topBaseline = S.baseline - (grid.rows.length - 1) * STATS_LAYOUT.grid.rowPitch;
+  return topBaseline - STATS_LAYOUT.capHeight * S.numeralSize;
 }

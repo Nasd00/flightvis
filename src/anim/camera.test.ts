@@ -46,7 +46,19 @@ import {
   type CameraOptions,
   type OverviewFrame,
 } from './camera';
-import { buildTimeline, OUTRO_MS, sampleFrame, type Segment, type Timeline } from './timeline';
+import {
+  buildTimeline,
+  OUTRO_ARRIVAL_MS,
+  OUTRO_HOLD_MS,
+  OUTRO_MS,
+  OUTRO_PULLBACK_MS,
+  OUTRO_REVEAL_MS,
+  outroPhases,
+  outroPullbackT,
+  sampleFrame,
+  type Segment,
+  type Timeline,
+} from './timeline';
 import { bearingDelta } from '../geo/greatCircle';
 import { buildLegs, type Stop } from '../trip';
 
@@ -839,7 +851,9 @@ test('closing: the outro window lengthens the final dwell in both pacing modes',
 test('closing: a world trip clamps at the max zoom-out; a compact one never zooms in', () => {
   for (const aspect of [16 / 9, 9 / 16]) {
     const world = outroFrame(outroTimeline(WORLD, 'auto'), aspect)!;
-    assert.equal(world.zoom, OUTRO_MAX_ZOOM_OUT, `${aspect}: world trip pinned to the floor`);
+    // At 9:16 the taller window (FV-40: pill headroom instead of a fixed 0.15)
+    // fits the globe's rim just above the floor.
+    assert.ok(world.zoom >= OUTRO_MAX_ZOOM_OUT && world.zoom < OUTRO_MAX_ZOOM_OUT + 0.05, `${aspect}: world trip at the floor (${world.zoom})`);
     const tl = outroTimeline(REF_MEDIUM, 'auto');
     const compact = outroFrame(tl, aspect)!;
     assert.ok(compact.zoom > OUTRO_MAX_ZOOM_OUT);
@@ -927,6 +941,74 @@ test('closing: scrubbing to the end equals playing to it', () => {
   const forward = ts.map((t) => poseAt(tl, t, DEFAULT_CAMERA));
   const backward = [...ts].reverse().map((t) => poseAt(tl, t, DEFAULT_CAMERA)).reverse();
   assert.deepEqual(forward, backward);
+});
+
+/* ------------------------------------------- closing phases (FV-40) */
+
+test('FV-40: four closing phases sum to OUTRO_MS (≈ 4.5 s) and fall in order at the end, both pacings', () => {
+  assert.equal(OUTRO_MS, OUTRO_ARRIVAL_MS + OUTRO_PULLBACK_MS + OUTRO_REVEAL_MS + OUTRO_HOLD_MS);
+  assert.ok(OUTRO_MS >= 4000 && OUTRO_MS <= 5000);
+  assert.ok(OUTRO_PULLBACK_MS >= 1200 && OUTRO_PULLBACK_MS <= 1800);
+  assert.ok(OUTRO_REVEAL_MS >= 600 && OUTRO_REVEAL_MS <= 800);
+  assert.ok(OUTRO_HOLD_MS >= 1500 && OUTRO_HOLD_MS <= 2000);
+  for (const pacing of BOTH) {
+    const tl = outroTimeline(MIXED, pacing);
+    const p = outroPhases(tl)!;
+    const last = tl.segments.at(-1)!;
+    assert.ok(Math.abs(p.endMs - tl.totalMs) < 1e-9);
+    assert.ok(Math.abs(p.startMs - (tl.totalMs - OUTRO_MS)) < 1e-9);
+    assert.ok(p.startMs >= last.startMs, 'inside the final dwell');
+    assert.ok(Math.abs(p.pullbackMs - p.startMs - OUTRO_ARRIVAL_MS) < 1e-9);
+    assert.ok(Math.abs(p.revealMs - p.pullbackMs - OUTRO_PULLBACK_MS) < 1e-9);
+    assert.ok(Math.abs(p.holdMs - p.revealMs - OUTRO_REVEAL_MS) < 1e-9);
+    assert.ok(Math.abs(p.endMs - p.holdMs - OUTRO_HOLD_MS) < 1e-9);
+    assert.equal(outroPullbackT(tl, p.pullbackMs), 0);
+    assert.equal(outroPullbackT(tl, p.revealMs), 1);
+  }
+  // A different outroMs keeps the proportions; none, no phases.
+  const half = buildTimeline(MIXED, buildLegs(MIXED), { ...OPTS, pacing: 'auto', outroMs: OUTRO_MS / 2 });
+  const h = outroPhases(half)!;
+  assert.ok(Math.abs(h.endMs - h.holdMs - OUTRO_HOLD_MS / 2) < 1e-9);
+  assert.equal(outroPhases(paced(MIXED, 'auto')), null);
+  assert.equal(outroPullbackT(paced(MIXED, 'auto'), 0), null);
+});
+
+test('FV-40: the camera settles through the arrival phase and is at rest before the stats and the hold', () => {
+  const frameMs = 1000 / 60;
+  for (const viewport of [LANDSCAPE, VERTICAL]) {
+    for (const stops of [MIXED, REF_MEDIUM, WORLD]) {
+      for (const pacing of BOTH) {
+        const tl = outroTimeline(stops, pacing);
+        const p = outroPhases(tl)!;
+        const opts = { ...DEFAULT_CAMERA, viewport };
+        const label = `${viewport.width}x${viewport.height} ${stops.length} stops ${pacing}`;
+        // Zoom and pitch are keyed on the pull-back alone: identical before it…
+        const a0 = poseAt(tl, p.startMs, opts);
+        const a1 = poseAt(tl, p.pullbackMs, opts);
+        assert.ok(Math.abs(a0.zoom - a1.zoom) < 1e-9 && a0.pitch === a1.pitch, `${label}: settles first`);
+        // …and identical from the reveal to the last frame: velocity 0.
+        const r = poseAt(tl, p.revealMs, opts);
+        let peakC = 0;
+        let prev = poseAt(tl, p.pullbackMs, opts);
+        for (let t = p.pullbackMs + frameMs; t < p.revealMs; t += frameMs) {
+          const q = poseAt(tl, t, opts);
+          peakC = Math.max(peakC, distanceKmLL(q.center, prev.center));
+          prev = q;
+        }
+        for (const t of [p.revealMs + frameMs, p.holdMs, tl.totalMs]) {
+          const q = poseAt(tl, t, opts);
+          assert.ok(Math.abs(q.zoom - r.zoom) < 1e-9, `${label}: zoom moving at ${t - p.revealMs} ms`);
+          assert.equal(q.pitch, 0);
+          // The centre rides the damped path: its residual drift is negligible.
+          assert.ok(distanceKmLL(q.center, r.center) < 0.01 * peakC + 1e-6, `${label}: centre drifting`);
+        }
+        const h0 = poseAt(tl, p.holdMs, opts);
+        const h1 = poseAt(tl, p.holdMs + frameMs, opts);
+        const dh = distanceKmLL(h0.center, h1.center);
+        assert.ok(dh < 1e-4 * peakC, `${label}: still in the hold (${dh} km/frame vs peak ${peakC})`);
+      }
+    }
+  }
 });
 
 function distanceKmLL(a: [number, number], b: [number, number]): number {

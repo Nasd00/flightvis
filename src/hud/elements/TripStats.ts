@@ -1,66 +1,65 @@
 /**
- * The closing statistics (FV-35): `9 PLACES · 14 FLIGHTS · 1 COUNTRY · 5 540 KM`.
+ * The closing statistics (FV-35, FV-40): `9 PLACES · 14 FLIGHTS · 1 COUNTRY · 5 540 KM`.
  *
  * Large numerals over small tracked caps labels in the lower third, as on the
- * reference's last frame. They appear while the closing camera is slowing to a
- * stop: each column fades in and rises into place (the FV-11 readout's
- * motion), staggered left to right, its numeral counting up as it comes, and
- * all of them hold, fully shown, through the final frames.
+ * reference's last frame. They appear in the reveal phase of the closing
+ * window (`outroPhases`), once the camera has come to rest: each column fades
+ * in and rises into place (the FV-11 readout's motion), staggered left to
+ * right, while every numeral counts up on one shared clock, so all counters
+ * finish on the same frame; then everything holds, fully shown, to the end.
  *
- * Columns: places (unique), transport (one row per mode used, largest total
- * at the bottom, smaller totals stacked above it at a reduced size), countries
- * (omitted when no stop carries a country code), distance (km or mi per
- * `HudFrameState.distanceUnit`). Wide frames lay them out in one row, tall
- * frames in two rows of two (`statsArrangement`).
+ * Columns: places (unique), one per transport mode used (largest total
+ * first), countries (omitted when no stop carries a country code), distance
+ * (km or mi per `HudFrameState.distanceUnit`). Wide frames lay them out in one
+ * row; tall frames wrap onto two rows (`statsGrid`). Digits sit in fixed-width
+ * cells, right-aligned on the final value's width, so counting never shifts a
+ * digit sideways. A subtle dark gradient behind the band keeps the type
+ * readable on every basemap.
  *
  * Pure function of `(surface, state)`: the reveal is keyed on timeline
  * position, so scrubbing back reproduces playing forward and the preview
  * frame at `t` equals the export frame at `t`. `docs/SPEC.md` §4 "Closing
- * screen (FV-35)".
+ * screen (FV-35, FV-40)".
  */
 
 import {
   MODE_LABELS,
   plural,
-  stackRowOffset,
   STATS_LAYOUT,
-  statsArrangement,
+  statsBandTop,
+  statsGrid,
   tripStats,
   type TripStats,
 } from '../../anim/stats';
-import type { Timeline } from '../../anim/timeline';
+import { outroPhases, type Timeline } from '../../anim/timeline';
 import { easeOut, progress } from '../easing';
 import { drawHudText, formatGrouped, measureHudText, type TextStyle } from '../text';
 import type { HudElement, HudFrameState, HudSurface } from '../types';
 import { KM_PER_MI } from './DistanceReadout';
 
-/** The reveal starts this long before the final frame. */
-export const STATS_REVEAL_LEAD_MS = 2300;
-/** Each column's fade-and-rise. */
+/** Each column's fade-and-rise. Compressed if the stagger would outlast the reveal phase. */
 export const STATS_FADE_MS = 500;
-/** Delay between one column's start and the next, left to right. */
+/** Delay between one column's start and the next, left to right (at most). */
 export const STATS_STAGGER_MS = 90;
-/** Each numeral counts up from 0 over this long from its column's start. */
-export const STATS_COUNT_MS = 700;
 /** Rise into place, fraction of output height. */
 export const STATS_RISE = 0.012;
+/**
+ * Backdrop behind the band: transparent at `lead` above the band's top edge,
+ * darkening to `alpha` black at the bottom of the frame; fades with the reveal.
+ */
+export const STATS_GRADIENT = { lead: 0.08, alpha: 0.45 } as const;
 
 const easeOutCubic = (t: number): number => {
   const r = 1 - Math.min(1, Math.max(0, t));
   return 1 - r * r * r;
 };
 
-export interface StatsRow {
-  /** Final value; what is shown is `shown`. */
+export interface StatsColumn {
+  id: 'places' | 'transport' | 'countries' | 'distance';
+  /** Final value; what is drawn is `shown`. */
   value: number;
   shown: number;
   label: string;
-}
-
-export interface StatsColumn {
-  id: 'places' | 'transport' | 'countries' | 'distance';
-  /** Bottom row first. Only the transport column ever has more than one. */
-  rows: StatsRow[];
   /** 0..1, the column's fade. */
   opacity: number;
   /** 0..1, linear progress of the fade, for the rise. */
@@ -77,56 +76,49 @@ function statsFor(timeline: Timeline): TripStats {
   return s;
 }
 
-/**
- * When the reveal starts, or `null` if this timeline has no closing screen.
- * Never before the ordinary part of the final dwell is over, so the distance
- * readout has gone first.
- */
+/** When the reveal starts — the reveal phase — or `null` if this timeline has no closing screen. */
 export function statsRevealStartMs(timeline: Timeline | null): number | null {
-  if (!timeline || timeline.outroMs <= 0 || timeline.legs.length === 0) return null;
-  const last = timeline.segments[timeline.segments.length - 1];
-  if (!last || last.kind !== 'dwell') return null;
-  const dwellEnd = last.startMs + last.durationMs - timeline.outroMs;
-  return Math.max(dwellEnd, timeline.totalMs - STATS_REVEAL_LEAD_MS);
+  return timeline ? (outroPhases(timeline)?.revealMs ?? null) : null;
+}
+
+/**
+ * The count shown at shared count progress `c` (0..1) for a total `value`.
+ * Ceil, so a small total never reads "0 COUNTRY" while it fades in, but held
+ * one short of the total until `c` reaches 1, so every counter of 2 or more
+ * lands on its total on the same frame. (A total of 1 has nothing to count.)
+ */
+export function countShown(value: number, c: number): number {
+  if (c >= 1 || value <= 1) return value;
+  return Math.min(value - 1, Math.max(0, Math.ceil(value * c - 1e-9)));
 }
 
 /** The columns at this moment, left to right, or `null` for nothing. Exported for tests. */
 export function tripStatsAt(state: HudFrameState): StatsColumn[] | null {
   const { timeline } = state;
-  const start = statsRevealStartMs(timeline);
-  if (start === null || !timeline || state.timeMs < start) return null;
+  const phases = timeline ? outroPhases(timeline) : null;
+  if (!phases || !timeline || state.timeMs < phases.revealMs) return null;
   const stats = statsFor(timeline);
   const unit = state.distanceUnit ?? 'km';
   const distance = Math.round(unit === 'mi' ? stats.distanceKm / KM_PER_MI : stats.distanceKm);
 
-  const columns: Array<Pick<StatsColumn, 'id'> & { rows: Array<Omit<StatsRow, 'shown'>> }> = [
-    { id: 'places', rows: [{ value: stats.places, label: plural(stats.places, ['PLACE', 'PLACES']) }] },
+  const columns: Array<Pick<StatsColumn, 'id' | 'value' | 'label'>> = [
+    { id: 'places', value: stats.places, label: plural(stats.places, ['PLACE', 'PLACES']) },
+    ...stats.modes.map((m) => ({ id: 'transport' as const, value: m.count, label: plural(m.count, MODE_LABELS[m.mode]) })),
   ];
-  if (stats.modes.length > 0) {
-    columns.push({
-      id: 'transport',
-      rows: stats.modes.map((m) => ({ value: m.count, label: plural(m.count, MODE_LABELS[m.mode]) })),
-    });
-  }
   if (stats.countries > 0) {
-    columns.push({
-      id: 'countries',
-      rows: [{ value: stats.countries, label: plural(stats.countries, ['COUNTRY', 'COUNTRIES']) }],
-    });
+    columns.push({ id: 'countries', value: stats.countries, label: plural(stats.countries, ['COUNTRY', 'COUNTRIES']) });
   }
-  columns.push({ id: 'distance', rows: [{ value: distance, label: unit.toUpperCase() }] });
+  columns.push({ id: 'distance', value: distance, label: unit.toUpperCase() });
 
-  return columns.map((c, i) => {
-    const t0 = start + i * STATS_STAGGER_MS;
-    const p = progress(state.timeMs, t0, STATS_FADE_MS);
-    const count = easeOutCubic(progress(state.timeMs, t0, STATS_COUNT_MS));
-    return {
-      id: c.id,
-      p,
-      opacity: easeOut(p),
-      // Ceil, so a small total never reads "0 COUNTRY" while it fades in.
-      rows: c.rows.map((r) => ({ ...r, shown: Math.ceil(r.value * count - 1e-9) })),
-    };
+  const reveal = phases.holdMs - phases.revealMs;
+  const fade = Math.min(STATS_FADE_MS, reveal);
+  const stagger = columns.length > 1 ? Math.min(STATS_STAGGER_MS, (reveal - fade) / (columns.length - 1)) : 0;
+  const count = reveal > 0 ? easeOutCubic(progress(state.timeMs, phases.revealMs, reveal)) : 1;
+  const c = state.timeMs >= phases.holdMs ? 1 : count;
+
+  return columns.map((col, i) => {
+    const p = state.timeMs >= phases.holdMs ? 1 : progress(state.timeMs, phases.revealMs + i * stagger, fade);
+    return { ...col, p, opacity: easeOut(p), shown: countShown(col.value, c) };
   });
 }
 
@@ -139,7 +131,7 @@ function styles(numeralSize: number, labelSize: number, opacity: number): [TextS
       weight: 500,
       color: '#ffffff',
       opacity,
-      align: 'center',
+      align: 'right',
       tracking: -0.02,
       tabular: true,
       shadow: SHADOW,
@@ -156,52 +148,76 @@ function styles(numeralSize: number, labelSize: number, opacity: number): [TextS
   ];
 }
 
+/**
+ * Centre x and numeral baseline (fractions: x of width, y of height) of each
+ * column, before the rise, plus the fit scale. Exported for tests.
+ */
+export function statsLayout(
+  surface: HudSurface,
+  columns: ReadonlyArray<Pick<StatsColumn, 'value' | 'label'>>,
+): { slots: Array<{ x: number; y: number }>; numeralSize: number; labelSize: number } {
+  const grid = statsGrid(columns.length, surface.width / surface.height);
+  const S = STATS_LAYOUT[grid.arrangement];
+  const slot = grid.pitchW * surface.width;
+
+  // Fit: shrink everything together if the widest column (at its final
+  // value) would crowd its neighbour. 1 at 16:9 with four columns.
+  const [numeral0, label0] = styles(S.numeralSize, S.labelSize, 1);
+  let widest = 0;
+  for (const c of columns) {
+    widest = Math.max(
+      widest,
+      measureHudText(surface, formatGrouped(c.value), numeral0),
+      measureHudText(surface, c.label, label0),
+    );
+  }
+  const k = widest > 0 ? Math.min(1, (0.9 * slot) / widest) : 1;
+
+  const slots: Array<{ x: number; y: number }> = [];
+  grid.rows.forEach((n, row) => {
+    const y = S.baseline - (grid.rows.length - 1 - row) * STATS_LAYOUT.grid.rowPitch;
+    for (let j = 0; j < n; j++) slots.push({ x: 0.5 + ((j - (n - 1) / 2) * slot) / surface.width, y });
+  });
+  return { slots, numeralSize: S.numeralSize * k, labelSize: S.labelSize * k };
+}
+
 export const tripStatsElement: HudElement = {
   id: 'trip-stats',
   order: 110,
   draw(surface: HudSurface, state: HudFrameState): void {
     const columns = tripStatsAt(state);
-    if (!columns) return;
+    if (!columns || !state.timeline) return;
+    const { ctx } = surface;
 
-    const L = STATS_LAYOUT;
-    const arrangement = statsArrangement(surface.width / surface.height);
-    const S = L[arrangement];
-    const perRow = arrangement === 'row' ? columns.length : 2;
-    const slot = S.pitchW * surface.width;
-
-    // Fit: shrink everything together if the widest column (at its final
-    // value) would crowd its neighbour. 1 at 16:9; only narrow frames scale.
-    const [numeral0, label0] = styles(S.numeralSize, S.labelSize, 1);
-    let widest = 0;
-    for (const c of columns) {
-      const r = c.rows[0];
-      widest = Math.max(
-        widest,
-        measureHudText(surface, formatGrouped(r.value), numeral0),
-        measureHudText(surface, r.label, label0),
-      );
+    // Backdrop: fades in with the first column, a fraction of height tall.
+    const bandTop = statsBandTop(statsFor(state.timeline), surface.width / surface.height);
+    const backdrop = Math.max(...columns.map((c) => c.opacity));
+    if (backdrop > 0) {
+      const y0 = surface.h(Math.max(0, bandTop - STATS_GRADIENT.lead));
+      // (The test harness's recording context returns no gradient object.)
+      const g = ctx.createLinearGradient(0, y0, 0, surface.height) as CanvasGradient | undefined;
+      g?.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      g?.addColorStop(1, `rgba(0, 0, 0, ${STATS_GRADIENT.alpha})`);
+      ctx.save();
+      ctx.globalAlpha *= backdrop;
+      if (g) ctx.fillStyle = g;
+      ctx.fillRect(0, y0, surface.width, surface.height - y0);
+      ctx.restore();
     }
-    const k = widest > 0 ? Math.min(1, (0.9 * slot) / widest) : 1;
-    const numeralSize = S.numeralSize * k;
-    const labelSize = S.labelSize * k;
 
-    const rowCount = Math.ceil(columns.length / perRow);
+    const { slots, numeralSize, labelSize } = statsLayout(surface, columns);
     columns.forEach((column, i) => {
       if (column.opacity <= 0) return;
-      const row = Math.floor(i / perRow);
-      const inRow = Math.min(perRow, columns.length - row * perRow);
-      const x = surface.width / 2 + ((i % perRow) - (inRow - 1) / 2) * slot;
-      const rowPitch = arrangement === 'grid' ? L.grid.rowPitch : 0;
       const rise = STATS_RISE * (1 - easeOutCubic(column.p));
-      const baseline = S.baseline - (rowCount - 1 - row) * rowPitch + rise;
-
-      column.rows.forEach((r, k2) => {
-        const scale = k2 === 0 ? 1 : L.stackScale;
-        const [numeral, label] = styles(numeralSize * scale, labelSize * scale, column.opacity);
-        const y = baseline - stackRowOffset(k2) * numeralSize;
-        drawHudText(surface, formatGrouped(r.shown), x, surface.h(y), numeral);
-        drawHudText(surface, r.label, x, surface.h(y + L.labelDrop * numeralSize * scale), label);
-      });
+      const at = slots[i];
+      const x = at.x * surface.width;
+      const y = at.y + rise;
+      const [numeral, label] = styles(numeralSize, labelSize, column.opacity);
+      // Right-aligned on the final value's width, centred on the column: the
+      // units digit never moves while the count grows (tabular cells).
+      const right = x + measureHudText(surface, formatGrouped(column.value), numeral) / 2;
+      drawHudText(surface, formatGrouped(column.shown), right, surface.h(y), numeral);
+      drawHudText(surface, column.label, x, surface.h(y + STATS_LAYOUT.labelDrop * numeralSize), label);
     });
   },
 };
