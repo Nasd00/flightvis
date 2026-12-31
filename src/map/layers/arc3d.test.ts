@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { buildTimeline, sampleFrame } from '../../anim/timeline';
-import { arcPoints, type LngLat } from '../../geo/greatCircle';
+import { arcPoints, distanceKm, type LngLat } from '../../geo/greatCircle';
 import { buildLegs, type Stop } from '../../trip';
 import {
   NO_ARCS,
@@ -24,6 +24,12 @@ import {
   arcHeight,
   arcPayloadFrom,
   buildArcGeometry,
+  ARC_OFFSET_SPREAD,
+  ARC_OFFSET_STEP,
+  ARC_PAST_OPACITY,
+  lateralMeters,
+  legOffsets,
+  legSamples,
   headProgress,
   isSurfaceLeg,
   legHeadProgress,
@@ -273,4 +279,119 @@ test('FV-44: without paths, every leg is an arc as before', () => {
   const p = arcPayloadFrom([[]], 1, stops, [5, 0]);
   assert.equal('paths' in p, false);
   assert.equal(arcDraws(p, false)[0].progress, headProgress([0, 0], [10, 0], [5, 0]));
+});
+
+// ─── FV-42: reciprocal and repeated legs ───
+
+const NYC: LngLat = [-74.006, 40.7128];
+const PAR: LngLat = [2.3522, 48.8566];
+
+test('legOffsets: a lone flight, surface legs and unrelated legs are not offset', () => {
+  assert.deepEqual(legOffsets([[NYC, LON], [LON, PAR]]), [0, 0]);
+  const twin = [[LON, PAR], [PAR, LON]] as const;
+  // The surface twin drops out of the group, leaving the flight alone.
+  assert.deepEqual(legOffsets(twin, [greatCirclePath(LON, PAR, 'arc'), polylinePath([PAR, LON], 'surface')]), [0, 0]);
+});
+
+test('legOffsets: A→B and B→A sit on opposite sides with equal magnitude', () => {
+  const [o, r] = legOffsets([[NYC, LON], [LON, NYC]]);
+  assert.ok(o !== 0);
+  // Both positive: each to the right of its own direction, i.e. opposite sides on the map.
+  assert.equal(o, r);
+  assert.equal(o, ARC_OFFSET_STEP / 2);
+  const a = legSamples(NYC, LON, o).samples;
+  const b = legSamples(LON, NYC, r).samples;
+  const pa = legSamples(NYC, LON).samples;
+  const pb = legSamples(LON, NYC).samples;
+  const mid = a.length >> 1;
+  const off = (q: readonly number[], p: readonly number[]) => distanceKm([q[0], q[1]], [p[0], p[1]]);
+  // Equal displacement off each one's own great circle at the same fraction…
+  assert.ok(off(a[mid], pa[mid]) > 100, 'outbound offset');
+  assert.ok(Math.abs(off(a[mid], pa[mid]) - off(b[mid], pb[mid])) < 1e-6, 'symmetric');
+  // …on opposite sides: outbound (eastbound) south of the line, return north of it.
+  assert.ok(a[mid][1] < pa[mid][1]);
+  assert.ok(b[mid][1] > pb[mid][1]);
+  // The two arcs are well apart mid-ocean: about `ARC_OFFSET_STEP` × the apex.
+  const gap = off(a[mid], b[b.length - 1 - mid]);
+  assert.ok(gap > 0.8 * ARC_OFFSET_STEP * apexMeters(distanceKm(NYC, LON)) / 1000, `gap ${gap}`);
+});
+
+test('legOffsets: a repeated same-direction leg gets its own slot', () => {
+  const offs = legOffsets([[NYC, LON], [LON, PAR], [PAR, NYC], [NYC, LON]]);
+  assert.equal(offs[1], 0);
+  assert.equal(offs[2], 0);
+  assert.notEqual(offs[0], offs[3]);
+  assert.equal(offs[0], -offs[3]);
+});
+
+test('legOffsets: the fan stays bounded for n repeats', () => {
+  for (const n of [2, 3, 5, 12]) {
+    const legs = Array.from({ length: n }, (_, i) => (i % 2 ? [LON, NYC] : [NYC, LON]) as [LngLat, LngLat]);
+    const offs = legOffsets(legs);
+    // In the canonical frame, reverse legs flip sign; bring every offset into one frame.
+    const canon = offs.map((o, i) => (i % 2 ? -o : o));
+    const spread = Math.max(...canon) - Math.min(...canon);
+    assert.ok(spread <= ARC_OFFSET_SPREAD + 1e-12, `n=${n} spread ${spread}`);
+    assert.equal(new Set(canon).size, n, `n=${n}: every flight distinct`);
+  }
+});
+
+test('offset arcs taper to zero at the shared endpoints', () => {
+  assert.equal(lateralMeters(1e5, 0), 0);
+  assert.equal(lateralMeters(1e5, 1), 0);
+  assert.equal(lateralMeters(1e5, 0.5), 1e5);
+  const plain = legSamples(NYC, LON).samples;
+  const off = legSamples(NYC, LON, ARC_OFFSET_STEP / 2).samples;
+  assert.deepEqual(off[0], plain[0]);
+  assert.deepEqual(off.at(-1), plain.at(-1));
+  // Heights are untouched; only the ground track moves.
+  off.forEach((p, i) => assert.equal(p[2], plain[i][2]));
+});
+
+test('offset 0 is bit-identical to the pre-FV-42 geometry', () => {
+  const legs = [[NYC, LON], [LON, PAR]] as const;
+  const g = buildArcGeometry(legs);
+  const plain = legSamples(NYC, LON).samples;
+  assert.equal(g.data[0], Math.fround(mercator([plain[0][0], plain[0][1]])[0]));
+  assert.deepEqual(legSamples(NYC, LON, 0), legSamples(NYC, LON));
+});
+
+test('round trip: outbound becomes past at rest after the return, current leg strongest', () => {
+  const stops = [{ coord: NYC }, { coord: LON }, { coord: NYC }];
+  const flying = { stops, legCount: 2, complete: 1, head: LON as LngLat | null };
+  const d = arcDraws(flying, false);
+  assert.deepEqual(d.map((x) => [x.leg, x.past ?? false]), [[0, true], [1, false]]);
+  const landed = { stops, legCount: 2, complete: 2, head: null };
+  assert.deepEqual(arcDraws(landed, false).map((x) => [x.leg, x.past ?? false]), [[0, true], [1, false]]);
+  assert.ok(ARC_PAST_OPACITY > 0 && ARC_PAST_OPACITY < 1);
+});
+
+test('the vehicle rides its own offset arc head, nose along it', async () => {
+  const { legArc, arcPointAt, poseAt, toEcef } = await import('./vehicle3d');
+  const [o, r] = legOffsets([[NYC, LON], [LON, NYC]]);
+  for (const [from, to, off] of [[NYC, LON, o], [LON, NYC, r]] as const) {
+    const samples = legSamples(from, to, off).samples;
+    const arc = legArc(from, to, off);
+    const n = samples.length - 1;
+    for (const i of [1, n >> 2, n >> 1, (3 * n) >> 2, n - 1]) {
+      const [lng, lat, h, s] = samples[i];
+      const want = toEcef(lng, lat, h);
+      const got = arcPointAt(arc, s);
+      for (let k = 0; k < 3; k++) assert.ok(Math.abs(got[k] - want[k]) < 1e-3, `on the drawn head at s=${s}`);
+      // Nose along the drawn ribbon: horizontal part of the local chord.
+      const a = toEcef(samples[i - 1][0], samples[i - 1][1], samples[i - 1][2]);
+      const b = toEcef(samples[i + 1][0], samples[i + 1][1], samples[i + 1][2]);
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const up = poseAt(arc, s).up;
+      const radial = got.map((x) => x / Math.hypot(...got));
+      const dr = d[0] * radial[0] + d[1] * radial[1] + d[2] * radial[2];
+      const hz = d.map((x, k) => x - dr * radial[k]);
+      const fwd = poseAt(arc, s).forward;
+      const fr = fwd[0] * radial[0] + fwd[1] * radial[1] + fwd[2] * radial[2];
+      const fh = fwd.map((x, k) => x - fr * radial[k]);
+      const cos = (hz[0] * fh[0] + hz[1] * fh[1] + hz[2] * fh[2]) / (Math.hypot(...hz) * Math.hypot(...fh));
+      assert.ok(cos > Math.cos((0.5 * Math.PI) / 180), `heading within 0.5° at s=${s} (cos ${cos})`);
+      assert.ok(up);
+    }
+  }
 });

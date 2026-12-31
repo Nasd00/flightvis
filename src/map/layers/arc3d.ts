@@ -40,6 +40,11 @@
  * behind the globe exactly as a flight's. Flights (`kind: 'arc'`, or no path
  * at all) take the unchanged pre-FV-44 code path.
  *
+ * **Reciprocal and repeated flights (FV-42).** Flights that share an endpoint
+ * pair are fanned sideways by `legOffsets()`, tapered to zero at the stops, so
+ * an outbound and its return stay distinct; flown legs before the current one
+ * are drawn lighter and narrower. A lone flight's geometry is unchanged.
+ *
  * The pure half (heights, geometry, which legs draw how far) is exported and
  * tested in node; nothing in it imports a MapLibre value.
  */
@@ -183,17 +188,133 @@ export interface ArcGeometry {
 export function legSamples(
   a: LngLat,
   b: LngLat,
+  offset = 0,
 ): { km: number; samples: Array<readonly [number, number, number, number]> } {
   const km = distanceKm(a, b);
   const pts = arcPoints(a, b);
   const n = pts.length - 1;
+  const peak = offset !== 0 ? offset * apexMeters(km) : 0;
+  const right = peak !== 0 ? rightOf(a, b) : null;
   return {
     km,
     samples: pts.map((p, i) => {
       const s = n > 0 ? i / n : 1;
-      return [p[0], p[1], arcHeight(s, km), s] as const;
+      const [lng, lat] = right ? shiftLateral(p, right, lateralMeters(peak, s)) : p;
+      return [lng, lat, arcHeight(s, km), s] as const;
     }),
   };
+}
+
+// ─────────────────── Reciprocal and repeated legs (FV-42) ───────────────────
+
+/**
+ * Lateral spacing between two flights that share an endpoint pair, as a
+ * fraction of the leg's apex height (`docs/SPEC.md` §3). A → B and B → A
+ * each sit `ARC_OFFSET_STEP / 2` to their own right, like two-way traffic.
+ */
+export const ARC_OFFSET_STEP = 0.6;
+/** Bound on the whole fan for one endpoint pair, same unit: n repeats squeeze in rather than fan out. */
+export const ARC_OFFSET_SPREAD = 1.2;
+
+type V3 = [number, number, number];
+const DEG = Math.PI / 180;
+const unit = (c: LngLat): V3 => {
+  const la = c[1] * DEG;
+  const lo = c[0] * DEG;
+  return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)];
+};
+
+/** Unit normal pointing to the right of travel `a → b` (`b × a`), or null for a degenerate leg. */
+function rightOf(a: LngLat, b: LngLat): V3 | null {
+  const p = unit(a);
+  const q = unit(b);
+  const r: V3 = [q[1] * p[2] - q[2] * p[1], q[2] * p[0] - q[0] * p[2], q[0] * p[1] - q[1] * p[0]];
+  const l = Math.hypot(r[0], r[1], r[2]);
+  return l > 1e-9 ? [r[0] / l, r[1] / l, r[2] / l] : null;
+}
+
+/**
+ * Lateral displacement in metres at fraction `s` of a leg whose offset peaks
+ * at `peak` metres: `peak · sin(πs)`, so it tapers to exactly zero at both
+ * shared endpoints and is symmetric about the middle.
+ */
+export function lateralMeters(peak: number, s: number): number {
+  const x = Math.min(1, Math.max(0, s));
+  if (x === 0 || x === 1) return 0;
+  return peak * Math.sin(Math.PI * x);
+}
+
+/** `p` moved `metres` along the unit normal `right` on the sphere; longitude kept unwrapped like `p`'s. */
+function shiftLateral(p: LngLat, right: V3, metres: number): LngLat {
+  if (metres === 0) return p;
+  const u = unit(p);
+  const k = metres / EARTH_RADIUS_M;
+  const v: V3 = [u[0] + right[0] * k, u[1] + right[1] * k, u[2] + right[2] * k];
+  const l = Math.hypot(v[0], v[1], v[2]);
+  const lat = Math.asin(v[2] / l) / DEG;
+  let dl = Math.atan2(v[1], v[0]) / DEG - p[0];
+  dl -= 360 * Math.round(dl / 360);
+  return [p[0] + dl, lat];
+}
+
+/**
+ * The yaw of an offset arc's ground track off the great circle at `s`, in
+ * radians, positive to the right of travel: `atan(dL/ds / (θR))`. The 3D
+ * vehicle turns its nose by this so it points along the arc it rides.
+ */
+export function lateralYaw(km: number, offset: number, s: number): number {
+  if (offset === 0) return 0;
+  const len = km * 1000;
+  if (!(len > 0)) return 0;
+  const x = Math.min(1, Math.max(0, s));
+  const dLds = offset * apexMeters(km) * Math.PI * Math.cos(Math.PI * x);
+  return Math.atan2(dLds, len);
+}
+
+const pointKey = (c: LngLat): string => `${c[0].toFixed(6)},${c[1].toFixed(6)}`;
+
+/**
+ * Signed lateral offset of every leg, as a fraction of its apex height,
+ * positive to the right of its own direction of travel (FV-42).
+ *
+ * Flights sharing an unordered endpoint pair (A → B, B → A, a repeated A → B)
+ * get evenly spaced slots across a fan centred on the great circle, in leg
+ * order, measured in one canonical direction so that a reciprocal pair lands
+ * on opposite sides with equal magnitude, each to its own right. Spacing is `ARC_OFFSET_STEP`,
+ * squeezed so the fan never exceeds `ARC_OFFSET_SPREAD`. A flight with no
+ * twin, a surface leg and a zero-length leg get 0: their geometry is
+ * bit-identical to before. A pure function of the itinerary.
+ */
+export function legOffsets(
+  legs: ReadonlyArray<readonly [LngLat, LngLat]>,
+  paths?: ReadonlyArray<LegPath>,
+): number[] {
+  const out = legs.map(() => 0);
+  // Each group's canonical direction is its first leg's, so a reciprocal pair
+  // always keeps right whatever the coordinates.
+  const groups = new Map<string, { first: string; legs: Array<{ leg: number; forward: boolean }> }>();
+  legs.forEach(([a, b], i) => {
+    if (isSurfaceLeg(paths, i)) return;
+    const ka = pointKey(a);
+    const kb = pointKey(b);
+    if (ka === kb || !rightOf(a, b)) return;
+    const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { first: ka, legs: [] }));
+    g.legs.push({ leg: i, forward: ka === g.first });
+  });
+  for (const { legs: g } of groups.values()) {
+    const n = g.length;
+    if (n < 2) continue;
+    const step = Math.min(ARC_OFFSET_STEP, ARC_OFFSET_SPREAD / (n - 1));
+    g.forEach(({ leg, forward }, k) => {
+      // Slot `k` of the fan, to the right of the canonical direction, first leg rightmost.
+      const c = ((n - 1) / 2 - k) * step;
+      const own = forward ? c : -c;
+      out[leg] = own === 0 ? 0 : own;
+    });
+  }
+  return out;
 }
 
 /**
@@ -226,8 +347,11 @@ export function buildArcGeometry(
   paths?: ReadonlyArray<LegPath>,
 ): ArcGeometry {
   const ranges: ArcGeometry['ranges'] = [];
+  const offsets = legOffsets(legs, paths);
   const perLeg = legs.map(([a, b], i) => {
-    const { km, samples } = isSurfaceLeg(paths, i) ? surfaceSamples(paths![i]) : legSamples(a, b);
+    const { km, samples } = isSurfaceLeg(paths, i)
+      ? surfaceSamples(paths![i])
+      : legSamples(a, b, offsets[i]);
     return {
       km,
       samples: samples.map(([lng, lat, h, s]) => {
@@ -324,7 +448,19 @@ export interface ArcDraw {
   leg: number;
   progress: number;
   style: ArcStyle;
+  /**
+   * FV-42: a flown leg that is no longer the current one (the leg in flight,
+   * or at rest the leg just landed). Drawn at `ARC_PAST_OPACITY` and
+   * `ARC_PAST_WIDTH` so the current leg reads strongest and a return flight
+   * stands out from its outbound twin.
+   */
+  past?: true;
 }
+
+/** Opacity multiplier of a past flown leg (`docs/SPEC.md` §3, FV-42). */
+export const ARC_PAST_OPACITY = 0.7;
+/** Width multiplier of a past flown leg (`docs/SPEC.md` §3, FV-42). */
+export const ARC_PAST_WIDTH = 0.85;
 
 /** Which legs to draw this frame, how far, and in which style, in draw order. */
 export function arcDraws(p: ArcPayload, showAhead: boolean): ArcDraw[] {
@@ -334,7 +470,11 @@ export function arcDraws(p: ArcPayload, showAhead: boolean): ArcDraw[] {
   if (showAhead) {
     for (let i = aheadFrom; i < p.legCount; i++) out.push({ leg: i, progress: 1, style: 'ahead' });
   }
-  for (let i = 0; i < p.complete; i++) out.push({ leg: i, progress: 1, style: 'flown' });
+  // The current leg is the one in flight, or at rest the one just landed.
+  const current = inFlight ? p.complete : p.complete - 1;
+  for (let i = 0; i < p.complete; i++) {
+    out.push(i === current ? { leg: i, progress: 1, style: 'flown' } : { leg: i, progress: 1, style: 'flown', past: true });
+  }
   if (inFlight && p.head) {
     out.push({ leg: p.complete, progress: legHeadProgress(p, p.complete, p.head), style: 'flown' });
   }
@@ -768,11 +908,18 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
       const range = this.geometry.ranges[draw.leg];
       if (!range || draw.progress <= 0) continue;
       if (draw.style === 'flown') {
-        gl.uniform1f(loc.u_core, flownCore * 0.5);
-        gl.uniform1f(loc.u_half, flownHalf);
+        const w = draw.past ? ARC_PAST_WIDTH : 1;
+        const col = rgba(legColor(draw.leg));
+        gl.uniform1f(loc.u_core, flownCore * 0.5 * w);
+        gl.uniform1f(loc.u_half, flownHalf * w);
         gl.uniform1f(loc.u_dashes, 0);
-        gl.uniform4fv(loc.u_casing, casing);
-        gl.uniform4fv(loc.u_color, rgba(legColor(draw.leg)));
+        if (draw.past) {
+          gl.uniform4f(loc.u_casing, casing[0], casing[1], casing[2], casing[3] * ARC_PAST_OPACITY);
+          gl.uniform4f(loc.u_color, col[0], col[1], col[2], col[3] * ARC_PAST_OPACITY);
+        } else {
+          gl.uniform4fv(loc.u_casing, casing);
+          gl.uniform4fv(loc.u_color, col);
+        }
       } else {
         // The look-ahead has no casing, as on the flat layer.
         gl.uniform1f(loc.u_core, aheadCore);
