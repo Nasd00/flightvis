@@ -832,6 +832,72 @@ export function framingFor(viewport?: Viewport): Framing {
   };
 }
 
+/* ------------------------------------------------------------------ *
+ * Intro (FV-25). `docs/SPEC.md` §4 "Intro sequence".
+ * ------------------------------------------------------------------ */
+
+/**
+ * The globe's *visible* diameter on the intro's first frame, as a fraction of
+ * the frame's short side. Measured on the reference's first frame: a 748 px
+ * disc in a 1080 px tall frame.
+ */
+export const INTRO_GLOBE_DIAMETER = 0.69;
+
+/**
+ * MapLibre's camera-to-centre distance in viewport heights: `0.5 / tan(fov/2)`
+ * at its default 36.87° field of view.
+ */
+const CAMERA_DISTANCE_HEIGHTS = 1.5;
+
+/**
+ * Reference-frame zoom at which the globe *looks* `INTRO_GLOBE_DIAMETER` of
+ * the short side across, top-down, centred at latitude `lat`.
+ *
+ * Two corrections over a fixed zoom (1.4 before FV-25):
+ *
+ * - **Latitude.** MapLibre's globe grows as `1 / cos(lat)` of the centre
+ *   latitude at a fixed zoom (`globeRadiusPx`), so a constant opening zoom
+ *   showed a small globe over Singapore and a crowding one over Oslo.
+ * - **Perspective.** From a camera `D` in front of the surface the sphere's
+ *   silhouette subtends `asin(R / (D + R))`, so the disc on screen is smaller
+ *   than `2R` — at the old 1.4, 0.57 of the height, not the 0.69 its radius
+ *   suggests (measured on an exported frame). Solving through the silhouette
+ *   lands on the measured size.
+ *
+ * At the reference's 40° N (Hershey) this is 1.70. Calibrated on wide frames,
+ * as the reference is; a 9:16 frame's taller viewport weakens the perspective
+ * and its globe opens a little larger against the width (~0.75).
+ */
+export function introGlobeZoom(lat: number): number {
+  const cos = Math.cos((clamp(lat, -85, 85) * Math.PI) / 180);
+  const D = CAMERA_DISTANCE_HEIGHTS * REFERENCE_SHORT_SIDE;
+  const sin = Math.sin(Math.atan(INTRO_GLOBE_DIAMETER / (2 * CAMERA_DISTANCE_HEIGHTS)));
+  const R = (D * sin) / (1 - sin);
+  return Math.log2((2 * Math.PI * R * cos) / 512);
+}
+
+/** The intro's span on the timeline: the descent from the globe to the first stop. */
+export interface IntroWindow {
+  startMs: number;
+  /** The camera has landed on the first stop's composition. */
+  endMs: number;
+}
+
+/**
+ * The intro descent, or `null` for a timeline that has none.
+ *
+ * It is the first dwell. `timeline.ts` is frozen (FV-27/44/50/51 only), so
+ * the intro cannot lengthen that dwell; what scales with the trip is the
+ * intro *sequence* around it — the country title held beneath the descent,
+ * whose hold is a fraction of the total (`CountryTitle.ts`). Exported so the
+ * title is timed off exactly the window the camera uses.
+ */
+export function introWindow(timeline: Timeline | null): IntroWindow | null {
+  const first = timeline?.segments[0];
+  if (!first || first.kind !== 'dwell' || !(first.durationMs > 0)) return null;
+  return { startMs: first.startMs, endMs: first.startMs + first.durationMs };
+}
+
 /**
  * The camera pose at `frame`, composed for `options.viewport`.
  *
@@ -887,8 +953,11 @@ function referencePose(
     return { ...base, bearing: base.bearing + turns, zoom: base.zoom - 0.3 };
   }
 
-  // Intro: rise from a wide globe into the first stop. Zoom and pitch only —
-  // the bearing we start on is the bearing the first leg departs on.
+  // Intro (FV-25): descend from the whole globe into the first stop over the
+  // first dwell (`introWindow`), eased with smootherstep so it leaves the
+  // globe gently and hands over to the first flight with no jerk. Zoom and
+  // pitch only — the bearing we start on is the bearing the first leg departs
+  // on. Frame 0 is the globe at `INTRO_GLOBE_DIAMETER`, never an empty frame.
   const first = timeline.segments[0];
   if (
     options.startingZoomIn &&
@@ -896,7 +965,7 @@ function referencePose(
     first.kind === 'dwell'
   ) {
     const t = introOutroT(frame.segmentT);
-    const wide = Math.min(base.zoom, 1.4);
+    const wide = Math.min(base.zoom, introGlobeZoom(base.center[1]));
     return { ...base, zoom: wide + (base.zoom - wide) * t, pitch: options.pitch * t };
   }
 

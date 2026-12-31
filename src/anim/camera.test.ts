@@ -22,6 +22,9 @@ import {
   computeCamera,
   flightPeakZoom,
   HOME_ZOOM,
+  INTRO_GLOBE_DIAMETER,
+  introGlobeZoom,
+  introWindow,
   ANTICIPATION_MAX,
   ZOOM_AMPLITUDE,
   legTargetZoom,
@@ -1385,5 +1388,47 @@ test('FV-52: long-haul → 5 km hop — no zoom toward the hop through mid-fligh
     // ...and still lands at the hop's anticipatory zoom.
     assert.ok(Math.abs(zoomAt(tl, flightAtU(seg, 1)) - boundaryZoom(tl, 1)) < 1e-9);
     assert.ok(boundaryZoom(tl, 1) > own + 4, `${pacing}: lands well closed in`);
+  }
+});
+
+/* ------------------------------------------------- intro (FV-25) */
+
+test('intro: frame 0 is the globe at the reference size, whatever the latitude', () => {
+  // The globe's on-screen disc at the intro's opening zoom, top-down, as a
+  // fraction of the reference frame's height: radius from `globeRadiusPx`,
+  // silhouette seen from MapLibre's camera 1.5 heights in front of the surface.
+  const disc = (lat: number) => {
+    const R = (512 * 2 ** introGlobeZoom(lat)) / (2 * Math.PI * Math.cos((lat * Math.PI) / 180));
+    const D = 1.5 * 800;
+    return (2 * D * Math.tan(Math.asin(R / (D + R)))) / 800;
+  };
+  for (const lat of [0, 1.35, 40.28, 59.9, -33.9]) {
+    assert.ok(Math.abs(disc(lat) - INTRO_GLOBE_DIAMETER) < 1e-9, `${lat}: ${disc(lat)}`);
+  }
+  // Oslo opens wider than Singapore: the globe is bigger there at a fixed zoom.
+  assert.ok(introGlobeZoom(59.9) < introGlobeZoom(1.35));
+});
+
+test('intro: descends over the first dwell, eased at both ends; off means it starts at rest', () => {
+  for (const pacing of BOTH) {
+    const tl = buildTimeline(MIXED, buildLegs(MIXED), { ...OPTS, pacing, outroMs: OUTRO_MS });
+    const win = introWindow(tl)!;
+    assert.deepEqual(win, { startMs: 0, endMs: tl.segments[0].durationMs });
+    const pose = (t: number, startingZoomIn = true) =>
+      computeCamera(tl, sampleFrame(tl, t)!, { ...DEFAULT_CAMERA, startingZoomIn }, null);
+    const z0 = pose(0).zoom;
+    assert.ok(Math.abs(z0 - introGlobeZoom(pose(0).center[1])) < 1e-9, 'opens on the globe');
+    assert.equal(pose(0).pitch, 0, 'opens top-down');
+    // Gentle start: the first 60 fps frame has barely moved.
+    assert.ok(pose(1000 / 60).zoom - z0 < 0.01, `${pose(1000 / 60).zoom - z0}`);
+    // Monotonic descent to the rest pose.
+    let prev = z0;
+    for (let t = 0; t <= win.endMs; t += 1000 / 60) {
+      const z = pose(t).zoom;
+      assert.ok(z >= prev - 1e-9);
+      prev = z;
+    }
+    // Turned off: the first frame is already the rest pose.
+    assert.ok(Math.abs(pose(0, false).zoom - pose(win.endMs - 1e-6).zoom) < 1e-3);
   }
 });
