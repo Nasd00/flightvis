@@ -429,6 +429,13 @@ timeline, so they must produce identical geometry at equal `t`.
   size `--icon-btn` (24 px), translucent fills `--fill-1..6`, `--line-soft`,
   `--accent-wash(-strong)`. Rules use these, never raw px or rgba. Below 900 px
   the panel scrolls as one column so the stop list is never squeezed out.
+- Settings block (UI pass 2): primary controls (map, camera, pacing, frame,
+  resolution, Export) stay visible; frame rate, quality, safe-area, route and
+  preview rate live under "More settings". Auto and Manual pacing occupy the
+  same 40 px body so switching never shifts what is below. At >900 px the block
+  scrolls on its own (max 50% of the panel) and the stop list keeps a 144 px
+  floor. Overview padding is 12% of the shorter frame side, 16-90 px. Aspect
+  and resolution persist in `flightvis.prefs.v1`.
 - Reorder motion (dnd-kit's inline transition) is disabled under
   `prefers-reduced-motion`.
 - Spacing on a 4 px grid. Radii: 6 px controls, 10 px panels, 999 px pills.

@@ -412,13 +412,21 @@ input:focus-visible {
 /* ------------------------------------------------------------- settings -- */
 
 .fv-settings {
-  padding: 14px var(--gutter) var(--sp-4);
+  padding: var(--sp-3) var(--gutter) var(--sp-4);
   border-top: 1px solid var(--border);
   display: grid;
-  gap: 10px;
+  gap: var(--sp-2h);
+  /* Wide layout: settings scroll on their own, so an expanded "More settings"
+     can never push the stop list out of the panel (it keeps its floor below). */
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  max-height: 50%;
 }
+.fv-panel-scroll { min-height: 144px; }
 
-.fv-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fv-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2h); }
 
 .fv-field { display: grid; gap: var(--sp-1); }
 .fv-field > span {
@@ -436,7 +444,7 @@ input[type='range'] { width: 100%; accent-color: var(--accent); }
 .fv-primary,
 .fv-ghost {
   flex: 1;
-  padding: 9px 12px;
+  padding: var(--sp-2h) var(--sp-3);
   font: inherit;
   font-size: var(--fs-button);
   font-weight: 600;
@@ -564,7 +572,8 @@ input[type='range'] { width: 100%; accent-color: var(--accent); }
    * its natural height and settings follow it.
    */
   .fv-panel { overflow-y: auto; max-height: 60vh; }
-  .fv-panel-scroll { flex: none; overflow: visible; }
+  .fv-panel-scroll { flex: none; overflow: visible; min-height: 0; }
+  .fv-settings { overflow: visible; max-height: none; }
   .fv-head p { display: none; }
   .maplibregl-ctrl-bottom-left { left: 0; }
   .maplibregl-ctrl-bottom-right,
