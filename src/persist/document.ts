@@ -60,6 +60,9 @@ export function applyDocument(doc: SavedTrip, history: HistoryState): void {
   useStyleStore.getState().setCameraMode(resolveCameraMode(full.cameraMode));
   // Absent in documents saved before FV-07: keep what is on screen.
   if (full.routeWidth !== undefined) useStyleStore.getState().setRouteWidth(full.routeWidth);
+  // Absent means off, not "keep what is on screen": one trip's preview must not
+  // leak into the next, and the default for an old save is off (FV-09).
+  useStyleStore.getState().setShowUpcomingRoute(full.showUpcomingRoute ?? false);
   usePlaybackStore.getState().setDurationSec(clampDuration(full.durationSec));
   useHistoryStore.getState().load(history);
 }

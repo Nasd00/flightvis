@@ -42,6 +42,11 @@ import {
   publishRouteWidth,
   resetRouteWidth,
 } from '../palette';
+import {
+  publishShowUpcomingRoute,
+  resetShowUpcomingRoute,
+  showUpcomingRoute,
+} from './route';
 import { LayerManager, type MapLayer } from '../layerManager';
 import type { RouteTheme } from './theme';
 import { buildTimeline, sampleFrame, type Timeline } from '../../anim/timeline';
@@ -164,6 +169,7 @@ function midSegment(tl: Timeline, kind: 'dwell' | 'travel', nth = 0): number {
 /* -------------------------------------------------- style-reload replay */
 
 test('a style reload replays the route, the stops and the vehicle', () => {
+  publishShowUpcomingRoute(true);
   const map = new FakeMap();
   const layers = new RouteLayers(map.asMap(), THEMES.satellite);
   layers.install();
@@ -211,7 +217,6 @@ test('every layer is rebuilt in draw order after a reload', () => {
 
   assert.deepEqual([...map.layers.keys()], before);
   assert.deepEqual(before, [
-    'fv-route-ahead',
     'fv-route-glow',
     'fv-route-line',
     'fv-country-label',
@@ -374,6 +379,7 @@ test('route colour is a feature property, read by a get expression', () => {
 });
 
 test('changing the width setting redraws the route at the new weight', () => {
+  publishShowUpcomingRoute(true);
   const map = new FakeMap();
   const layers = new RouteLayers(map.asMap(), THEMES.satellite);
   layers.install();
@@ -455,6 +461,7 @@ test('route weight is a fraction of canvas height, not pixels', () => {
 });
 
 test('look-ahead features know their true leg index', () => {
+  publishShowUpcomingRoute(true);
   const map = new FakeMap();
   const layers = new RouteLayers(map.asMap(), THEMES.satellite);
   layers.install();
@@ -498,6 +505,7 @@ test('stop styling is per feature, so the active stop is a radius not a case', (
 });
 
 test('changing theme re-emits feature colours without a reinstall', () => {
+  publishShowUpcomingRoute(true);
   const map = new FakeMap();
   const layers = new RouteLayers(map.asMap(), THEMES.satellite);
   layers.install();
@@ -695,4 +703,74 @@ test('destroy removes every source and layer it added', () => {
 
   assert.equal(map.sources.size, 0);
   assert.equal(map.layers.size, 0);
+});
+
+/* ------------------------------------------------ upcoming-route toggle (FV-09) */
+
+test.afterEach(() => resetShowUpcomingRoute());
+
+test('the look-ahead is off by default: no layer, no setData', () => {
+  assert.equal(showUpcomingRoute(), false);
+  const map = new FakeMap();
+  const layers = new RouteLayers(map.asMap(), THEMES.satellite);
+  layers.install();
+  assert.equal(map.getLayer('fv-route-ahead'), undefined);
+
+  const tl = timeline();
+  for (let t = 0; t < tl.totalMs; t += 100) layers.apply(sceneAt(tl, t));
+
+  assert.equal(map.writes('fv-route-ahead'), 0, 'the ahead source is never written');
+  assert.ok(map.writes('fv-route-done') > 0, 'the travelled route still draws');
+});
+
+test('with the look-ahead on, the layer sits under the casing and draws', () => {
+  publishShowUpcomingRoute(true);
+  const map = new FakeMap();
+  const layers = new RouteLayers(map.asMap(), THEMES.satellite);
+  layers.install();
+  assert.ok(map.getLayer('fv-route-ahead'));
+  const tl = timeline();
+  layers.apply(sceneAt(tl, midSegment(tl, 'travel', 1)));
+  assert.ok(map.collection('fv-route-ahead').features.length > 0);
+});
+
+test('toggling mid-playback takes effect at once and leaves the travelled route alone', () => {
+  const map = new FakeMap();
+  const layers = new RouteLayers(map.asMap(), THEMES.satellite);
+  layers.install();
+  const tl = timeline();
+  const t = midSegment(tl, 'travel', 1);
+  layers.apply(sceneAt(tl, t));
+  const doneWrites = map.writes('fv-route-done');
+  const doneData = JSON.stringify(map.collection('fv-route-done'));
+
+  // On, while paused: no frame is pushed, yet the preview appears.
+  publishShowUpcomingRoute(true);
+  assert.ok(map.getLayer('fv-route-ahead'));
+  assert.deepEqual(
+    map.collection('fv-route-ahead').features.map((f) => f.properties?.legIndex),
+    [2],
+  );
+  assert.equal(map.writes('fv-route-done'), doneWrites);
+  assert.equal(JSON.stringify(map.collection('fv-route-done')), doneData);
+
+  // Off again: layer gone, source cleared, and frames stop writing it.
+  publishShowUpcomingRoute(false);
+  assert.equal(map.getLayer('fv-route-ahead'), undefined);
+  assert.equal(map.collection('fv-route-ahead').features.length, 0);
+  const aheadWrites = map.writes('fv-route-ahead');
+  layers.apply(sceneAt(tl, midSegment(tl, 'travel', 0)));
+  layers.apply(sceneAt(tl, midSegment(tl, 'travel', 2)));
+  assert.equal(map.writes('fv-route-ahead'), aheadWrites);
+  assert.equal(JSON.stringify(map.collection('fv-route-done')).length > 0, true);
+});
+
+test('a style reload with the look-ahead on rebuilds it under the casing', () => {
+  publishShowUpcomingRoute(true);
+  const map = new FakeMap();
+  const layers = new RouteLayers(map.asMap(), THEMES.satellite);
+  layers.install();
+  map.reloadStyle();
+  layers.install();
+  assert.ok(map.getLayer('fv-route-ahead'));
 });
