@@ -1,0 +1,408 @@
+/* FlightVis — dark editor chrome floating over a full-bleed globe. */
+
+:root {
+  --bg: #070b16;
+  --panel: rgba(14, 19, 34, 0.9);
+  --panel-solid: #10162a;
+  --border: rgba(255, 255, 255, 0.11);
+  --text: #eaf0ff;
+  --muted: #93a0bd;
+  --accent: #ffb020;
+  --accent-ink: #231600;
+  --danger: #ff6b6b;
+  --radius: 12px;
+  --panel-w: 376px;
+  --bar-h: 72px;
+
+  color-scheme: dark;
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--text);
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--bg); overflow: hidden; }
+
+.fv-sr {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.fv-app { position: relative; height: 100%; }
+
+.fv-map { position: absolute; inset: 0; }
+.fv-map canvas { outline: none; }
+
+/* Keep MapLibre's own chrome clear of the panel and transport bar. */
+.maplibregl-ctrl-bottom-right { bottom: var(--bar-h); }
+.maplibregl-ctrl-bottom-left { bottom: var(--bar-h); left: var(--panel-w); }
+
+.fv-boot {
+  position: absolute;
+  top: 50%; left: calc(var(--panel-w) + 50%);
+  transform: translate(-50%, -50%);
+  display: grid; gap: 4px; justify-items: center;
+  padding: 14px 20px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  backdrop-filter: blur(12px);
+  font-size: 14px;
+  z-index: 3;
+}
+.fv-boot-error { border-color: var(--danger); max-width: 420px; text-align: center; }
+.fv-boot-error span { color: var(--muted); font-size: 12.5px; }
+
+/* ---------------------------------------------------------------- panel -- */
+
+.fv-panel {
+  position: absolute;
+  top: 0; left: 0; bottom: 0;
+  width: var(--panel-w);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  backdrop-filter: blur(18px);
+  z-index: 2;
+}
+
+.fv-head { padding: 18px 18px 10px; }
+.fv-head h1 {
+  margin: 0;
+  font-size: 19px;
+  letter-spacing: -0.01em;
+}
+.fv-head p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+
+/* --------------------------------------------------------------- search -- */
+
+.fv-search { position: relative; padding: 0 18px 12px; }
+
+.fv-input,
+select,
+input[type='date'] {
+  padding: 9px 11px;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.fv-input,
+.fv-field select { width: 100%; }
+.fv-input::placeholder { color: var(--muted); }
+.fv-input:focus-visible,
+select:focus-visible,
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.fv-search-spinner {
+  position: absolute;
+  right: 30px; top: 13px;
+  width: 13px; height: 13px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: fv-spin 0.7s linear infinite;
+}
+@keyframes fv-spin { to { transform: rotate(360deg); } }
+
+.fv-results {
+  position: absolute;
+  left: 18px; right: 18px; top: calc(100% - 4px);
+  margin: 0; padding: 4px;
+  list-style: none;
+  background: var(--panel-solid);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  max-height: 300px;
+  overflow-y: auto;
+  z-index: 5;
+}
+.fv-result {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+.fv-result.is-active { background: rgba(255, 176, 32, 0.16); }
+.fv-result-name { display: block; font-size: 13.5px; }
+.fv-result-context { display: block; font-size: 11.5px; color: var(--muted); }
+.fv-result-empty { padding: 10px; font-size: 12.5px; color: var(--muted); }
+
+/* ---------------------------------------------------------------- stops -- */
+
+.fv-panel-scroll { flex: 1; overflow-y: auto; padding: 0 18px; }
+
+.fv-empty {
+  margin: 10px 2px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.fv-stops { margin: 0; padding: 0; list-style: none; }
+
+.fv-stop { border-radius: 10px; }
+.fv-stop.is-active { background: rgba(255, 176, 32, 0.1); }
+
+.fv-leg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0 2px 13px;
+  margin-left: 11px;
+  border-left: 2px dashed rgba(255, 255, 255, 0.2);
+}
+.fv-mode {
+  width: auto;
+  padding: 2px 6px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+.fv-leg-dist { font-size: 11px; color: var(--muted); }
+
+/*
+ * Grid rather than a flex row: a date input has a large intrinsic minimum
+ * width in Chrome, so in a flex row it squeezes the place name to nothing.
+ * Giving it its own grid line keeps the name readable at any panel width.
+ */
+.fv-stop-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  grid-template-areas:
+    'idx name actions'
+    'idx date date';
+  align-items: center;
+  gap: 4px 8px;
+  padding: 6px;
+}
+
+.fv-stop-index {
+  grid-area: idx;
+  align-self: start;
+  display: grid;
+  place-items: center;
+  width: 22px; height: 22px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 50%;
+}
+.fv-stop.is-active .fv-stop-index { background: var(--accent); color: var(--accent-ink); }
+
+.fv-stop-main {
+  grid-area: name;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+.fv-stop-main:hover .fv-stop-name { color: var(--accent); }
+.fv-stop-name,
+.fv-stop-context { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fv-stop-name { font-size: 13.5px; }
+.fv-stop-context { font-size: 11px; color: var(--muted); }
+
+.fv-date {
+  grid-area: date;
+  justify-self: start;
+  width: auto;
+  padding: 2px 6px;
+  font-size: 11px;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+.fv-date:hover,
+.fv-date:focus { color: var(--text); border-color: var(--border); }
+
+.fv-stop-actions { grid-area: actions; align-self: start; display: flex; gap: 2px; }
+.fv-stop-actions button {
+  width: 22px; height: 22px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.fv-stop-actions button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+.fv-stop-actions button:disabled { opacity: 0.3; cursor: default; }
+.fv-remove:hover:not(:disabled) { color: var(--danger) !important; }
+
+/* ------------------------------------------------------------- settings -- */
+
+.fv-settings {
+  padding: 14px 18px 16px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 10px;
+}
+
+.fv-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+.fv-field { display: grid; gap: 4px; }
+.fv-field > span {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.fv-field b { color: var(--text); }
+
+input[type='range'] { width: 100%; accent-color: var(--accent); }
+
+.fv-actions { display: flex; gap: 8px; }
+
+.fv-primary,
+.fv-ghost {
+  flex: 1;
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.fv-primary {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+}
+.fv-ghost {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--border);
+}
+.fv-primary:disabled,
+.fv-ghost:disabled { opacity: 0.4; cursor: default; }
+
+.fv-summary,
+.fv-notice,
+.fv-hint { margin: 0; font-size: 11.5px; color: var(--muted); }
+.fv-notice { color: var(--accent); }
+.fv-hint code {
+  padding: 1px 4px;
+  font-size: 10.5px;
+  background: rgba(255, 255, 255, 0.09);
+  border-radius: 4px;
+}
+
+/* ---------------------------------------------------------------- bar ---- */
+
+.fv-bar {
+  position: absolute;
+  left: var(--panel-w); right: 0; bottom: 0;
+  height: var(--bar-h);
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  backdrop-filter: blur(18px);
+  z-index: 2;
+}
+
+.fv-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 100%;
+  padding: 0 18px;
+}
+
+.fv-play {
+  flex: none;
+  width: 42px; height: 42px;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.fv-play:disabled { opacity: 0.35; cursor: default; }
+
+.fv-scrub { flex: 1; min-width: 0; display: grid; gap: 2px; }
+
+.fv-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.fv-clock { font-variant-numeric: tabular-nums; }
+.fv-now {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.fv-dist { font-variant-numeric: tabular-nums; }
+
+.fv-speed { flex: none; }
+.fv-speed select { width: auto; padding: 5px 7px; font-size: 12px; }
+.fv-bar .fv-ghost { flex: none; }
+
+/* ------------------------------------------------------------- vehicle --- */
+
+.fv-vehicle {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6));
+  will-change: transform;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------- narrow ---- */
+
+@media (max-width: 900px) {
+  :root { --panel-w: 100%; --bar-h: 64px; }
+
+  .fv-app { display: flex; flex-direction: column; }
+  .fv-map { position: relative; inset: auto; flex: 1; min-height: 45vh; }
+
+  .fv-panel {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    max-height: 55vh;
+    border-right: 0;
+    border-top: 1px solid var(--border);
+    order: 3;
+  }
+
+  .fv-bar { position: relative; inset: auto; left: 0; order: 2; }
+  .fv-boot { left: 50%; top: 22vh; }
+  .maplibregl-ctrl-bottom-left { left: 0; }
+  .maplibregl-ctrl-bottom-right,
+  .maplibregl-ctrl-bottom-left { bottom: 0; }
+}
