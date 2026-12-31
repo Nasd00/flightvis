@@ -682,7 +682,7 @@ account and no backend.
 """),
 
     issue("FV-25", "Intro sequence and country titles",
-          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31", "FV-32", "FV-35", "FV-36", "FV-40", "FV-51"], body="""
+          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31", "FV-32", "FV-35", "FV-36", "FV-40"], body="""
 **Objective** — The reference opens with a globe-to-first-stop descent and
 announces each new country. We have an unstyled zoom and no titles.
 
@@ -1628,7 +1628,7 @@ FV-27 and FV-44).
 """),
     issue("FV-51", "Adaptive zoom scheduling for extreme distance transitions",
           "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"],
-          blocked_by=["FV-50", "FV-40"], body="""
+          blocked_by=["FV-50", "FV-40", "FV-25"], body="""
 **Objective** — Product-owner request, 2026-12-31. FV-37's anticipatory zoom
 and FV-50's zoom-aware minimum flight work for similar-length consecutive
 legs. An extreme transition (e.g. a 10,000 km flight into a 5 km drive) still
