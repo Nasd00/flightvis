@@ -17,8 +17,8 @@
 .fv-more > summary::-webkit-details-marker { display: none; }
 .fv-more > summary::before {
   content: '';
-  width: 6px;
-  height: 6px;
+  width: var(--sp-1h);
+  height: var(--sp-1h);
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transform: rotate(-45deg);
