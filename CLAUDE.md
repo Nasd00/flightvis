@@ -5,6 +5,9 @@ flight-path video over a globe. Reference product: [mult.dev](https://mult.dev/)
 Reference footage lives at `multidevsample.mp4` (gitignored, 57 MB — ask the
 product owner for a copy).
 
+**Resuming after a break? Read [`docs/STATUS.md`](docs/STATUS.md) first** — it says
+what is done, what was mid-flight, and what to start next.
+
 **The work board is GitHub Issues — it is the single source of truth.**
 This file and `docs/SPEC.md` carry only the rules and values that every issue
 assumes. Nothing else is a plan; if a statement here conflicts with an issue,
@@ -199,7 +202,7 @@ this list is regenerated from them.
 | Wave | Issues |
 |---|---|
 | **1** ✅ done | `FV-01` [C] CI · `FV-05` [B] north-up camera |
-| **2** | `FV-02` [C] store slices · `FV-03` [A] layer registry · `FV-04` [B] compositor + encoder |
+| **2** | ✅ `FV-02` [C] store slices · ✅ `FV-03` [A] layer registry · `FV-04` [B] compositor + encoder |
 | **3** | `FV-06` [B] · `FV-07` [A] · `FV-08` [A] · `FV-10` [B] · `FV-13` [A] · `FV-18` [C] · `FV-20` [C] · `FV-21` [C] · `FV-22` [A] · `FV-23` [B] |
 | **4** | `FV-09` [A] · `FV-11` [B] · `FV-12` [A] · `FV-15` [B] · `FV-19` [C] |
 | **5** | `FV-14` [C] · `FV-16` [B] · `FV-24` [C] · `FV-25` [B] |
