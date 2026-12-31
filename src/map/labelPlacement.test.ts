@@ -2,7 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTimeline, sampleFrame } from '../anim/timeline';
 import { buildLegs, type Stop } from '../trip';
-import { LABEL_LEAD_FRACTION, labelLeadMs, labelRevealAt, labelRevealStartMs } from './labelPlacement';
+import {
+  ARRIVAL_LABEL_HOLD_DEPART,
+  LABEL_LEAD_FRACTION,
+  arrivalLabelWindowAt,
+  arrivalLabelWindows,
+  arrivalVehicleTimes,
+  holdAnchor,
+  labelLeadMs,
+  labelRevealAt,
+  labelRevealStartMs,
+} from './labelPlacement';
 import { LABEL_FADE_MS, labelOpacity } from './sprites/pill';
 import {
   LABEL_ANCHORS,
@@ -266,3 +276,83 @@ for (const pacing of ['auto', 'manual'] as const) {
     assert.deepEqual(revealAt(t), a);
   });
 }
+
+/* ───────────────────────── FV-41b · stable arrival pill ───────────────────────── */
+
+for (const pacing of ['auto', 'manual'] as const) {
+  const tl = buildTimeline(SHORT, buildLegs(SHORT), { totalMs: 20_000, dwellMs: 900, pacing });
+  const flights = tl.segments.filter((s) => s.kind === 'travel');
+  const windows = arrivalLabelWindows(tl.segments);
+
+  test(`FV-41b ${pacing}: one hold per arrival, from the reveal through the next departure`, () => {
+    assert.equal(windows.length, flights.length);
+    windows.forEach((w, i) => {
+      const f = flights[i];
+      assert.equal(w.stopIndex, f.stopIndex + 1);
+      assert.equal(w.revealMs, labelRevealStartMs(f));
+      assert.equal(w.landMs, f.startMs + f.durationMs);
+      assert.ok(w.revealMs < w.landMs && w.landMs <= w.departMs && w.departMs <= w.endMs);
+      const next = flights[i + 1];
+      if (next) {
+        const hold = next.holdMs ?? 0;
+        assert.equal(w.departMs, next.startMs + hold);
+        assert.ok(Math.abs(w.endMs - (w.departMs + ARRIVAL_LABEL_HOLD_DEPART * (next.durationMs - hold))) < 1e-9);
+        // Ends long before the next destination's own reveal.
+        assert.ok(w.endMs < windows[i + 1].revealMs);
+      } else {
+        assert.equal(w.endMs, w.landMs, 'the final stop holds to touchdown');
+      }
+    });
+  });
+
+  test(`FV-41b ${pacing}: the window lookup is inclusive and pure (scrub = play)`, () => {
+    const w = windows[1];
+    assert.equal(arrivalLabelWindowAt(windows, w.revealMs), w);
+    assert.equal(arrivalLabelWindowAt(windows, w.endMs), w);
+    assert.equal(arrivalLabelWindowAt(windows, w.revealMs - 1), null);
+    assert.equal(arrivalLabelWindowAt(windows, (w.landMs + w.departMs) / 2), w);
+    const again = arrivalLabelWindows(tl.segments);
+    assert.deepEqual(again, windows);
+  });
+
+  test(`FV-41b ${pacing}: vehicle samples span the approach and the early departure`, () => {
+    const w = windows[0];
+    const ts = arrivalVehicleTimes(w);
+    assert.equal(ts[0], w.revealMs);
+    assert.ok(ts.every((t) => t >= w.revealMs && t <= w.endMs));
+    assert.ok(ts.some((t) => t > w.departMs), 'departure sampled');
+  });
+}
+
+test('FV-41b: a fixed anchor is kept whatever it costs; it still repels the other pills', () => {
+  const l0 = label(0, 960, 540, { fixed: 'top' });
+  const plane = rectAround(960, 540 - 20 - 30, 80, 80);
+  const l1 = label(1, 1000, 420);
+  const out = placeLabels([l0, l1], [{ rect: plane, weight: OBSTACLE_WEIGHT.vehicle, vehicle: true }], FRAME);
+  assert.equal(out[0].anchor, 'top', 'held even under the vehicle');
+  assert.ok(out[0].opacity < 1, 'it fades rather than move');
+  const a = capsuleRect(l0, out[0].anchor);
+  const b = capsuleRect(l1, out[1].anchor);
+  const overlap = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+  assert.equal(overlap, 0, 'the other pill keeps clear of the held one');
+});
+
+test('FV-41b: the held anchor clears the vehicle across every sampled instant', () => {
+  // The aircraft comes in from above, then leaves to the left: top and left are both bad.
+  const at = (vx: number, vy: number) => ({
+    labels: [label(0, 960, 540)],
+    obstacles: [{ rect: rectAround(vx, vy, 80, 80), weight: OBSTACLE_WEIGHT.vehicle, vehicle: true }],
+  });
+  const views = [at(960, 430), at(960, 460), at(760, 540), at(700, 540)];
+  const a = holdAnchor(views, 0, FRAME);
+  assert.ok(a);
+  for (const v of views) {
+    const r = capsuleRect(v.labels[0], a!);
+    const o = v.obstacles[0].rect;
+    const overlap = Math.max(0, Math.min(r.x1, o.x1) - Math.max(r.x0, o.x0)) * Math.max(0, Math.min(r.y1, o.y1) - Math.max(r.y0, o.y0));
+    assert.equal(overlap, 0, `anchor ${a} hits the vehicle`);
+  }
+  // Pure: same views, same anchor; absent label, null.
+  assert.equal(holdAnchor(views, 0, FRAME), a);
+  assert.equal(holdAnchor(views, 7, FRAME), null);
+});
