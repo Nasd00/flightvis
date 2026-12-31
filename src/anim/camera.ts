@@ -29,7 +29,19 @@ import {
 import { OUTRO_PILL_HEADROOM } from '../map/labelPlacement';
 import { cameraPathFor, outroEase, sampleCameraPath, type PathZooms } from './cameraPath';
 import { outroAnchor, placesOf, statsBandTop, tripStats } from './stats';
-import { autoEase, flightT, LONG_LEG_KM, MEDIUM_LEG_KM, type FrameState, type Timeline } from './timeline';
+import {
+  ANTICIPATION_IN,
+  ANTICIPATION_MAX,
+  ANTICIPATION_LATE_START,
+  autoEase,
+  departureFramingWeight,
+  flightT,
+  LATE_APPROACH_FRACTION,
+  LONG_LEG_KM,
+  MEDIUM_LEG_KM,
+  type FrameState,
+  type Timeline,
+} from './timeline';
 
 export type CameraMode = 'follow' | 'heading' | 'overview' | 'orbit';
 
@@ -226,8 +238,10 @@ export const SHORT_BAND_FADE_OCTAVES = 0.5;
  * the final approach, where lateral motion has dropped and the camera path has
  * converged on the destination's arrival anchor. Replaces FV-37's
  * `ANTICIPATION_DEFER = 0.6` of flight *time*, which deferred only zoom-outs.
+ * Value 0.65, defined in `timeline.ts` so the adaptive dwell (FV-51) can size
+ * the approach without importing the camera.
  */
-export const ANTICIPATION_LATE_START = 0.65;
+export { ANTICIPATION_LATE_START };
 
 /**
  * Fastest a close-in may make the camera zoom, levels per ms (1.5 levels per
@@ -240,13 +254,35 @@ export const MAX_ZOOM_RATE = 0.015;
 const CLOSE_IN_BUDGET_SOFTNESS = 1;
 
 /**
+ * Bounds on a zoom-in FV-51 has scheduled (an arrival `timeline.ts` extended),
+ * checked by `camera.test.ts` across 2,000–19,000 km flights into 2–20 km
+ * hops. The extension is sized so the approach averages
+ * `ZOOM_TRANSITION_RATE`, i.e. `MAX_ZOOM_RATE` at its steepest; the
+ * distance-paced blend overshoots that by up to this factor (measured ≤ 5 %).
+ * Ordinary arrivals keep FV-52's late blend untouched, including its
+ * acceleration (≈ 140 levels/s² on the reference trip's Pittsburgh → CMU).
+ */
+export const SCHEDULED_ZOOM_RATE_TOLERANCE = 1.06;
+/** Acceleration bound on a scheduled zoom-in, levels/s² (measured ≤ 75; ≈ 130 before FV-51). */
+export const MAX_ZOOM_ACCEL = 80;
+/**
+ * Minimum departure framing (FV-51): where an arrival was extended, the hop
+ * departs within this many levels of its own framing (`legZoomFor`). 0.25
+ * level is ≥ 84 % of its framed span; before FV-51 it was ≈ 46 %.
+ */
+export const DEPARTURE_FRAMING_TOLERANCE = 0.25;
+
+/**
  * Anticipatory zoom-in (FV-37, owner feedback on #90): a stop next to a short
  * leg already sits this fraction of the way from home to that leg's close-in
  * (FV-32 used ½). The mirror of anticipatory zoom-out: the camera is nearly
  * at the hop's framing when the vehicle departs. Its strength scales with the
  * close-in itself, so it fades to nothing across the short → medium fade.
+ * Value 0.75, defined in `timeline.ts` (FV-51 sizes its dwell with it). Where
+ * FV-51 extends the arrival, the stop moves on to the hop's full framing
+ * (`departureFramingWeight`).
  */
-export const ANTICIPATION_IN = 0.75;
+export { ANTICIPATION_IN };
 
 /**
  * Fraction of a short leg's flight over which it closes the remaining
@@ -280,9 +316,9 @@ export const ZOOM_AMPLITUDE = 0.85;
  * `ANTICIPATION_MAX · tanh(excess / ANTICIPATION_MAX)` — so it is never a hard
  * clamp: small anticipations pass through almost unchanged, large ones
  * saturate. Whatever the next leg still needs, it widens to during its own
- * flight.
+ * flight. Value 1.0, defined in `timeline.ts` (FV-51 mirrors the stop zoom).
  */
-export const ANTICIPATION_MAX = 1.0;
+export { ANTICIPATION_MAX };
 
 /** Where a leg sits and how it is seen, for screen-space framing (FV-37). */
 export interface LegGeometry {
@@ -485,10 +521,42 @@ export function boundaryZoom(
   if (Math.min(I, O) < H) {
     const raw = Math.min(H, Math.max(I, O), (I + H) / 2, (O + H) / 2);
     const closer = Math.max(I, O);
-    return closer - ANTICIPATION_MAX * Math.tanh((closer - raw) / ANTICIPATION_MAX);
+    return withDepartureFraming(
+      timeline,
+      stopIndex,
+      O,
+      closer - ANTICIPATION_MAX * Math.tanh((closer - raw) / ANTICIPATION_MAX),
+    );
   }
   const a = ANTICIPATION_IN;
-  return Math.max(H, Math.min(I, O), H + a * (I - H), H + a * (O - H));
+  return withDepartureFraming(
+    timeline,
+    stopIndex,
+    O,
+    Math.max(H, Math.min(I, O), H + a * (I - H), H + a * (O - H)),
+  );
+}
+
+/**
+ * Adaptive arrival dwell at stop `stopIndex` (FV-51), ms: the extension
+ * `timeline.ts` gave the hold before the departure from it, 0 where none.
+ */
+function adaptiveDwellAt(timeline: Timeline, stopIndex: number): number {
+  if (stopIndex <= 0 || stopIndex >= timeline.legs.length) return 0;
+  const seg = timeline.segments.find((s) => s.kind === 'travel' && s.legIndex === stopIndex);
+  return seg?.adaptiveDwellMs ?? 0;
+}
+
+/**
+ * Minimum departure framing (FV-51): where the arrival was extended, the stop
+ * moves from FV-37's anticipation toward the outbound hop's full framing `O`,
+ * by `departureFramingWeight` of the extension, so the hop is framed when it
+ * departs. Identity at every stop with no extension.
+ */
+function withDepartureFraming(timeline: Timeline, stopIndex: number, O: number, zoom: number): number {
+  const ext = adaptiveDwellAt(timeline, stopIndex);
+  if (ext <= 0 || O <= zoom) return zoom;
+  return zoom + (O - zoom) * departureFramingWeight(ext);
 }
 
 /**
@@ -512,11 +580,11 @@ export function boundaryZoom(
  * acceleration at each join: C², no jerk spike. Targets, boundary zooms and
  * durations are unchanged; only when their influence applies moved.
  */
-function travelZoom(timeline: Timeline, legIndex: number, t: number, pitch: number): number {
+function travelZoom(timeline: Timeline, legIndex: number, t: number, pitch: number, afterMs = 0): number {
   const from = boundaryZoom(timeline, legIndex, pitch);
   const to = boundaryZoom(timeline, legIndex + 1, pitch);
   const peak = legZoomFor(timeline, legIndex, pitch);
-  const late = lateBlend(timeline, t);
+  const late = extendedLateBlend(timeline, legIndex, t, afterMs);
   // The leg's own framing, kept between the two stops so a leg that fits at
   // either never zooms in and back out: the leg's target where it lies
   // between them, else the nearer stop. What remains, `to − own`, is
@@ -554,10 +622,55 @@ export function lateBlend(timeline: Timeline, t: number): number {
   return smootherstep((progress - ANTICIPATION_LATE_START) / (1 - ANTICIPATION_LATE_START));
 }
 
+/**
+ * `lateBlend` with FV-51's adaptive arrival dwell: where the arrival stop's
+ * hold was extended by `ext` ms, the blend runs on through the first `ext` ms
+ * after landing (`afterMs`), so an extreme zoom-in is spread over the approach
+ * and the extension instead of the approach alone. Its distance-like
+ * parameter carries on past landing at the landing speed (`autoEase'(1) =
+ * ½` per flight), rising quadratically to the approach's mean pace: C¹ at
+ * touchdown, flat at the end, and exactly `lateBlend` as `ext → 0`.
+ */
+function extendedLateBlend(timeline: Timeline, legIndex: number, t: number, afterMs: number): number {
+  const ext = adaptiveDwellAt(timeline, legIndex + 1);
+  if (ext <= 0) return lateBlend(timeline, t);
+  const seg = timeline.segments.find((s) => s.kind === 'travel' && s.legIndex === legIndex);
+  const T = seg ? Math.max(1, seg.durationMs - (seg.holdMs ?? 0)) : 1;
+  const L = ANTICIPATION_LATE_START;
+  const quad = (s: number) => 0.5 * (s / T) + ((EXTENSION_PACE - 0.5) / (2 * T * ext)) * s * s;
+  const s = clamp(afterMs, 0, ext);
+  const progress = s > 0 ? 1 + quad(s) : autoEase(t);
+  const byDistance = clamp((progress - L) / (1 + quad(ext) - L), 0, 1);
+  // Paced by distance, the blend slows into touchdown (`autoEase'` falls to
+  // ½) and picks up again after it: a visible pulse once the extension is
+  // long. So as the extension grows it hands over to a blend paced by time
+  // across the same window — one even hump — with the departure-framing
+  // weight, which is 0 as `ext → 0` (pure FV-52) and 1 from 500 ms.
+  const windowMs = LATE_APPROACH_FRACTION * T + ext;
+  const byTime = clamp((t * T + s - (1 - LATE_APPROACH_FRACTION) * T) / windowMs, 0, 1);
+  const k = departureFramingWeight(ext);
+  return smootherstep((1 - k) * byDistance + k * byTime);
+}
+
+/**
+ * Pace the extended blend's progress reaches at the end of the extension,
+ * per flight duration (FV-51). From touchdown's ½ it averages 0.875 — about
+ * the late approach's own mean (0.35 of distance over ≈ 0.38 of the flight) —
+ * so the post-landing part reads as the same zoom carrying on, not a new move.
+ */
+const EXTENSION_PACE = 1.25;
+
 function zoomFor(timeline: Timeline, frame: FrameState, pitch: number): number {
-  return frame.segment.kind === 'travel'
-    ? travelZoom(timeline, frame.segment.legIndex, flightT(frame.segment, frame.segmentT), pitch)
-    : boundaryZoom(timeline, frame.segment.stopIndex, pitch);
+  const seg = frame.segment;
+  if (seg.kind !== 'travel') return boundaryZoom(timeline, seg.stopIndex, pitch);
+  // FV-51: the head of an extended hold still belongs to the inbound flight's
+  // zoom-in, which runs on through the extension.
+  const ext = seg.adaptiveDwellMs ?? 0;
+  const heldMs = frame.segmentT * seg.durationMs;
+  if (ext > 0 && seg.legIndex > 0 && heldMs < ext) {
+    return travelZoom(timeline, seg.legIndex - 1, 1, pitch, heldMs);
+  }
+  return travelZoom(timeline, seg.legIndex, flightT(seg, frame.segmentT), pitch);
 }
 
 /**

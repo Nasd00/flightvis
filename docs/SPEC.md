@@ -583,6 +583,24 @@ asked for it to be removed on 2026-12-31: flights are plain `T(d)` again, and
 band changes are absorbed by the late anticipation blend (§ Adaptive zoom,
 "Late anticipation (FV-52)") instead of extra time.
 
+### Adaptive zoom scheduling (FV-51)
+
+Owner request, 2026-12-31, retried on top of FV-52's late blend (#110). An
+extreme zoom-in (a 10,000 km flight into a 5 km hop) ran ≈ 7 levels in the
+last ≈ 0.8 s of the flight, peaking at 17 levels/s, while the camera centre
+was still catching up with the destination; the hop departed at ≈ 46 % of its
+framed span. Auto pacing only; ordinary arrivals keep FV-52's curve exactly
+(the reference trip is segment-for-segment and pose-for-pose unchanged).
+A/B: `?adaptiveZoom=0` turns it off (`TimelineOptions.adaptiveZoom`).
+
+| Quantity | Value | Why |
+|---|---|---|
+| Adaptive arrival dwell | `timeline.ts`: `need = Δ / ZOOM_TRANSITION_RATE`, **8 levels/s**; `available = share · LATE_APPROACH_FRACTION · T(inbound)`; the hold grows by the shortfall, capped at **`ADAPTIVE_DWELL_CAP_MS` = 1500** | 8 levels/s mean is a smootherstep peaking at FV-37's 15 levels/s. `Δ` runs from the inbound leg's framing to the stop's (`legZoomEstimate`, mirroring `boundaryZoom`). `share` = 1 after a home-zoom leg, ½ after one widened ≥ 1 level, which is still crossing the ground fast when its approach opens. 10,000 km → 5 km: +610 ms. The widest gap needs ≈ 1.1 s, so the cap is a backstop. Zoom-outs: 0 |
+| Dynamic transition window | The inbound flight's late blend runs on through the extension, handing over (by the departure-framing weight) from distance pacing to time pacing across approach + extension | One even zoom hump that grows with `Δ`; 10,000 km → 5 km peaks at 10.2 levels/s, 25 levels/s² (was 17 / 73) |
+| Minimum departure framing | At an extended stop the zoom moves from FV-37's 0.75 anticipation to the hop's own framing by `smootherstep(ext / DEPARTURE_FRAMING_RAMP_MS)`, **500 ms**; tolerance **0.25 level** | The hop departs framed (span 0.297 of the short side, target 0.32; was 0.078 on screen) |
+| Bounds on scheduled zoom-ins | Velocity ≤ `MAX_ZOOM_RATE` × **1.06**, acceleration ≤ **`MAX_ZOOM_ACCEL` = 80 levels/s²** over 2,000–19,000 km into 2–20 km | Pure functions of `t`. Not applied to ordinary arrivals: FV-52's late blend reaches ≈ 15 levels/s and ≈ 140 levels/s² on the reference trip by owner-approved design |
+| Logarithmic interpolation | Confirmed: every zoom blend in `camera.ts` is linear in zoom level (log2 of scale) | No change |
+
 ### Closing screen (FV-35, FV-40)
 
 Product-owner direction, 2026-12-30 (reverses the earlier "no outro" decision).

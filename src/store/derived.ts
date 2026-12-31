@@ -27,6 +27,13 @@ import { getPlayer, usePlaybackStore } from './playback';
 import { legPathsFor, legRouteKey, useRoutesStore, type RouteEntries, type RouteEntry } from './routes';
 import { useTripStore } from './trip';
 
+/**
+ * A/B switch for FV-51's adaptive arrival dwell: `?adaptiveZoom=0` turns it
+ * off. Read once at load; on by default, and outside a browser (tests).
+ */
+const ADAPTIVE_ZOOM =
+  typeof location === 'undefined' || new URLSearchParams(location.search).get('adaptiveZoom') !== '0';
+
 let legsKey: Stop[] | null = null;
 let legsValue: Leg[] = [];
 
@@ -102,6 +109,7 @@ export function selectTimeline(
           ...DEFAULT_TIMELINE,
           totalMs: durationSec * 1000,
           pacing,
+          adaptiveZoom: ADAPTIVE_ZOOM,
         }, paths);
   return timelineValue;
 }
