@@ -1,50 +1,50 @@
 /**
- * Writes the trip back to localStorage whenever any of it changes.
+ * Mount-once wiring for everything that watches the editor and nothing renders.
  *
  * Reading is `savedTrip.ts`'s job and happens once, at slice construction; this
- * is only the write half. Subscriptions are to the stores themselves rather
- * than to a React effect, so persistence does not depend on anything rendering.
+ * is still only the write half, and it is still subscriptions to the stores
+ * themselves rather than a React effect, so persistence does not depend on
+ * anything rendering.
+ *
+ * What FV-18 changed is that the write is no longer here. Trips are plural now,
+ * and deciding which one is open, migrating a trip saved by the single-trip
+ * build, and debouncing the write all live together in `persist/trips.ts` —
+ * they are one decision and splitting them needed a flush in one direction and
+ * an active trip id in the other. What is left in this file is the three
+ * subscriptions, the keyboard binding, and the effect that starts them, which
+ * is the part `App.tsx` reaches for.
  */
 
 import { useEffect } from 'react';
+import { snapshotDocument } from '../persist/document';
+import { scheduleSave, startAutosave } from '../persist/trips';
 import { usePlaybackStore } from './playback';
 import { useStyleStore } from './style';
-import { useTripStore } from './trip';
-import { STORAGE_KEY, toSavedTrip, type SavedTrip } from './savedTrip';
+import { startHistoryShortcuts, useTripStore } from './trip';
+import type { SavedTrip } from './savedTrip';
 
+/** The document as it stands. Kept exported from here because this is where
+ *  callers have always asked for it. */
 export function snapshotTrip(): SavedTrip {
-  return toSavedTrip({
-    ...useTripStore.getState(),
-    ...useStyleStore.getState(),
-    ...usePlaybackStore.getState(),
-  });
+  return snapshotDocument();
 }
-
-let lastSaved = '';
 
 /**
- * The playback slice also carries state that is not persisted (`playing`,
- * `mapReady`), so compare the serialised document and skip a write that would
- * not change anything.
+ * Start persisting, and bind ⌘Z.
+ *
+ * Returns an unsubscribe, so a double-invoked effect in StrictMode cannot leave
+ * two subscriptions behind. The undo shortcut is bound here rather than in a
+ * component because it is global — it works whatever has focus, including
+ * nothing — and because this is already the one place the editor's
+ * non-rendering machinery is started and stopped as a unit.
  */
-function save(): void {
-  const json = JSON.stringify(snapshotTrip());
-  if (json === lastSaved) return;
-  lastSaved = json;
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, json);
-  } catch {
-    // Private browsing or a full quota — not worth interrupting the user.
-  }
-}
-
-/** Start persisting. Returns an unsubscribe, so a double-invoked effect in
- *  StrictMode cannot leave two subscriptions behind. */
 export function startPersistence(): () => void {
   const unsubscribes = [
-    useTripStore.subscribe(save),
-    useStyleStore.subscribe(save),
-    usePlaybackStore.subscribe(save),
+    useTripStore.subscribe(scheduleSave),
+    useStyleStore.subscribe(scheduleSave),
+    usePlaybackStore.subscribe(scheduleSave),
+    startHistoryShortcuts(),
+    startAutosave(),
   ];
   return () => {
     for (const off of unsubscribes) off();
