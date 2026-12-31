@@ -57,6 +57,22 @@ class FakeMap {
   readonly sources = new Map<string, { data: unknown; writes: number }>();
   readonly layers = new Map<string, Record<string, unknown>>();
 
+  readonly images = new Set<string>();
+  hasImage(id: string): boolean {
+    return this.images.has(id);
+  }
+  addImage(id: string): void {
+    this.images.add(id);
+  }
+  removeImage(id: string): void {
+    this.images.delete(id);
+  }
+  on(): void {}
+  off(): void {}
+  getCanvas() {
+    return { clientHeight: 1080, clientWidth: 1920 };
+  }
+
   getSource(id: string): FakeSource | undefined {
     const entry = this.sources.get(id);
     if (!entry) return undefined;
@@ -494,7 +510,9 @@ test('stop styling is per feature, so the active stop is a radius not a case', (
   const active = features.filter((f) => f.properties?.active === true);
   assert.equal(active.length, 1);
   assert.equal(active[0].properties?.radius, 7);
-  assert.ok(features.every((f) => f.properties?.labelColor === THEMES.dark.label));
+  // Pills are a fixed dark translucent capsule in every theme (SPEC §2), so a
+  // stop carries a sprite id rather than a label colour.
+  assert.ok(features.every((f) => String(f.properties?.pill).startsWith('fv-pill:')));
 });
 
 test('changing theme re-emits feature colours without a reinstall', () => {
@@ -518,8 +536,8 @@ test('changing theme re-emits feature colours without a reinstall', () => {
     'setTheme has to clear the route cache or the replay is deduped away',
   );
   assert.equal(
-    map.collection('fv-stops').features[0].properties?.labelColor,
-    THEMES.light.label,
+    map.collection('fv-stops').features[0].properties?.halo,
+    THEMES.light.dotHalo,
   );
   // ...and the per-leg hues, which are not themed, survive the replay rather
   // than being dropped by it. Switching basemap must not repaint the trip.
@@ -530,12 +548,12 @@ test('changing theme re-emits feature colours without a reinstall', () => {
 
 /* -------------------------------------------------------------- the font */
 
-test('text-font is a single font, never a stack', () => {
+test('text-font is a single font, never a stack (country label only; stops are pills)', () => {
   const map = new FakeMap();
   const layers = new RouteLayers(map.asMap(), THEMES.satellite);
   layers.install();
 
-  for (const id of ['fv-stop-label', 'fv-country-label']) {
+  for (const id of ['fv-country-label']) {
     const layer = map.getLayer(id) as { layout: Record<string, unknown> };
     const font = layer.layout['text-font'] as string[];
     assert.deepEqual(

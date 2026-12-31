@@ -106,6 +106,34 @@ as well as 16:9. Express as e.g. `0.034 * outputHeight`.
 Numerals are tabular with tight tracking (−0.02 em). Thousands are
 space-grouped (`5 540`), matching the reference.
 
+### Place pill (FV-12)
+
+Sprite registered with `map.addImage()`, placed by a symbol layer; the single
+source of truth is `src/map/sprites/pill.ts`. All sizes are fractions of the
+map's height. Measured from the reference at t=20.2 s (pill 83 px tall in a
+1080 px frame, 0.077); ours is deliberately a little smaller so a 50-stop trip
+still lays out.
+
+| Token | Value |
+|---|---|
+| Height | 0.066 |
+| Font | system sans, 600, 0.036 |
+| Horizontal padding | 0.026 |
+| Flag-to-name gap | 0.016 |
+| Flag glyph height | 0.5 of pill height |
+| Radius | full (0.5 of pill height) |
+| Fill / hairline | `rgba(28,22,18,.55)` / `rgba(255,255,255,.14)` |
+| Text / shadow | white / `rgba(0,0,0,.35)` 1 px |
+| Drop shadow | `rgba(0,0,0,.35)`, blur 0.012, y 0.004 |
+| Clear space above dot | 0.02 (shadow included) |
+| Max width | 0.5 of map width, then the name ends in `…` |
+
+The pill is the same fixed dark capsule in every theme. Where the platform
+draws no colour flag emoji (Windows), a two-letter country badge replaces it;
+support is detected by rendering a flag and looking for saturated pixels, not
+by user agent. Collisions: newest stop wins (`symbol-sort-key`). Timeline-driven
+label fades (§4) are not part of this issue.
+
 ### HUD frame geometry
 
 Values FV-04 had to pin down to build the HUD canvas. Every one is a fraction

@@ -41,6 +41,22 @@ class FakeMap {
   readonly sources = new Map<string, { data: unknown; writes: number }>();
   readonly layers = new Map<string, Record<string, unknown>>();
 
+  readonly images = new Set<string>();
+  hasImage(id: string): boolean {
+    return this.images.has(id);
+  }
+  addImage(id: string): void {
+    this.images.add(id);
+  }
+  removeImage(id: string): void {
+    this.images.delete(id);
+  }
+  on(): void {}
+  off(): void {}
+  getCanvas() {
+    return { clientHeight: 1080, clientWidth: 1920 };
+  }
+
   getSource(id: string) {
     const entry = this.sources.get(id);
     if (!entry) return undefined;
