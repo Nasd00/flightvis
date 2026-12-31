@@ -10,6 +10,7 @@ import { create } from 'zustand';
 import { CAMERA_MODES, DEFAULT_CAMERA, type CameraMode, type CameraOptions } from '../anim/camera';
 import { DEFAULT_BASEMAP_ID } from '../map/basemaps';
 import { ROUTE_WIDTH, clampRouteWidth, publishRouteWidth } from '../map/palette';
+import { publishShowUpcomingRoute } from '../map/layers/route';
 import { loadSavedTrip } from './savedTrip';
 
 export { ROUTE_WIDTH } from '../map/palette';
@@ -36,22 +37,34 @@ export interface StyleState {
    * above so a panel never has to import a map module to draw a slider.
    */
   routeWidth: number;
+  /**
+   * Draw the dashed preview of the legs not yet flown. Default `false`: the
+   * reference has none (FV-09). FV-14 builds the control; read it with
+   * `selectShowUpcomingRoute` and write it with `setShowUpcomingRoute`.
+   */
+  showUpcomingRoute: boolean;
   setBasemap: (id: string) => void;
   setCameraMode: (mode: CameraMode) => void;
   setRouteWidth: (width: number) => void;
+  setShowUpcomingRoute: (show: boolean) => void;
 }
 
 export const useStyleStore = create<StyleState>()((set) => ({
   basemapId: loadSavedTrip().basemapId ?? DEFAULT_BASEMAP_ID,
   cameraMode: INITIAL_MODE,
   routeWidth: clampRouteWidth(loadSavedTrip().routeWidth ?? ROUTE_WIDTH.default),
+  // Strictly `true` turns it on, so anything else in a save reads as off.
+  showUpcomingRoute: loadSavedTrip().showUpcomingRoute === true,
 
   setBasemap: (basemapId) => set({ basemapId }),
   setCameraMode: (cameraMode) => set({ cameraMode }),
   // Clamped on the way in rather than at the control, so a width restored from
   // a future build's settings document cannot render an invisible route.
   setRouteWidth: (width) => set({ routeWidth: clampRouteWidth(width) }),
+  setShowUpcomingRoute: (showUpcomingRoute) => set({ showUpcomingRoute }),
 }));
+
+export const selectShowUpcomingRoute = (s: StyleState): boolean => s.showUpcomingRoute;
 
 export const selectCameraOptions = (s: StyleState): CameraOptions => CAMERA_OPTIONS[s.cameraMode];
 
@@ -67,3 +80,7 @@ export const selectCameraOptions = (s: StyleState): CameraOptions => CAMERA_OPTI
  */
 publishRouteWidth(useStyleStore.getState().routeWidth);
 useStyleStore.subscribe((s) => publishRouteWidth(s.routeWidth));
+
+/** The same push for the look-ahead flag (see `route.ts`). */
+publishShowUpcomingRoute(useStyleStore.getState().showUpcomingRoute);
+useStyleStore.subscribe((s) => publishShowUpcomingRoute(s.showUpcomingRoute));

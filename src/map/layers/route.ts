@@ -98,6 +98,51 @@ function zoomScaled(width: ExpressionSpecification): ExpressionSpecification {
   return ['interpolate', ['linear'], ['zoom'], ...stops] as ExpressionSpecification;
 }
 
+/**
+ * The live "show the upcoming route" flag, as the renderer sees it.
+ *
+ * Same shape and same reason as the width channel in `palette.ts`: the layer
+ * must not import the store (see `styleRouteWidth`), so `src/store/style.ts`
+ * publishes every change here. It lives in this file because the flag decides
+ * whether this layer draws a preview at all, and nothing else reads it. Default
+ * `false`: the reference draws no look-ahead (FV-09).
+ */
+let liveShowUpcoming = false;
+const upcomingListeners = new Set<() => void>();
+
+export function showUpcomingRoute(): boolean {
+  return liveShowUpcoming;
+}
+
+export function publishShowUpcomingRoute(show: boolean): void {
+  if (show === liveShowUpcoming) return;
+  liveShowUpcoming = show;
+  for (const listener of [...upcomingListeners]) listener();
+}
+
+export function onShowUpcomingRouteChange(listener: () => void): () => void {
+  upcomingListeners.add(listener);
+  return () => {
+    upcomingListeners.delete(listener);
+  };
+}
+
+/** Test seam: forget every listener and go back to the default (off). */
+export function resetShowUpcomingRoute(): void {
+  upcomingListeners.clear();
+  liveShowUpcoming = false;
+}
+
+export interface UpcomingSource {
+  get(): boolean;
+  subscribe(onChange: () => void): () => void;
+}
+
+export const styleUpcomingRoute: UpcomingSource = {
+  get: showUpcomingRoute,
+  subscribe: onShowUpcomingRouteChange,
+};
+
 export interface RoutePayload {
   /** Completed legs plus the partially drawn current one. */
   travelled: LngLat[][];
@@ -118,6 +163,11 @@ export class RouteLayer implements MapLayer<RoutePayload> {
   private theme: RouteTheme;
   private width: RouteWidthSource;
   private unsubscribeWidth: (() => void) | null = null;
+  private upcoming: UpcomingSource;
+  private unsubscribeUpcoming: (() => void) | null = null;
+  /** The newest look-ahead seen, written or not, so enabling it can draw at once. */
+  private latestAhead: LngLat[][] = [];
+  private latestOffset = 0;
   private appliedTravelled: LngLat[][] | null = null;
   private appliedAhead: LngLat[][] | null = null;
   /** The look-ahead's leg offset, kept so a width change can redraw it alone. */
@@ -126,10 +176,17 @@ export class RouteLayer implements MapLayer<RoutePayload> {
   private appliedWidth: number | null = null;
   private readonly onResize = (): void => this.rewriteForWidth();
 
-  constructor(map: MLMap, theme: RouteTheme, width: RouteWidthSource = styleRouteWidth) {
+  constructor(
+    map: MLMap,
+    theme: RouteTheme,
+    width: RouteWidthSource = styleRouteWidth,
+    upcoming: UpcomingSource = styleUpcomingRoute,
+  ) {
     this.map = map;
     this.theme = theme;
     this.width = width;
+    this.upcoming = upcoming;
+    this.unsubscribeUpcoming = upcoming.subscribe(() => this.syncUpcoming());
     this.unsubscribeWidth = width.subscribe(() => this.rewriteForWidth());
     // The weight is a fraction of the canvas height (CLAUDE.md invariant 4):
     // a window resize changes what 8 "reference" pixels come to.
@@ -159,23 +216,7 @@ export class RouteLayer implements MapLayer<RoutePayload> {
     this.appliedAhead = null;
     this.appliedWidth = null;
 
-    if (!map.getLayer(LAYER_AHEAD)) {
-      map.addLayer({
-        id: LAYER_AHEAD,
-        type: 'line',
-        source: SRC_AHEAD,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': colorFrom('color', t.ahead),
-          'line-width': zoomScaled(
-            numberFrom('width', ROUTE_WIDTH.default * AHEAD_WIDTH_RATIO),
-          ),
-          // Dash patterns are cross-faded, not plainly data-driven, so this one
-          // stays a constant until a feature actually needs to vary it.
-          'line-dasharray': [2, 3],
-        },
-      });
-    }
+    if (this.upcoming.get()) this.addAheadLayer();
 
     // FV-03's glow was a themed halo in the theme's own hue. Under per-leg
     // colour that would paint one theme colour under seven different lines, so
@@ -208,6 +249,53 @@ export class RouteLayer implements MapLayer<RoutePayload> {
           'line-width': lineWidth,
         },
       });
+    }
+  }
+
+  /**
+   * The dashed preview layer. Only exists while the flag is on, so with it off
+   * MapLibre has nothing to render and we have nothing to write.
+   */
+  private addAheadLayer(): void {
+    const map = this.map;
+    if (map.getLayer(LAYER_AHEAD)) return;
+    map.addLayer(
+      {
+        id: LAYER_AHEAD,
+        type: 'line',
+        source: SRC_AHEAD,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': colorFrom('color', this.theme.ahead),
+          'line-width': zoomScaled(
+            numberFrom('width', ROUTE_WIDTH.default * AHEAD_WIDTH_RATIO),
+          ),
+          // Dash patterns are cross-faded, not plainly data-driven, so this one
+          // stays a constant until a feature actually needs to vary it.
+          'line-dasharray': [2, 3],
+        },
+      },
+      // Under the casing and the line, as it was when always installed.
+      map.getLayer(LAYER_GLOW) ? LAYER_GLOW : undefined,
+    );
+  }
+
+  /** React to the flag changing, immediately and without touching the travelled route. */
+  private syncUpcoming(): void {
+    const map = this.map;
+    if (this.upcoming.get()) {
+      this.addAheadLayer();
+      this.appliedAhead = null;
+      if (this.appliedTravelled !== null) {
+        const width = this.effectiveWidth();
+        this.setSource(SRC_AHEAD, this.aheadFeatures(this.latestAhead, this.latestOffset, width));
+        this.appliedAhead = this.latestAhead;
+        this.appliedOffset = this.latestOffset;
+      }
+    } else {
+      if (map.getLayer(LAYER_AHEAD)) map.removeLayer(LAYER_AHEAD);
+      if (this.appliedAhead !== null) this.setSource(SRC_AHEAD, []);
+      this.appliedAhead = null;
     }
   }
 
@@ -247,12 +335,18 @@ export class RouteLayer implements MapLayer<RoutePayload> {
       this.appliedTravelled = travelled;
     }
 
+    const offset = Math.max(0, legCount - ahead.length);
+    this.latestAhead = ahead;
+    this.latestOffset = offset;
+
+    // Off means off: no features built, no setData, not just a hidden layer.
+    if (!this.upcoming.get()) return;
+
     if (
       resized ||
       this.appliedAhead === null ||
       !sameSegments(this.appliedAhead, ahead)
     ) {
-      const offset = Math.max(0, legCount - ahead.length);
       this.setSource(SRC_AHEAD, this.aheadFeatures(ahead, offset, width));
       this.appliedAhead = ahead;
       this.appliedOffset = offset;
@@ -264,6 +358,8 @@ export class RouteLayer implements MapLayer<RoutePayload> {
     map.off?.('resize', this.onResize);
     this.unsubscribeWidth?.();
     this.unsubscribeWidth = null;
+    this.unsubscribeUpcoming?.();
+    this.unsubscribeUpcoming = null;
     for (const id of [LAYER_LINE, LAYER_GLOW, LAYER_AHEAD]) {
       if (map.getLayer(id)) map.removeLayer(id);
     }

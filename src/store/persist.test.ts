@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { exportNoticeFor } from './export';
 import { clampDuration, usePlaybackStore } from './playback';
+import { emptyDoc } from '../persist/schema';
 import { parseSavedTrip, toSavedTrip } from './savedTrip';
 
 test('a missing or broken saved trip degrades to defaults', () => {
@@ -48,6 +49,7 @@ test('the saved document is a projection, not the whole editor state', () => {
     basemapId: 'satellite',
     cameraMode: 'orbit',
     routeWidth: 12,
+    showUpcomingRoute: true,
     ...usePlaybackStore.getState(),
   });
   assert.deepEqual(Object.keys(snapshot).sort(), [
@@ -55,12 +57,14 @@ test('the saved document is a projection, not the whole editor state', () => {
     'cameraMode',
     'durationSec',
     'routeWidth',
+    'showUpcomingRoute',
     'stops',
   ]);
   assert.equal(snapshot.basemapId, 'satellite');
   assert.equal(snapshot.cameraMode, 'orbit');
   assert.equal(snapshot.durationSec, 42);
   assert.equal(snapshot.routeWidth, 12, 'the weight setting persists');
+  assert.equal(snapshot.showUpcomingRoute, true, 'the look-ahead setting persists');
 
   // And a round trip through the parser gives the same document back.
   assert.deepEqual(parseSavedTrip(JSON.stringify(snapshot)), snapshot);
@@ -75,4 +79,17 @@ test('a cancelled export is reported as cancelled, not as a failure', () => {
   assert.equal(exportNoticeFor(new Error('No encoder')), 'No encoder');
   assert.equal(exportNoticeFor(new Error('')), 'Export failed.');
   assert.equal(exportNoticeFor('nope'), 'Export failed.');
+});
+
+test('the look-ahead defaults off for new trips and for saves without the field', () => {
+  // A save from before FV-09.
+  const old = parseSavedTrip(
+    JSON.stringify({ stops: [], basemapId: 'satellite', durationSec: 30, cameraMode: 'follow' }),
+  );
+  assert.equal(old.showUpcomingRoute, undefined);
+  assert.equal(emptyDoc(old).showUpcomingRoute, undefined);
+  // Junk is ignored, not coerced to on.
+  assert.equal(parseSavedTrip(JSON.stringify({ showUpcomingRoute: 'yes' })).showUpcomingRoute, undefined);
+  assert.equal(parseSavedTrip(JSON.stringify({ showUpcomingRoute: true })).showUpcomingRoute, true);
+
 });

@@ -90,6 +90,7 @@ export function emptyDoc(doc: Partial<SavedTrip> = {}): SavedTrip {
     cameraMode: doc.cameraMode ?? DEFAULT_CAMERA_MODE,
     // Optional (FV-07): carried through when present, absent in older saves.
     ...(doc.routeWidth === undefined ? {} : { routeWidth: doc.routeWidth }),
+    ...(doc.showUpcomingRoute === undefined ? {} : { showUpcomingRoute: doc.showUpcomingRoute }),
   };
 }
 

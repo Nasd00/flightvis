@@ -60,6 +60,8 @@ export interface SavedTrip {
   cameraMode: CameraMode;
   /** Optional: documents written before FV-07 have none. */
   routeWidth?: number;
+  /** Optional: documents written before FV-09 have none, which reads as off. */
+  showUpcomingRoute?: boolean;
 }
 
 /**
@@ -71,8 +73,16 @@ export interface SavedTrip {
  * without a browser.
  */
 export function toSavedTrip(state: SavedTrip): SavedTrip {
-  const { stops, basemapId, durationSec, cameraMode, routeWidth } = state;
-  return { stops, basemapId, durationSec, cameraMode, routeWidth };
+  const { stops, basemapId, durationSec, cameraMode, routeWidth, showUpcomingRoute } = state;
+  return {
+    stops,
+    basemapId,
+    durationSec,
+    cameraMode,
+    routeWidth,
+    // Omitted rather than undefined, so a state without it round-trips unchanged.
+    ...(showUpcomingRoute === undefined ? {} : { showUpcomingRoute }),
+  };
 }
 
 /**
@@ -157,6 +167,9 @@ export function coerceSavedTrip(value: unknown): Partial<SavedTrip> {
   if (typeof saved.cameraMode === 'string') out.cameraMode = saved.cameraMode;
   if (typeof saved.routeWidth === 'number' && Number.isFinite(saved.routeWidth)) {
     out.routeWidth = saved.routeWidth;
+  }
+  if (typeof saved.showUpcomingRoute === 'boolean') {
+    out.showUpcomingRoute = saved.showUpcomingRoute;
   }
   return out;
 }
