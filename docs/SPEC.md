@@ -304,6 +304,26 @@ Place pills still sit on the ground. The vehicle rides the arc since FV-34
 (below).
 
 
+### Terrain (FV-23)
+
+Opt-in (`VITE_TERRAIN=on`), applied by `src/map/terrain.ts` to whichever basemap
+is loaded. Off, the map is exactly the pre-terrain one.
+
+| Value | Setting | Why |
+|---|---|---|
+| Keyless DEM | Terrarium PNG on AWS Open Data, `elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`, 256 px, `R·256 + G + B/256 − 32768` m | No key, CORS `*`. Validated by content: z9 Everest tile decodes to a max of 8,461 m, a z6 Atlantic tile to −4,738 … 3,904 m, ~2,000 distinct heights per tile; z16 is a 319-byte 404 |
+| Keyed DEM | MapTiler `terrain-rgb-v2` TileJSON, `mapbox` encoding | The DEM mult.dev's styles are built for |
+| DEM max zoom | **12** (overzoomed above) | Past z12 the detail is invisible at the zooms the camera holds; each level quadruples the tiles a sweep requests |
+| Exaggeration | **1.3** | Judgement: at 1.0 the Alps barely read under the flight camera's 30° pitch at z6–9; above ~1.6 valleys read as canyons |
+| Drapes | Released after every frame | MapLibre's per-tile drape cache is history-dependent (a stale region-highlight drape broke preview = export on 3/6 probe frames); re-draping every frame restores invariant 1 |
+| Cost (50-stop fixture, M4 Air, headless Metal, 1600×900) | GPU-synced frame **8.2 → 11.2–13.0 ms mean**, p95 15–17 → 23–27 ms; playback still a steady 60 fps | Why it is off by default |
+
+Known limitation: arcs and the vehicle are lifted above the *sphere*, not the
+terrain, so where a stop sits high (Innsbruck ~575 m, ×1.3) the last few pixels
+of an arc dip under the ground at zoom ≥ ~10. Route lines and region borders
+are draped, so they cannot z-fight.
+
+
 ### Vehicle (FV-13)
 
 The vehicle is a symbol layer in the map canvas (`fv-vehicle`), not a DOM

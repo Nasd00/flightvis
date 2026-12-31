@@ -5,7 +5,12 @@
  *   - Keyless (default): Esri World Imagery for satellite, CARTO for the flat
  *     styles. No signup, works the moment you clone the repo.
  *   - MapTiler (when VITE_MAPTILER_KEY is set): the same style set mult.dev
- *     uses, plus terrain support.
+ *     uses.
+ *
+ * 3D terrain is orthogonal to the basemap and lives in `terrain.ts` (FV-23):
+ * opt-in via VITE_TERRAIN, keyless Terrarium DEM by default, MapTiler's DEM
+ * when keyed. It is applied to whichever style is loaded, so nothing here
+ * changes with it and keyless-without-terrain styles are byte-for-byte the same.
  *
  * All styles are returned as full MapLibre StyleSpecification objects so the
  * globe projection and sky/fog can be pinned consistently across providers.
