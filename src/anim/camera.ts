@@ -68,7 +68,7 @@ export const DEFAULT_CAMERA: CameraOptions = {
   mode: 'follow',
   startingZoomIn: true,
   endingZoomOut: true,
-  pitch: 35,
+  pitch: 30,
 };
 
 export interface CameraPose {
@@ -187,15 +187,39 @@ const SHORT_HOP_GAIN = 1;
 export const SHORT_HOP_MAX_ZOOM_IN = 3;
 
 /**
+ * Every deviation from `HOME_ZOOM` — zoom-out on long legs and zoom-in on
+ * short hops alike — is scaled by this. `docs/SPEC.md` §4 "Camera refinement
+ * (FV-36)": the owner liked FV-32's behaviour but asked for "slightly reduced
+ * overall zoom amplitude". At 0.85 the State College → LAX mid-flight sits at
+ * 4.6 instead of 4.2, which still holds both ends across a 16:9 frame.
+ */
+export const ZOOM_AMPLITUDE = 0.85;
+
+/**
+ * The most a stop's zoom may sit wider than the *current* leg's own target in
+ * anticipation of the next one, in zoom levels (FV-36). Approached softly —
+ * `ANTICIPATION_MAX · tanh(excess / ANTICIPATION_MAX)` — so it is never a hard
+ * clamp: small anticipations pass through almost unchanged, large ones
+ * saturate. Whatever the next leg still needs, it widens to during its own
+ * flight.
+ */
+export const ANTICIPATION_MAX = 1.0;
+
+/**
  * The zoom a leg of `km` asks for, in reference-frame zoom:
  *
  * - `HOME_ZOOM` if the leg fits at home zoom — a pure lateral pan;
- * - `flightPeakZoom(km)` (wider) if it does not — just wide enough to frame it;
- * - up to `SHORT_HOP_MAX_ZOOM_IN` above home for hops under `SHORT_HOP_KM`.
+ * - wider if it does not — toward `flightPeakZoom(km)`, the zoom that frames it;
+ * - up to `SHORT_HOP_MAX_ZOOM_IN` above home for hops under `SHORT_HOP_KM`;
  *
- * Continuous and non-increasing in distance.
+ * with the deviation from home scaled by `ZOOM_AMPLITUDE`. Continuous and
+ * non-increasing in distance.
  */
 export function legTargetZoom(km: number): number {
+  return HOME_ZOOM + ZOOM_AMPLITUDE * (rawLegZoom(km) - HOME_ZOOM);
+}
+
+function rawLegZoom(km: number): number {
   const fit = flightPeakZoom(km);
   if (fit < HOME_ZOOM) return fit;
   const d = Math.max(km, 1e-3);
@@ -278,11 +302,15 @@ function travelProgress(timeline: Timeline, frame: FrameState): number {
  * out again for the outro. A lone stop rests at `H`.
  *
  * - If either leg needs to be wider than home, the stop sits at
- *   `min(H, max(I, O), (I + H)/2, (O + H)/2)`. A long leg lands half-way back
- *   to home and the next leg finishes the return; the leg before a long one
- *   starts opening up half-way (anticipation). Between two wide legs the stop
- *   stays at the less wide of the two, so the camera does not bounce in and
- *   out — including across a short hop wedged between two long flights.
+ *   `raw = min(H, max(I, O), (I + H)/2, (O + H)/2)`. A long leg lands half-way
+ *   back to home and the next leg finishes the return; the leg before a long
+ *   one starts opening up half-way (anticipation). Between two wide legs the
+ *   stop stays at the less wide of the two, so the camera does not bounce in
+ *   and out. Since FV-36 the anticipation is capped softly against the leg
+ *   that needs the closer framing, `C = max(I, O)`: the stop sits at
+ *   `C − ANTICIPATION_MAX · tanh((C − raw) / ANTICIPATION_MAX)`, so the
+ *   current flight keeps visual priority and a much longer neighbour only
+ *   nudges the zoom; the rest of its zoom-out happens during its own flight.
  * - Otherwise the mirror image for zoom-ins:
  *   `max(H, min(I, O), (I + H)/2, (O + H)/2)`. The camera starts closing in
  *   half-way before a very short hop, peaks on the hop, and is half-way home
@@ -298,7 +326,9 @@ export function boundaryZoom(timeline: Timeline, stopIndex: number): number {
   const O = target(outbound ?? inbound);
   const H = HOME_ZOOM;
   if (Math.min(I, O) < H) {
-    return Math.min(H, Math.max(I, O), (I + H) / 2, (O + H) / 2);
+    const raw = Math.min(H, Math.max(I, O), (I + H) / 2, (O + H) / 2);
+    const closer = Math.max(I, O);
+    return closer - ANTICIPATION_MAX * Math.tanh((closer - raw) / ANTICIPATION_MAX);
   }
   return Math.max(H, Math.min(I, O), (I + H) / 2, (O + H) / 2);
 }
