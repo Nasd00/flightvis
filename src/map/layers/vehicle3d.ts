@@ -52,6 +52,7 @@ import type { Transport, TransportMode } from '../../trip';
 import type { MapLayer } from '../layerManager';
 import {
   PROJECTION_UNIFORMS,
+  PROJECT_3D_GLSL,
   apexMeters,
   headProgress,
   legSamples,
@@ -615,10 +616,11 @@ export { supportsElevatedArcs as supportsVehicle3D } from './arc3d';
 const MESH_VS = (prelude: string, define: string): string => `#version 300 es
 ${prelude}
 ${define}
+${PROJECT_3D_GLSL}
 in vec2 a_pos; in float a_elev; in vec3 a_color;
 out vec3 v_color;
 void main() {
-  gl_Position = projectTileFor3D(a_pos, a_elev);
+  gl_Position = projectArc3D(a_pos, a_elev);
   v_color = a_color;
 }`;
 
@@ -631,10 +633,11 @@ void main() { o = vec4(v_color * u_alpha, u_alpha); }`;
 const CARD_VS = (prelude: string, define: string): string => `#version 300 es
 ${prelude}
 ${define}
+${PROJECT_3D_GLSL}
 in vec2 a_pos; in float a_elev; in vec2 a_uv;
 out vec2 v_uv;
 void main() {
-  gl_Position = projectTileFor3D(a_pos, a_elev);
+  gl_Position = projectArc3D(a_pos, a_elev);
   v_uv = a_uv;
 }`;
 
