@@ -41,6 +41,29 @@ import { THEMES, type RouteTheme } from './theme';
 export const SRC_ARRIVAL_RINGS = 'fv-arrival-rings';
 export const LAYER_ARRIVAL_RING = 'fv-arrival-ring';
 
+/**
+ * FV-41: the one arrival clock. The pulse, the distance readout and the
+ * landed vehicle's fade-out all read `FrameState.arrivalAgeMs` (timeline ms
+ * since touchdown) minus their offset here, so they cannot drift apart and a
+ * re-timing is one edit. The destination pill is the exception: it leads
+ * touchdown by a share of the flight (`LABEL_LEAD_FRACTION`,
+ * `labelPlacement.ts`), because it has to register before the landing beat,
+ * not with it. Offsets are `docs/SPEC.md` §4 "Arrival choreography".
+ */
+export const ARRIVAL_CLOCK = {
+  /** The ring fires on touchdown: it is the landing beat. */
+  ringMs: 0,
+  /** The landed vehicle starts dissolving on touchdown, as the ring leaves it. */
+  vehicleFadeOutMs: 0,
+  /** The readout rises with the ring, so number and pulse read as one event. */
+  readoutMs: 0,
+} as const;
+
+/** Age on the shared arrival clock for an element starting `offsetMs` after touchdown; `null` stays `null`. */
+export function arrivalClock(arrivalAgeMs: number | null, offsetMs: number): number | null {
+  return arrivalAgeMs === null ? null : arrivalAgeMs - offsetMs;
+}
+
 /** How long one ring lives, in timeline milliseconds. `docs/SPEC.md` §4. */
 export const ARRIVAL_RING_MS = 650;
 /** The ring grows from the marker's own size to this multiple of it. */
@@ -205,10 +228,12 @@ export function ringAt(
   mapHeight = 1080,
 ): ArrivalRing | null {
   const { segment, segmentT, stops } = payload;
-  const elapsed =
+  const elapsed = arrivalClock(
     payload.arrivalAgeMs === undefined
       ? msSinceArrival(segment, segmentT)
-      : payload.arrivalAgeMs;
+      : payload.arrivalAgeMs,
+    ARRIVAL_CLOCK.ringMs,
+  );
   if (segment === null || elapsed === null || elapsed < 0 || elapsed >= ARRIVAL_RING_MS) {
     return null;
   }

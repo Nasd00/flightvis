@@ -349,7 +349,9 @@ WebGL 1 fallback, chosen exactly as the flat route is.
 | Vehicle fade-out (FV-34) | **180 ms** after landing, capped to end where the next fade-in starts (a 20 ms hold + 5 % of a 1 s flight = 70 ms) | smoothstep, 1 → 0 | Parked at the stop it landed on (arc end, s = 1), arrival pose |
 | Vehicle fade-in (FV-34) | invisible for the first **5 %** of the leg's flight time (after any hold), then in over a further **8 %** | smoothstep, 0 → 1 | Every leg, the first included, both pacings. Out and in never overlap: one vehicle on screen at most |
 | Arrival ring | 650 ms | scale `cubic-bezier(.16,1,.3,1)`; opacity `1 - p^2` (FV-30) | Fires once on arrival; scale 1→3.6 (pass 2: it must read as an expanding circle, not a static ring); stays ~90% bright through the first 150 ms |
-| Distance readout | 280 ms in, hold through dwell, 280 ms out | ease-out / ease-in | Appears **on arrival** |
+| Distance readout | 280 ms in, hold through dwell, 280 ms out | ease-out / ease-in | Appears **on arrival**; between auto flights gone by **15 %** of the next flight (FV-41) |
+| Destination pill reveal (FV-41) | Starts **12 %** of the inbound flight before touchdown (`LABEL_LEAD_FRACTION`), then the 280 ms label fade | ease-out cubic (as above) | Registers before the landing beat; see "Arrival choreography" |
+| Vehicle heading turn (FV-41) | The fade-in window: 5 % → 13 % of the flight | smoothstep (same as the fade-in) | From the inbound leg's arrival heading to the new leg's, the short way round, about the local vertical. First leg: none |
 | Country title | 400 in / 900 hold / 500 out | ease-out / ease-in | Hold scales with total duration |
 | Region highlight (FV-46, FV-49) | 250 in / 500 hold / 500 out | ease-out / ease-in (`envelope`) | On entering a new state/province, else country; outline and fill together; see below |
 
@@ -358,6 +360,26 @@ Durations are in timeline milliseconds, resolved against timeline position —
 A 520 ms ring at 24 fps preview is 12.5 frames and at 60 fps export is 31.2
 frames; both must sample the same easing function at the same normalised
 progress.
+
+### Arrival choreography (FV-41)
+
+One arrival clock: `FrameState.arrivalAgeMs` (timeline ms since touchdown).
+The pulse, the readout and the landed vehicle's fade-out read it minus their
+offset in `ARRIVAL_CLOCK` (`src/map/layers/arrivalRing.ts`); the pill is the
+one element that leads it. Times are relative to touchdown (t = 0).
+
+| Element | Starts | Ends | Source |
+|---|---|---|---|
+| Destination pill | −12 % of the inbound flight (`LABEL_LEAD_FRACTION`, `labelPlacement.ts`) | fully in 280 ms after it starts; persists | `labelRevealAt()`: count + age from the timeline's segments, so a longer arrival dwell (FV-51) needs no change |
+| Arrival ring | **0** (`ARRIVAL_CLOCK.ringMs`) | 650 ms | `ringAt()` |
+| Landed vehicle fade-out | **0** (`ARRIVAL_CLOCK.vehicleFadeOutMs`) | 180 ms, or the next fade-in's start if sooner | `vehicleDraws()` |
+| Distance readout | **0** (`ARRIVAL_CLOCK.readoutMs`) | dwell end (manual, outro); else hold + **15 %** of the next flight, ≤ 800 ms (`AUTO_HOLD_FRACTION`, was 0.4) | `distanceReadoutAt()` |
+| Next vehicle fade-in + heading turn | hold + 5 % of the next flight | hold + 13 % | `fadeInAlpha()`, `turnWeight()` |
+
+With a 1 s auto flight the readout is on screen for 20 + 150 = 170 ms (its two
+280 ms fades compress proportionally, peaking at full opacity); with a 3 s
+flight, 470 ms. The aircraft is not held: `ARRIVAL_HOLD_MS` stays 20 ms
+(FV-27); a longer hold is the owner's decision.
 
 ### Arrival ring geometry (FV-08)
 
@@ -402,7 +424,7 @@ what the reference does:
 - Whole kilometres, no decimals. Rough is fine; it is a visual effect.
 - Format `+229 km`, `km` suffix at 45% of the numeral size.
 - Holds through the dwell at that stop, then fades out as the next leg starts.
-- Keyed on `FrameState.arrivalAgeMs`, never on dwell segments. Window: the dwell at that stop if one exists (manual interior stops; outro in both modes); otherwise (auto, between flights) `min(800 ms, 0.4 x next flight's duration)` (pass 2), so it is gone well before mid-flight.
+- Keyed on `FrameState.arrivalAgeMs`, never on dwell segments. Window: the dwell at that stop if one exists (manual interior stops; outro in both modes); otherwise (auto, between flights) `min(800 ms, hold + 0.15 × next flight)` (FV-41; was `0.4 ×`, FV-11 pass 2), so it is gone before the next flight gains speed.
 - Type (FV-30): Medium 500, 100% white, numeral **0.052** of output height, rises 0.012 of height into place as it fades in (same ease-out cubic), tracking −0.02 em, baseline at **0.80** of height, centred on x. Unit gap 0.12 em of the numeral. Optional `HudFrameState.distanceUnit` (`'km'` default, `'mi'`); no UI control yet.
 
 ### Camera (FV-05)

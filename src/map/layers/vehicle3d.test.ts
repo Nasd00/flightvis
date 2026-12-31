@@ -22,8 +22,11 @@ import {
   VEHICLE_GROUND_CLEARANCE,
   VEHICLE_TILT_MAX_DEG,
   Vehicle3DLayer,
+  arcHeading,
   arcPointAt,
+  blendHeading,
   buildPlaneMesh,
+  turnWeight,
   fadeInAlpha,
   fadeOutMs,
   fromEcef,
@@ -285,4 +288,81 @@ test('the drop shadow is the silhouette, flattened and offset south-east', () =>
   assert.ok(centroid(shadow, 0) > centroid(out, 0), 'east of the plane');
   assert.ok(centroid(shadow, 1) > centroid(out, 1), 'south of the plane');
   assert.ok(centroid(shadow, 2) < centroid(out, 2), 'on its lowest plane');
+});
+
+/* ───────────────────────────── heading continuity (FV-41) ───────────────────────────── */
+
+/** Signed heading of `h` at the point `radial`, degrees clockwise from north. */
+function compass(h: Vec3, radial: Vec3): number {
+  const [lng, lat] = fromEcef(radial);
+  const la = (lat * Math.PI) / 180;
+  const lo = (lng * Math.PI) / 180;
+  const east: Vec3 = [-Math.sin(lo), Math.cos(lo), 0];
+  const north: Vec3 = [-Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la)];
+  return Math.atan2(dot(h, east), dot(h, north)) * D;
+}
+const angDiff = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+const unit = (v: Vec3): Vec3 => {
+  const l = len(v);
+  return [v[0] / l, v[1] / l, v[2] / l];
+};
+
+test('FV-41 turn weight rides the fade-in window: 0 until 5 %, 1 by 13 %, monotone', () => {
+  assert.equal(turnWeight(0), 0);
+  assert.equal(turnWeight(VEHICLE_FADE_IN_DELAY), 0);
+  assert.equal(turnWeight(VEHICLE_FADE_IN_DELAY + VEHICLE_FADE_IN), 1);
+  for (let ft = 0; ft < 1; ft += 0.01) assert.equal(turnWeight(ft), fadeInAlpha(ft));
+});
+
+test('FV-41 blendHeading: endpoints exact, short way round, constant angular step', () => {
+  const r = unit(toEcef(10, 45, 0));
+  const north = unit(sub(toEcef(10, 45.001, 0), toEcef(10, 45, 0)));
+  const east = unit(sub(toEcef(10.001, 45, 0), toEcef(10, 45, 0)));
+  const west: Vec3 = [-east[0], -east[1], -east[2]];
+  assert.ok(angDiff(compass(blendHeading(north, east, r, 0), r), 0) < 0.05);
+  assert.ok(angDiff(compass(blendHeading(north, east, r, 1), r), 90) < 0.05);
+  assert.ok(angDiff(compass(blendHeading(north, east, r, 0.5), r), 45) < 0.05);
+  // Short way: north → west turns left through 315°, not right through 90°.
+  assert.ok(angDiff(compass(blendHeading(north, west, r, 0.5), r), 315) < 0.05);
+});
+
+test('FV-41 the departing vehicle appears facing the way it landed, then turns: no snap', () => {
+  // DC → UVA after SYD → DC: a sharp change of course at DC.
+  for (const pacing of ['auto', 'manual'] as const) {
+    const timeline = tl(pacing);
+    const seg = timeline.segments.find((x) => x.kind === 'travel' && x.legIndex === 3)!;
+    const inbound = legArc(SYD, DC);
+    const outbound = legArc(DC, UVA);
+    const landed = compass(arcHeading(inbound, inbound.b), inbound.b);
+    const cruise = compass(arcHeading(outbound, outbound.a), outbound.a);
+    assert.ok(angDiff(landed, cruise) > 20, `the course really changes (${landed} → ${cruise})`);
+
+    let prev: number | null = null;
+    let maxStep = 0;
+    let firstVisible: number | null = null;
+    for (let i = 0; i <= 400; i++) {
+      const t = seg.startMs + (seg.durationMs * i) / 400;
+      const draw = vehicleDraws(payloadAt(timeline, t)).find((d) => d.leg === 3);
+      if (!draw) continue;
+      assert.ok(draw.turn === undefined || (draw.turn >= 0 && draw.turn < 1));
+      const pose = poseAt(outbound, draw.s, draw.turn !== undefined ? { from: inbound, w: draw.turn } : undefined);
+      const radial = unit(pose.anchor);
+      const h = unit(sub(pose.forward, [radial[0] * dot(pose.forward, radial), radial[1] * dot(pose.forward, radial), radial[2] * dot(pose.forward, radial)]));
+      const c = compass(h, radial);
+      if (firstVisible === null) firstVisible = c;
+      if (prev !== null) maxStep = Math.max(maxStep, angDiff(c, prev));
+      prev = c;
+    }
+    assert.ok(firstVisible !== null);
+    assert.ok(angDiff(firstVisible, landed) < 3, `${pacing}: first visible heading ${firstVisible} ≈ landed ${landed}`);
+    // 400 steps across the leg; the turn spans 8 % of it = 32 steps.
+    assert.ok(maxStep < angDiff(landed, cruise) / 10, `${pacing}: largest per-step turn ${maxStep}°`);
+  }
+});
+
+test('FV-41 the first leg has no inbound heading to blend from', () => {
+  const timeline = tl('auto');
+  const seg = timeline.segments.find((x) => x.kind === 'travel' && x.legIndex === 0)!;
+  const draw = vehicleDraws(payloadAt(timeline, seg.startMs + seg.durationMs * 0.08)).find((d) => d.leg === 0)!;
+  assert.equal(draw.turn, undefined);
 });
