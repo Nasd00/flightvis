@@ -682,7 +682,7 @@ account and no backend.
 """),
 
     issue("FV-25", "Intro sequence and country titles",
-          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31", "FV-32", "FV-35", "FV-36", "FV-40"], body="""
+          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31", "FV-32", "FV-35", "FV-36", "FV-40", "FV-51"], body="""
 **Objective** — The reference opens with a globe-to-first-stop descent and
 announces each new country. We have an unstyled zoom and no titles.
 
@@ -1403,7 +1403,7 @@ boat | walk`) in `src/trip.ts`, with a picker in `StopList.tsx`.
 
     issue("FV-44", "Car animation: distance-based timing along the road path",
           "M6 Ground transport", "B", "P1", extra_labels=["from-user-feedback"],
-          blocked_by=["FV-43", "FV-40", "FV-42"], body="""
+          blocked_by=["FV-43", "FV-40", "FV-42", "FV-51"], body="""
 **Objective** — Product-owner request, 2026-12-31: car legs move through the
 existing timeline and auto-duration system.
 
@@ -1625,6 +1625,55 @@ FV-27 and FV-44).
 - Scrub = play; preview = export by hash; exported duration within one frame.
 
 **Touches** — `src/anim/timeline.ts`, `src/anim/timeline.test.ts`, `src/anim/camera.ts`, `src/anim/camera.test.ts`
+"""),
+    issue("FV-51", "Adaptive zoom scheduling for extreme distance transitions",
+          "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-50", "FV-40"], body="""
+**Objective** — Product-owner request, 2026-12-31. FV-37's anticipatory zoom
+and FV-50's zoom-aware minimum flight work for similar-length consecutive
+legs. An extreme transition (e.g. a 10,000 km flight into a 5 km drive) still
+zooms in prematurely or aggressively, or hasn't finished zooming in before
+the next departure.
+
+**Sanctioned `timeline.ts` change** (owner request 2026-12-31, alongside
+FV-27, FV-44 and FV-50).
+
+**Changes** — preserve today's behaviour wherever it already works; apply these
+only when consecutive legs differ greatly in distance.
+- **Adaptive arrival dwell (most important).** If the zoom change into the
+  next leg can't be completed within the bounded velocity during the current
+  leg, extend that arrival's dwell before the next departure, by exactly the
+  shortfall, capped (propose ≈ 1.5 s). Computed in `timeline.ts` from leg
+  distances and bands, not by importing `camera.ts`.
+- **Dynamic transition window.** The camera's zoom transition length scales
+  with |target zoom change|, instead of a fixed fraction of the leg.
+- **Logarithmic interpolation** of camera distance, so perceived zoom speed is
+  constant. Zoom level is already log2 of scale: confirm the interpolation is
+  linear in zoom, not in altitude or scale, and fix it where it isn't.
+- **Bounded zoom velocity and acceleration**, regardless of the distance gap.
+  Keep FV-37's speed cap and add an acceleration bound. Both are pure
+  functions of t, with no damping state.
+- **Minimum departure framing.** A short leg must already be framed (its
+  span ≥ FV-37's target fraction of the short side, within a tolerance)
+  when its departure begins.
+
+**Expected behaviour**
+| Transition | Camera |
+|---|---|
+| Short → short, long → long | Roughly constant zoom |
+| Short → long | Gradual zoom-out during departure |
+| Long → short | Gradual zoom-in during approach and arrival |
+| Extremely long → extremely short | Arrival extended as needed |
+
+**Acceptance criteria**
+- Zoom-vs-time and zoom-velocity/acceleration plots, before and after, for
+  the reference trip and for 10,000 km → 5 km → 10,000 km. Velocity and
+  acceleration stay within bounds; the short leg is framed at departure.
+- Unit tests: dwell extension is 0 for similar legs and grows with the gap,
+  capped and continuous; bounds hold; departure framing holds.
+- Scrub = play; preview = export by hash; exported duration within one frame.
+
+**Touches** — `src/anim/timeline.ts`, `src/anim/timeline.test.ts`, `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/cameraPath.ts`, `src/anim/cameraPath.test.ts`
 """),
 ]
 
