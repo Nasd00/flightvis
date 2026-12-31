@@ -681,7 +681,7 @@ account and no backend.
 """),
 
     issue("FV-25", "Intro sequence and country titles",
-          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31", "FV-32", "FV-35"], body="""
+          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31", "FV-32", "FV-35", "FV-36"], body="""
 **Objective** — The reference opens with a globe-to-first-stop descent and
 announces each new country. We have an unstyled zoom and no titles.
 
@@ -1105,6 +1105,45 @@ make it a SPEC token and include it in both pacing modes' totals.
   agree; the exported MP4's last frame shows the full stats.
 
 **Touches** — `src/anim/camera.ts`, `src/anim/cameraPath.ts`, `src/anim/stats.ts`, `src/anim/stats.test.ts`, `src/hud/elements/TripStats.ts`, `src/hud/elements/TripStats.test.ts`
+"""),
+    issue("FV-36", "Camera refinement: subtler tilt and zoom, capped and deferred anticipatory zoom-out",
+          "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-32", "FV-35"], body="""
+**Objective** — Product-owner feedback on FV-32, 2026-12-30: the new camera
+behaviour is better overall; keep it, but dial back its intensity and refine
+the anticipatory zoom-out between flights of very different lengths. **The
+current flight always keeps visual priority; the upcoming flight only subtly
+influences position and zoom.**
+
+**Changes**
+1. **Subtler perspective.** Slightly reduce camera pitch (FV-15 `framingFor`)
+   and the overall zoom amplitude (deviations from `Z_home`, both zoom-in on
+   short hops and zoom-out on long legs). Record the new factors in SPEC §4.
+2. **Cap the anticipatory zoom-out.** While flying (or arriving from) the
+   current leg, the camera may pre-zoom toward the next leg's framing only up
+   to a maximum relative to the *current* leg's own ideal framing — e.g.
+   `Z ≥ Z_fit(current) − Δmax` — so a much longer upcoming flight never makes
+   the current flight hard to see.
+3. **Defer the remainder.** Whatever zoom-out the next leg still needs happens
+   *during* that leg, progressing with the aircraft toward its ideal framing.
+4. **No hard clamps.** Apply the cap with a smooth saturating function
+   (soft-min / smooth-step blend), keeping zoom C¹ (preferably C²) everywhere —
+   no kinks, no sudden zoom-velocity changes, no visible state switches.
+5. Keep everything else from FV-32 (decoupled spline centre, lead room,
+   stateless damping, home zoom 7.2 unless retuned) and FV-35's outro.
+
+**Acceptance criteria**
+- Unit tests: for a short leg followed by a much longer leg, zoom during the
+  short leg never goes below `Z_fit(short) − Δmax`; the remaining zoom-out
+  completes within the long leg; zoom and its first derivative continuous at
+  every join (second derivative bounded).
+- Zoom-vs-time plot before/after on a short→long→short trip, plus the FV-32
+  reference trip, against the reference track.
+- Side-by-side frames at the end of the short leg (current flight clearly
+  visible) and mid long leg.
+- Preview and export agree by frame hash; scrub equals play.
+
+**Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/cameraPath.ts`, `src/anim/cameraPath.test.ts`
 """),
 ]
 
