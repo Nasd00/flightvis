@@ -689,13 +689,13 @@ test('auto pacing: the ring at an instant is the same played, scrubbed or revers
     const p = autoPayloadAt(tl, t);
     return { ...p, segment: p.segment, ring: ringAt(p) };
   };
-  const forward = [0, 1, 130, 260, 519, 520].map((d) => ringAt(autoPayloadAt(tl, landed + d)));
-  const backward = [520, 519, 260, 130, 1, 0]
+  const forward = [0, 1, 130, 325, 649, 650].map((d) => ringAt(autoPayloadAt(tl, landed + d)));
+  const backward = [650, 649, 325, 130, 1, 0]
     .map((d) => at(landed + d).ring)
     .reverse();
   assert.deepEqual(forward, backward);
   assert.ok(forward[0] && forward[0].progress === 0 && forward[0].stopIndex === 1);
-  assert.equal(forward[5], null, 'gone at 520 ms');
+  assert.equal(forward[5], null, 'gone at 650 ms');
 });
 
 test('arrival age, when given, matches the dwell keying in manual mode bit for bit', () => {

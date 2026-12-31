@@ -257,7 +257,7 @@ per transport mode in `public/transports/`, nose to north, on a 128 × 128 box.
 | Sprite box | **0.12** of output height, at zoom scale 1 | Measured off the reference: the airliner's nose-to-tail runs 0.09 (t = 21 s, wider framing, foreshortened) to 0.15 (t = 7 s) of frame height. 0.12 is the middle |
 | Zoom scaling | ×0.6 at z1, ×1.0 at z6, linear, clamped outside | Judgement. A whole-globe framing shrinks it so it does not cover a country; leg framings (z6+) all get the full size |
 | Heading | `icon-rotate` = `frame.heading` (great-circle bearing at `t`), normalised to [0, 360) | `icon-rotation-alignment: map`, so MapLibre subtracts the camera bearing; correct in every camera mode with no extra input |
-| Pitch | `icon-pitch-alignment: map` — lies on the globe | `viewport` reads closer to the reference's model but MapLibre rotates that combination on the CPU from the previous frame's camera, so scrubbed and played frames hashed differently |
+| Pitch | `icon-pitch-alignment: map` — lies on the globe (pass 2: kept; standing it up is non-deterministic, see below) | `viewport` reads closer to the reference's model but MapLibre rotates that combination on the CPU from the previous frame's camera, so scrubbed and played frames hashed differently |
 | Raster | Each SVG rasterised once at 2 × the map's pixel ratio | Only ever minified, so it stays sharp at 1× and 2× DPR |
 | Collision | `icon-allow-overlap`, `icon-ignore-placement` | Never hidden by a label, never hides one |
 | During a dwell | Hidden | Unchanged from before |
@@ -269,7 +269,7 @@ per transport mode in `public/transports/`, nose to north, on a 128 × 128 box.
 | Element | Duration | Curve | Note |
 |---|---|---|---|
 | Label fade in/out | 280 ms | ease-out / ease-in | Never cross-fade two labels for the same stop |
-| Arrival ring | 520 ms | scale `cubic-bezier(.16,1,.3,1)`; opacity `1 - p^2` (FV-30) | Fires once on arrival; scale 1→2.2; stays ~90% bright through the first 150 ms |
+| Arrival ring | 650 ms | scale `cubic-bezier(.16,1,.3,1)`; opacity `1 - p^2` (FV-30) | Fires once on arrival; scale 1→3.6 (pass 2: it must read as an expanding circle, not a static ring); stays ~90% bright through the first 150 ms |
 | Distance readout | 280 ms in, hold through dwell, 280 ms out | ease-out / ease-in | Appears **on arrival** |
 | Country title | 400 in / 900 hold / 500 out | ease-out / ease-in | Hold scales with total duration |
 
@@ -323,7 +323,7 @@ what the reference does:
 - Whole kilometres, no decimals. Rough is fine; it is a visual effect.
 - Format `+229 km`, `km` suffix at 45% of the numeral size.
 - Holds through the dwell at that stop, then fades out as the next leg starts.
-- Keyed on `FrameState.arrivalAgeMs`, never on dwell segments. Window: the dwell at that stop if one exists (manual interior stops; outro in both modes); otherwise (auto, between flights) `min(1200 ms, next flight's duration)`, so it is gone by the next landing.
+- Keyed on `FrameState.arrivalAgeMs`, never on dwell segments. Window: the dwell at that stop if one exists (manual interior stops; outro in both modes); otherwise (auto, between flights) `min(800 ms, 0.4 x next flight's duration)` (pass 2), so it is gone well before mid-flight.
 - Type (FV-30): Medium 500, 100% white, numeral **0.052** of output height, rises 0.012 of height into place as it fades in (same ease-out cubic), tracking −0.02 em, baseline at **0.80** of height, centred on x. Unit gap 0.12 em of the numeral. Optional `HudFrameState.distanceUnit` (`'km'` default, `'mi'`); no UI control yet.
 
 ### Camera (FV-05)
