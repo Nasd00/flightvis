@@ -126,8 +126,28 @@ Review rotates A→B→C→A, so no agent signs off its own work and each sees a
 domain it does not own.
 
 `src/anim/timeline.ts` is frozen through M1. `src/App.tsx` is layout-only after
-M0. If an issue needs a write outside its agent's lane, split or sequence it —
-never resolve it by a merge.
+M0.
+
+**Lanes assign primary responsibility and drive the review rotation. They do
+not, by themselves, prevent conflicts.** A third of this board legitimately
+spans a layer boundary, because a feature needs both its renderer and its store
+slice — so directory ownership alone would have flagged eight issues as
+violations that are in fact correctly scoped.
+
+The invariant that actually prevents merge conflicts is narrower:
+
+> **No two issues that can run at the same time may write the same file.**
+
+That is enforced, not trusted. `scripts/issues.py` derives the wave schedule
+from the dependency graph, intersects the `Touches` list of every pair of
+issues inside a wave, and **fails validation** if any pair overlaps. Running
+`python3 scripts/issues.py` is therefore a real check, not a formality. When it
+fires, fix it one of two ways:
+
+- Add a `blocked_by` edge so the two run in different waves, or
+- Split one onto its own file, when the shared file was a design smell. (This
+  is why aspect presets live in `ExportPanel.tsx` rather than
+  `SettingsPanel.tsx` — export framing is not an editor setting.)
 
 ## Two passes per issue
 
@@ -172,33 +192,25 @@ checked at 390 px wide and in 9:16 export framing.
 
 ## Execution order
 
-Derived from `blocked_by` in `scripts/issues.py`; the live graph is on the
-issues themselves.
+Derived from `blocked_by` in `scripts/issues.py` and validated collision-free —
+`waves()` and `concurrent_write_collisions()` there are the source of truth, and
+this list is regenerated from them.
 
-**Wave 1 — nothing blocks these, start now**
-`FV-01` [C] CI and conventions · `FV-05` [B] north-up camera
+| Wave | Issues |
+|---|---|
+| **1** ✅ done | `FV-01` [C] CI · `FV-05` [B] north-up camera |
+| **2** | `FV-02` [C] store slices · `FV-03` [A] layer registry · `FV-04` [B] compositor + encoder |
+| **3** | `FV-06` [B] · `FV-07` [A] · `FV-08` [A] · `FV-10` [B] · `FV-13` [A] · `FV-18` [C] · `FV-20` [C] · `FV-21` [C] · `FV-22` [A] · `FV-23` [B] |
+| **4** | `FV-09` [A] · `FV-11` [B] · `FV-12` [A] · `FV-15` [B] · `FV-19` [C] |
+| **5** | `FV-14` [C] · `FV-16` [B] · `FV-24` [C] · `FV-25` [B] |
+| **6** | `FV-17` [B] |
 
-> FV-05 is the product owner's top complaint and blocks nobody, so it runs
-> immediately alongside the foundations rather than waiting behind them.
+A wave is the set of issues whose dependencies are met — not a batch to run all
+at once. With three agents, take the highest-priority unblocked issue per lane.
 
-**Wave 2 — needs FV-01**
-`FV-02` [C] store slices · `FV-03` [A] layer registry · `FV-04` [B] compositor
-and encoder. Disjoint files; run all three concurrently.
-
-**Wave 3 — the fan-out**
-After FV-02: `FV-06` [B], `FV-14` [C], `FV-18` `FV-19` `FV-20` [C], `FV-21` [A].
-After FV-03: `FV-07` `FV-08` `FV-09` `FV-12` [A], `FV-22` [A], `FV-23` [B].
-After FV-04: `FV-10` [B], `FV-15` [B].
-After both: `FV-13` [A] in-canvas vehicle.
-
-**Wave 4**
-After FV-10: `FV-11` [B] distance readout, `FV-25` [C] intro and country titles.
-After FV-15: `FV-16` [B] MP4, `FV-17` [A] export UX.
-After FV-18: `FV-24` [C] share links.
-
-**Critical path** — `FV-01 → FV-04 → FV-15 → FV-16`, four deep. FV-04 is the
-one to watch: it gates the vehicle fix, the whole HUD layer and all format
-work. If it slips, three agents starve.
+**Critical path** — `FV-01 → FV-04 → FV-15 → FV-16 → FV-17`. FV-04 is the one
+to watch: it gates the vehicle fix, the whole HUD layer and all format work. If
+it slips, three agents starve.
 
 UI passes run one wave behind, so agents are never idle and never reviewing
 their own work.
