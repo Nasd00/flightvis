@@ -41,8 +41,9 @@ framework-agnostic pure functions, verified against published city-pair
 distances and covered by tests. They are already the right shape. Resist
 "modernising" them while touching what surrounds them. The sanctioned
 changes are FV-05 (`camera.ts`, north-up) and FV-27 (`timeline.ts` and
-`camera.ts`, auto pacing — requested by the product owner 2026-12-30), and FV-44 (`timeline.ts`, leg distance from
-`LegPath` for road-routed car legs — requested 2026-12-31).
+`camera.ts`, auto pacing — requested by the product owner 2026-12-30), FV-44 (`timeline.ts`, leg distance from
+`LegPath` for road-routed car legs — requested 2026-12-31), and FV-50 (`timeline.ts`,
+longer minimum flight for legs with a big zoom change — requested 2026-12-31).
 
 - `greatCircle.ts` — slerp over 3-vectors, haversine central angle, initial
   bearing, antimeridian unwrapping.
@@ -130,7 +131,7 @@ may read anything.
 Review rotates A→B→C→A, so no agent signs off its own work and each sees a
 domain it does not own.
 
-`src/anim/timeline.ts` is frozen through M1 except for FV-27 and FV-44. `src/App.tsx` is layout-only after
+`src/anim/timeline.ts` is frozen through M1 except for FV-27, FV-44 and FV-50. `src/App.tsx` is layout-only after
 M0.
 
 **Lanes assign primary responsibility and drive the review rotation. They do

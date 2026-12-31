@@ -1253,7 +1253,7 @@ allow-overlap/ignore-placement for pills.
 
     issue("FV-40", "Cinematic outro phases and statistics presentation",
           "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"],
-          blocked_by=["FV-37", "FV-39"], body="""
+          blocked_by=["FV-37", "FV-39", "FV-50"], body="""
 **Objective** — Product-owner comparison, 2026-12-31: FV-35's outro is
 structurally close, but at 21–23 s the Los Angeles label is cut off and
 oversized labels compete with the statistics.
@@ -1564,6 +1564,67 @@ needs these to be correct; FV-37 merges after this.
   export by hash; WebGL1 fallback (`vehicle.ts`) unaffected.
 
 **Touches** — `src/map/layers/arc3d.ts`, `src/map/layers/arc3d.test.ts`, `src/map/layers/vehicle3d.ts`, `src/map/layers/vehicle3d.test.ts`
+"""),
+    issue("FV-49", "Region highlight refinement: no city tier, thicker rounded border, fading fill",
+          "M6 Ground transport", "A", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-46"], body="""
+**Objective** — Product-owner review of FV-46, 2026-12-31.
+
+**Changes**
+- **Drop the city tier.** Generalise to admin-1: a highlight fires on entering
+  a new state / province / region (whatever Natural Earth admin-1 calls it),
+  else a new country. Remove city-tier code, constants and docs.
+- **Thicker border** with **rounded line joins and caps** (`line-join: round`,
+  `line-cap: round`). Width stays a fraction of output height (invariant 4) —
+  propose a value roughly 2–3× today's 2/1080 and check legibility on all
+  five basemaps, including the light one.
+- **Fill**: the region's polygon fills with the leg colour at low opacity,
+  appearing and fading **with** the outline on the same envelope
+  (fade in 250 ms, hold 500 ms, fade out 500 ms — timeline time). Fill sits
+  under the outline, still beneath routes, vehicles and labels.
+- New values go in `docs/SPEC.md`'s "Region highlight (FV-46)" table.
+
+**Acceptance criteria**
+- Frame strip of a Paris → Warsaw flight and a Pittsburgh → Cleveland drive at
+  fade-in, hold and fade-out; five basemaps; 16:9 and 9:16.
+- Unit tests updated for the removed city tier; scrub = play; preview =
+  export by hash.
+
+**Touches** — `src/map/layers/country.ts`, `src/map/layers/country.test.ts`, `src/map/layers/regions.ts`, `src/map/layers/regions.test.ts`
+"""),
+
+    issue("FV-50", "Longer flights when the next leg needs a big zoom change",
+          "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-37"], body="""
+**Objective** — Product-owner review of FV-37, 2026-12-31: the anticipatory
+zoom-in/out looks better, but a short leg that has to zoom far in or out
+(e.g. long-haul → short hop, or short hop → long-haul) still feels aggressive
+because auto pacing gives it only `AUTO_FLIGHT_MIN_MS` = 1 s.
+
+**Sanctioned `timeline.ts` change** (owner request 2026-12-31, alongside
+FV-27 and FV-44).
+
+**Changes**
+- Raise a leg's minimum flight duration in proportion to the zoom change it
+  must absorb relative to its neighbours. Derive that change in
+  `timeline.ts` from the leg-distance ratio / distance bands (FV-37's
+  < 100 km, 100–1000 km, ≥ 1000 km), not by importing `camera.ts` — the
+  timeline must stay independent of the camera. E.g. extra time scales with
+  `|log2(d_leg / d_neighbour)|`, capped (propose cap ≈ 2.2–2.5 s total).
+- Continuous: no jump between a 99 km and a 101 km leg.
+- If it helps, let `camera.ts` spread the zoom over the longer flight; keep
+  FV-37's speed cap and pure-function-of-t behaviour.
+- Manual pacing is unchanged unless the gain is obvious — state the choice.
+- Values in `docs/SPEC.md` §4.
+
+**Acceptance criteria**
+- Zoom-vs-time plot for the reference trip and a long-haul → 5 km hop →
+  long-haul trip, before/after; peak zoom rate (levels / s) lower.
+- Unit tests: monotone in zoom change, capped, continuous at band edges,
+  legs with no zoom change keep today's duration.
+- Scrub = play; preview = export by hash; exported duration within one frame.
+
+**Touches** — `src/anim/timeline.ts`, `src/anim/timeline.test.ts`, `src/anim/camera.ts`, `src/anim/camera.test.ts`
 """),
 ]
 
