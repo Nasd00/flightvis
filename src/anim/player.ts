@@ -198,6 +198,9 @@ export class Player {
         segmentT: frame.segmentT,
         arrivalAgeMs: frame.arrivalAgeMs,
       },
+      // Region boundary highlights (FV-46) precompute their crossings per
+      // timeline and look up the active one by position.
+      regions: { timeline, timeMs: frame.timeMs },
     });
 
     const pose = computeCamera(timeline, frame, this.camera, this.overview);
