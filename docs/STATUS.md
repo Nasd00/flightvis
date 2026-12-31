@@ -93,6 +93,10 @@ npm run build && npm test && npm run lint   # must be green before you start
    first dwell (reference ≈2.25 s needs an `introMs` in frozen timeline.ts); title size at 9:16;
    persist the two toggles / include in share links.
 
+6. ✅ **FV-51 adaptive zoom** — merged (#117), supersedes closed #108. Auto pacing only; long flight
+   into a short hop holds the arrival up to 1.5 s (≈0.6 s in the 10,000 km→5 km case). A/B with
+   `?adaptiveZoom=0`. Owner to judge; also whether home-zoom → hop (Pittsburgh→CMU) should extend too.
+
 **Next after those:** FV-25 (intro). #85 (globe colours)
 and #86 (controls revamp) have no body — need the owner's direction before an agent can run.
 
