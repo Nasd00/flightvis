@@ -108,6 +108,8 @@ test('migration never moves or deletes the old key', () => {
     cameraMode: 'follow',
     // Saves from before FV-07 had no weight; the open trip now carries the default.
     routeWidth: 8,
+    // Likewise before FV-09: a legacy save opens with the look-ahead off.
+    showUpcomingRoute: false,
   });
 });
 
