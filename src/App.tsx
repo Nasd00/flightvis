@@ -17,6 +17,7 @@ import { MapStage } from './ui/MapStage';
 import { SearchBox } from './ui/SearchBox';
 import { SettingsPanel } from './ui/SettingsPanel';
 import { StopList } from './ui/StopList';
+import { TripBar } from './ui/TripBar';
 import { countRender } from './ui/renderLog';
 
 export default function App() {
@@ -32,6 +33,8 @@ export default function App() {
           <h1>FlightVis</h1>
           <p>Plot where you went, then watch the year play back.</p>
         </header>
+
+        <TripBar />
 
         <SearchBox onPick={addPlace} />
 

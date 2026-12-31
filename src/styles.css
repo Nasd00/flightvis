@@ -124,6 +124,76 @@ body { background: var(--bg); overflow: hidden; }
 }
 .fv-head p { margin: var(--sp-1) 0 0; font-size: var(--fs-note); color: var(--muted); }
 
+/* ---------------------------------------------------------------- trips -- */
+
+/*
+ * Two rows inside the existing header group rather than a panel of its own:
+ * the name of the trip reads as a title, and the list, new, delete and the
+ * undo pair are the actions on it.
+ */
+.fv-trips {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--gutter) var(--sp-3);
+}
+
+.fv-trip-name {
+  min-width: 0;
+  padding: 5px var(--sp-2);
+  font: inherit;
+  font-size: var(--fs-body);
+  color: var(--text);
+  background: var(--fill-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+}
+.fv-trip-name:hover,
+.fv-trip-name:focus { border-color: var(--border); }
+.fv-trip-name::placeholder { color: var(--muted); }
+
+.fv-undo { display: flex; gap: var(--sp-half); }
+.fv-undo button {
+  width: 24px; height: 24px;
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-control-icon);
+  line-height: 1;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.fv-undo button:hover:not(:disabled) { background: var(--fill-5); color: var(--text); }
+.fv-undo button:disabled { opacity: 0.3; cursor: default; }
+
+.fv-trip-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.fv-trip-actions select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px var(--sp-2);
+  font-size: var(--fs-control-sm);
+}
+.fv-trip-actions button {
+  padding: 4px 10px;
+  font: inherit;
+  font-size: var(--fs-control-sm);
+  color: var(--muted);
+  background: var(--fill-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.fv-trip-actions button:hover:not(:disabled) { background: var(--fill-5); color: var(--text); }
+.fv-trip-actions button:disabled { opacity: 0.4; cursor: default; }
+
 /* --------------------------------------------------------------- search -- */
 
 .fv-search { position: relative; padding: 0 var(--gutter) var(--sp-3); }
