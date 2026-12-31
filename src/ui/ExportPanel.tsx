@@ -13,6 +13,17 @@
 
 import { ASPECTS, RESOLUTIONS, type AspectId, type ResolutionId } from '../anim/export';
 import { EXPORT_FPS_OPTIONS, selectExporting, selectOutputSize, useExportStore } from '../store/export';
+import { useEffect, useState } from 'react';
+import {
+  bitrateFor,
+  chooseOutput,
+  estimateSizeBytes,
+  formatBytes,
+  probeFormats,
+  QUALITY_PRESETS,
+  type QualityId,
+} from '../anim/mux';
+import { useTimeline } from '../store/derived';
 import { countRender } from './renderLog';
 
 export function ExportPanel() {
@@ -30,6 +41,31 @@ export function ExportPanel() {
   const exporting = useExportStore(selectExporting);
 
   const size = selectOutputSize({ aspect, resolution });
+
+  // FV-16: quality preset, and an honest size estimate for the codec this
+  // browser will actually use at this size and frame rate.
+  const quality = useExportStore((s) => s.quality);
+  const setQuality = useExportStore((s) => s.setQuality);
+  const timeline = useTimeline();
+  const [codecLabel, setCodecLabel] = useState<string | null>(null);
+  const [codec, setCodec] = useState<'avc' | 'vp9' | 'vp8'>('avc');
+  useEffect(() => {
+    let live = true;
+    void probeFormats(size.width, size.height, fps, quality).then((probes) => {
+      if (!live) return;
+      const { choice } = chooseOutput(probes, 'mp4');
+      setCodecLabel(choice ? choice.label : null);
+      if (choice) setCodec(choice.codec as 'avc' | 'vp9' | 'vp8');
+    });
+    return () => {
+      live = false;
+    };
+  }, [size.width, size.height, fps, quality]);
+  const durationSec = timeline ? timeline.totalMs / 1000 : 0;
+  const estimate = estimateSizeBytes(
+    bitrateFor(quality, size.width, size.height, fps, codec),
+    durationSec,
+  );
 
   return (
     <fieldset className="fv-group fv-export" disabled={exporting}>
@@ -84,8 +120,23 @@ export function ExportPanel() {
         </label>
       </div>
 
+      <div className="fv-row">
+        <label className="fv-field">
+          <span>Quality</span>
+          <select value={quality} onChange={(e) => setQuality(e.target.value as QualityId)}>
+            {QUALITY_PRESETS.map((q) => (
+              <option key={q.id} value={q.id}>
+                {q.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
       <p className="fv-summary" aria-live="polite">
-        {size.width} × {size.height} px · {fps} fps
+        {size.width} × {size.height} px · {fps} fps ·{' '}
+        {codecLabel ?? 'no encoder available at this size'}
+        {durationSec > 0 && codecLabel ? ` · about ${formatBytes(estimate)}` : ''}
       </p>
     </fieldset>
   );

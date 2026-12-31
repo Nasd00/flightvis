@@ -23,7 +23,6 @@ import {
   frameTimeSec,
   KEYFRAME_INTERVAL_SEC,
   planFrames,
-  VIDEO_CODECS,
 } from './export';
 
 test('a 30s timeline at 30fps plans exactly 900 frames', () => {
@@ -108,10 +107,6 @@ test('frame timestamps are strictly increasing', () => {
 
 test('a keyframe lands at least once a second', () => {
   assert.equal(KEYFRAME_INTERVAL_SEC, 1);
-});
-
-test('codec candidates are WebM-native and VP9 is preferred', () => {
-  assert.deepEqual([...VIDEO_CODECS], ['vp9', 'vp8']);
 });
 
 test('the fallback warning names the problem plainly', () => {
