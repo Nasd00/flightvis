@@ -22,6 +22,8 @@ import {
   computeCamera,
   flightPeakZoom,
   HOME_ZOOM,
+  ANTICIPATION_MAX,
+  ZOOM_AMPLITUDE,
   legTargetZoom,
   SHORT_HOP_KM,
   SHORT_HOP_MAX_ZOOM_IN,
@@ -595,9 +597,12 @@ test('pull-back is calibrated to the reference footage', () => {
     const tl = paced(ref, pacing);
     const seg = travels(tl)[3];
     assert.ok(Math.abs(tl.legs[3].distanceKm - 3630) < 10);
-    // State College -> LAX: reference-frame zoom ≈ 4.2 at mid-flight.
+    // State College -> LAX: the reference sits at ≈ 4.2 (= flightPeakZoom)
+    // at mid-flight; FV-36 dials the deviation from home back by
+    // ZOOM_AMPLITUDE at the owner's request, so we sit at legTargetZoom.
     const mid = zoomAt(tl, seg.startMs + (seg.holdMs ?? 0) + (seg.durationMs - (seg.holdMs ?? 0)) / 2);
-    assert.ok(Math.abs(mid - 4.2) < 0.15, `${pacing}: ${mid}`);
+    assert.ok(Math.abs(mid - legTargetZoom(3630)) < 0.15, `${pacing}: ${mid}`);
+    assert.ok(Math.abs(legTargetZoom(3630) - (HOME_ZOOM + ZOOM_AMPLITUDE * (4.2 - HOME_ZOOM))) < 0.1);
   }
   assert.ok(Math.abs(flightPeakZoom(3630) - 4.2) < 0.1, `${flightPeakZoom(3630)}`);
   // Shallower than the pre-FV-31 pull-back to cruise on every distance.
@@ -659,11 +664,12 @@ function flyingSamples(tl: Timeline, stepMs = 1000 / 120): number[] {
 const CHASE: CameraMode[] = ['follow', 'heading', 'orbit'];
 const ORBIT_OFFSET = (mode: CameraMode) => (mode === 'orbit' ? -0.3 : 0);
 
-test('home zoom: legs that fit are flown at it, wider legs ask for exactly their fit', () => {
+test('home zoom: legs that fit are flown at it, wider legs ask for their fit, scaled by ZOOM_AMPLITUDE', () => {
   assert.equal(legTargetZoom(161), HOME_ZOOM);
   assert.equal(legTargetZoom(312), HOME_ZOOM);
   assert.equal(legTargetZoom(SHORT_HOP_KM), HOME_ZOOM);
-  assert.equal(legTargetZoom(3630), flightPeakZoom(3630));
+  // Wide legs ask for their fit, dialled back toward home by ZOOM_AMPLITUDE.
+  assert.ok(Math.abs(legTargetZoom(3630) - (HOME_ZOOM + ZOOM_AMPLITUDE * (flightPeakZoom(3630) - HOME_ZOOM))) < 1e-12);
   assert.ok(legTargetZoom(3630) < HOME_ZOOM - 2.5);
   assert.equal(legTargetZoom(440), HOME_ZOOM, "legs up to ~450 km fit at home zoom");
   assert.ok(legTargetZoom(460) < HOME_ZOOM);
@@ -675,7 +681,7 @@ test('home zoom: legs that fit are flown at it, wider legs ask for exactly their
     if (prev !== Infinity) assert.ok(prev - z < 0.02, `jump at ${km} km`);
     prev = z;
   }
-  assert.equal(legTargetZoom(1), HOME_ZOOM + SHORT_HOP_MAX_ZOOM_IN, 'zoom-in is capped');
+  assert.equal(legTargetZoom(1), HOME_ZOOM + ZOOM_AMPLITUDE * SHORT_HOP_MAX_ZOOM_IN, 'zoom-in is capped');
 });
 
 test('home zoom: on a trip of mostly medium legs zoom stays within ±0.15 of Z_home, every chase mode, both pacings, 16:9 and 9:16', () => {
@@ -761,7 +767,9 @@ test('home zoom: anticipation — a short hop between long flights never zooms i
       const z = zoomAt(tl, at(hop, k / 50));
       assert.ok(z <= Math.max(a, b) + 1e-9, `${pacing}: zoomed in mid-hop (${z} > ${Math.max(a, b)})`);
     }
-    assert.ok(Math.max(a, b) < HOME_ZOOM - 1, `${pacing}: stays wide across the hop`);
+    // Wide, but (FV-36) no wider than the hop's own framing allows.
+    assert.ok(Math.max(a, b) < HOME_ZOOM - 0.5, `${pacing}: stays wide across the hop`);
+    assert.ok(Math.min(a, b) >= HOME_ZOOM - ANTICIPATION_MAX - 1e-9, `${pacing}: hop stays visible`);
   }
   // Two long legs back to back: the stop between them stays at the less wide.
   const tl = paced(STOPS, 'auto');
@@ -917,3 +925,135 @@ function distanceKmLL(a: [number, number], b: [number, number]): number {
     Math.cos(a[1] * r) * Math.cos(b[1] * r) * Math.sin(((b[0] - a[0]) * r) / 2) ** 2;
   return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
+
+/* ------------------------------------------- camera refinement (FV-36) */
+
+/** A short leg, a much longer one, a short one (Boston, NYC, London, Paris). */
+const SLS = [
+  stop('Boston', [-71.0589, 42.3601]),
+  stop('New York', [-74.006, 40.7128]),
+  stop('London', [-0.1276, 51.5072]),
+  stop('Paris', [2.3522, 48.8566]),
+];
+
+const deg = (km: number) => km / 111.195;
+/** Along the equator: a short leg of `a` km, then a long one of `b` km, then `a` again. */
+const shortLongShort = (a: number, b: number) => [
+  stop('P', [0, 0]),
+  stop('Q', [deg(a), 0]),
+  stop('R', [deg(a + b), 0]),
+  stop('S', [deg(2 * a + b), 0]),
+];
+
+test('FV-36: the tilt is dialled back to 30°', () => {
+  assert.equal(DEFAULT_CAMERA.pitch, 30);
+});
+
+test('FV-36: a much longer next leg never pre-zooms the current leg past its cap, either side', () => {
+  const trips = [SLS, ...[3000, 8000, 15_000].flatMap((b) => [150, 300].map((a) => shortLongShort(a, b)))];
+  for (const stops of trips) {
+    for (const pacing of BOTH) {
+      const tl = paced(stops, pacing);
+      for (const mode of ['follow', 'heading'] as CameraMode[]) {
+        const opts = options(mode);
+        for (const seg of travels(tl)) {
+          const km = tl.legs[seg.legIndex].distanceKm;
+          if (km > 1000) continue; // the short legs either side of the long one
+          const floor = legTargetZoom(km) - ANTICIPATION_MAX;
+          for (let k = 0; k <= 60; k++) {
+            const z = zoomAt(tl, at(seg, k / 60), opts);
+            assert.ok(z >= floor - 1e-9, `${stops[2].name} ${pacing}/${mode} leg ${seg.legIndex} k=${k}: ${z} < ${floor}`);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('FV-36: the remaining zoom-out completes within the long leg, progressing with the aircraft', () => {
+  for (const stops of [SLS, shortLongShort(200, 8000)]) {
+    for (const pacing of BOTH) {
+      const tl = paced(stops, pacing);
+      const long = travels(tl)[1];
+      const target = legTargetZoom(tl.legs[1].distanceKm);
+      const zs = Array.from({ length: 101 }, (_, k) => zoomAt(tl, at(long, k / 100)));
+      const widest = Math.min(...zs);
+      assert.ok(Math.abs(widest - target) < 0.05, `${pacing}: widest ${widest} vs target ${target}`);
+      // It starts at the capped stop zoom and widens monotonically to mid-flight.
+      assert.ok(zs[0] - target > 1, `${pacing}: the long leg starts well inside its target`);
+      for (let k = 1; k <= 50; k++) assert.ok(zs[k] <= zs[k - 1] + 1e-9, `${pacing}: widening reversed at ${k}%`);
+    }
+  }
+});
+
+test('FV-36: the cap is soft — no hard clamp as the next leg grows', () => {
+  // Stop zoom after a 300 km leg, as the next leg grows: strictly decreasing,
+  // never below the cap, and smooth (no kink: slope changes gradually).
+  const B = (b: number) => boundaryZoom(paced(shortLongShort(300, b), 'auto'), 1);
+  const floor = legTargetZoom(300) - ANTICIPATION_MAX;
+  let prev = Infinity;
+  let prevSlope: number | null = null;
+  for (let b = 500; b <= 19_000; b *= 1.05) {
+    const z = B(b);
+    assert.ok(z > floor, `${b} km: ${z} hit the floor ${floor}`);
+    assert.ok(z <= prev + 1e-12, `${b} km: not monotone`);
+    const slope = (B(b * 1.001) - z) / Math.log(1.001);
+    if (prevSlope !== null && Math.abs(prevSlope) > 1e-6) {
+      assert.ok(Math.abs(slope - prevSlope) < 0.1, `${b} km: slope jumped ${prevSlope} -> ${slope}`);
+    }
+    prevSlope = slope;
+    prev = z;
+  }
+});
+
+test('FV-36: zoom is C¹ at every join with a bounded second derivative, both pacings', () => {
+  const h = 2; // ms
+  for (const stops of [SLS, shortLongShort(150, 15_000)]) {
+    for (const pacing of BOTH) {
+      const tl = paced(stops, pacing);
+      const z = (t: number) => zoomAt(tl, t);
+      const second = (t: number) => (z(t + h) - 2 * z(t) + z(t - h)) / (h * h);
+      // Bound: the largest second derivative anywhere inside the flights.
+      let inside = 0;
+      for (const seg of travels(tl)) {
+        for (let k = 1; k < 100; k++) inside = Math.max(inside, Math.abs(second(at(seg, k / 100))));
+      }
+      for (const b of joins(tl)) {
+        if (b >= tl.segments.at(-1)!.startMs) continue; // outro: FV-35's own curve, tested there
+        const left = (z(b - 1e-6) - z(b - 0.5)) / 0.5;
+        const right = (z(b + 0.5) - z(b + 1e-6)) / 0.5;
+        assert.ok(Math.abs(z(b + 1e-6) - z(b - 1e-6)) < 1e-5, `${pacing} @${b}: C0`);
+        assert.ok(Math.abs(left - right) < 2e-4, `${pacing} @${b}: C1 ${left} | ${right}`);
+        assert.ok(Math.abs(second(b)) <= inside + 1e-9, `${pacing} @${b}: z'' ${second(b)} > ${inside}`);
+      }
+    }
+  }
+});
+
+test('FV-36: scrub equals play through the closing screen, manual and auto, any visiting order', () => {
+  // Regression guard for the manual-pacing outro hash mismatch reported on
+  // FV-34: every pose in the final dwell must be a pure function of t, whatever
+  // was evaluated before it (fresh timeline vs warmed caches, reverse order).
+  const trip = [
+    stop('London', [-0.1276, 51.5072]),
+    stop('Tokyo', [139.6917, 35.6895]),
+    stop('Sydney', [151.2093, -33.8688]),
+    stop('Washington', [-77.0369, 38.9072]),
+    stop('UVA', [-78.508, 38.0336]),
+  ];
+  for (const pacing of BOTH) {
+    for (const viewport of [LANDSCAPE, VERTICAL]) {
+      const opts = { ...DEFAULT_CAMERA, viewport };
+      const a = buildTimeline(trip, buildLegs(trip), { totalMs: 20_000, dwellMs: 900, pacing });
+      const b = buildTimeline(trip, buildLegs(trip), { totalMs: 20_000, dwellMs: 900, pacing });
+      const last = a.segments.at(-1)!;
+      const times: number[] = [];
+      for (let t = last.startMs - 400; t <= a.totalMs; t += 1000 / 60) times.push(t);
+      const play = times.map((t) => poseAt(a, t, opts));
+      // Scrub: jump to the end first, then visit every instant backwards.
+      poseAt(b, b.totalMs, opts);
+      const scrub = [...times].reverse().map((t) => poseAt(b, t, opts)).reverse();
+      assert.deepEqual(scrub, play, `${pacing} ${viewport.width}x${viewport.height}`);
+    }
+  }
+});

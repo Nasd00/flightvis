@@ -460,6 +460,19 @@ values below are in reference-frame zoom (800 px short side, before FV-15's
 | Damping | Target sampled every **5 ms**; each axis of the unit vector filtered by a critically damped (two-stage) lag of **τ = 80 ms** forward, then backward; Catmull-Rom between samples | Zero-phase: anticipation before departure and follow-through after arrival of the same size (σ ≈ 160 ms), no overshoot, C² and smoother. Computed once per timeline and cached — no frame-to-frame state, so scrub-to-*t* equals play-to-*t* |
 | Frame span | `800 × 2π·6371 km·cos(lat) / (512 · 2^z)` | Converts the frame fractions above to km |
 
+### Camera refinement (FV-36)
+
+Owner feedback on FV-32: keep the behaviour, dial back its intensity, and stop
+a much longer upcoming flight from zooming the current one out of sight. The
+current flight keeps visual priority. Supersedes the FV-32 rows it names.
+
+| Value | Setting | Why |
+|---|---|---|
+| Default tilt | **30°** (`DEFAULT_CAMERA.pitch`, was 35°). FV-15's 9:16 scale (×0.7) still applies on top | "Slightly reduce the camera tilt" |
+| Zoom amplitude | **`ZOOM_AMPLITUDE = 0.85`**: `Z(d) = Z_home + 0.85 · (Z_FV-32(d) − Z_home)`, both directions | "Slightly reduce overall zoom amplitude". State College → LAX mid-flight 4.18 → 4.64; a 5 km hop peaks 2.55 above home instead of 3 |
+| Anticipation cap | Where a neighbour is wider than home: `C = max(I, O)` (the closer-framed leg), FV-32's stop zoom `raw`, then `stop = C − Δ · tanh((C − raw) / Δ)` with **`ANTICIPATION_MAX` Δ = 1.0** level | A soft saturating cap, never a hard clamp: slope 1 for small anticipations, asymptote Δ. The current leg is never framed more than 1 level wider than its own target. Between two wide legs `raw = C` and nothing changes |
+| Deferred zoom-out | Unchanged FV-32 flight curve (smootherstep ramp + `sin⁴` excursion to `Z(d)`) | Whatever the capped stop zoom left undone, the long leg reaches during its own flight, peaking at mid-flight with the aircraft |
+
 ### Closing screen (FV-35)
 
 Product-owner direction, 2026-12-30 (reverses the earlier "no outro" decision).
