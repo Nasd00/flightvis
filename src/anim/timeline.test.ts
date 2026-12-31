@@ -23,6 +23,8 @@ import {
   anchorPath,
   legProgress,
   sliceByDistance,
+  adaptiveDwellMs,
+  ADAPTIVE_DWELL_CAP_MS,
 } from './timeline';
 import { buildLegs, type Stop } from '../trip';
 import { distanceKm, type LngLat } from '../geo/greatCircle';
@@ -512,4 +514,90 @@ test('FV-44: a snapped road is joined to its stops; a pending car leg is its str
   const stops = [carStop('A', [10, 0]), carStop('B', [11, 0])];
   const t = buildTimeline(stops, buildLegs(stops), { ...DEFAULT_TIMELINE, pacing: 'auto' }, [gc]);
   assert.equal(t.legKm[0], gc.lengthKm);
+});
+
+/* ------------------------------------- adaptive arrival dwell (FV-51) */
+
+const deg = (km: number) => km / 111.195;
+/** A 10,000 km flight → a 5 km hop → a 10,000 km flight, along the equator. */
+const EXTREME = [
+  stop('A', [-deg(10_000), 0]),
+  stop('B', [0, 0]),
+  stop('C', [deg(5), 0]),
+  stop('D', [deg(5) + deg(9_800), 0.5]),
+];
+/** The reference footage's trip. */
+const REFERENCE = [
+  stop('State College', [-77.86, 40.7934]),
+  stop('Pittsburgh', [-79.9959, 40.4406]),
+  stop('CMU', [-79.9428, 40.4433]),
+  stop('State College 2', [-77.86, 40.7934]),
+  stop('UVA', [-78.508, 38.0336]),
+  stop('DC', [-77.0369, 38.9072]),
+  stop('State College 3', [-77.86, 40.7934]),
+  stop('LAX', [-118.4085, 33.9416]),
+];
+const auto = (stops: Stop[], adaptiveZoom?: boolean) =>
+  buildTimeline(stops, buildLegs(stops), { ...DEFAULT_TIMELINE, pacing: 'auto', adaptiveZoom });
+
+test('FV-51: no extension between legs of similar framing, nor for a zoom-out', () => {
+  for (const km of [0.5, 5, 50, 300, 1000, 5000, 10_000, 20_000]) {
+    assert.equal(adaptiveDwellMs(km, flightDurationMs(km), km), 0, `${km} → ${km}`);
+  }
+  // Zoom-outs (hop → long haul) are left to the outbound flight.
+  assert.equal(adaptiveDwellMs(5, flightDurationMs(5), 10_000), 0);
+  assert.equal(adaptiveDwellMs(300, flightDurationMs(300), 20_000), 0);
+  // A home-zoom leg into a hop is FV-52's late blend alone (the reference's Pittsburgh → CMU).
+  assert.equal(adaptiveDwellMs(180, flightDurationMs(180), 4.5), 0);
+});
+
+test('FV-51: the extension grows with the gap, capped and continuous', () => {
+  assert.ok(adaptiveDwellMs(10_000, flightDurationMs(10_000), 5) > 300, '10,000 km → 5 km is extended');
+  for (const inbound of [1000, 3000, 10_000, 20_000]) {
+    let prev = -1;
+    // Outbound shrinking from 500 km to 0.1 km: the gap only grows.
+    for (let l = Math.log2(500); l >= Math.log2(0.1); l -= 0.01) {
+      const e = adaptiveDwellMs(inbound, flightDurationMs(inbound), 2 ** l);
+      assert.ok(e >= prev - 1e-6, `${inbound} km → ${2 ** l} km: ${e} < ${prev}`);
+      if (prev >= 0) assert.ok(e - prev < 15, `jump of ${e - prev} ms at ${2 ** l} km`);
+      assert.ok(e >= 0 && e <= ADAPTIVE_DWELL_CAP_MS);
+      prev = e;
+    }
+  }
+  // Continuous in the inbound distance (and so its duration) too.
+  let prev = adaptiveDwellMs(100, flightDurationMs(100), 2);
+  for (let l = Math.log2(100); l <= Math.log2(20_000); l += 0.01) {
+    const e = adaptiveDwellMs(2 ** l, flightDurationMs(2 ** l), 2);
+    assert.ok(Math.abs(e - prev) < 15, `jump at ${2 ** l} km`);
+    prev = e;
+  }
+  // Capped. The widest zoom gap there is (≈ 8.6 levels) needs ≈ 1.1 s even
+  // with no approach at all, so the cap is a backstop rather than a limit
+  // any auto flight reaches.
+  for (const ms of [0, 100, 1000, 3000]) assert.ok(adaptiveDwellMs(20_000, ms, 0.1) <= ADAPTIVE_DWELL_CAP_MS);
+});
+
+test('FV-51: the extension lengthens one arrival hold; ?adaptiveZoom=0 restores the old timeline', () => {
+  const on = auto(EXTREME);
+  const off = auto(EXTREME, false);
+  const hop = on.segments.filter((s) => s.kind === 'travel')[1];
+  const ext = hop.adaptiveDwellMs ?? 0;
+  assert.ok(ext > 0);
+  assert.equal(hop.holdMs, ARRIVAL_HOLD_MS + ext);
+  assert.ok(Math.abs(on.totalMs - off.totalMs - ext) < 1e-9);
+  assert.equal(off.segments.filter((s) => s.adaptiveDwellMs).length, 0);
+  // Only that stop: the arrival after the hop is a zoom-out.
+  assert.equal(on.segments.filter((s) => s.adaptiveDwellMs).length, 1);
+  // The reference trip is untouched, segment for segment.
+  assert.deepEqual(auto(REFERENCE).segments, auto(REFERENCE, false).segments);
+  // Manual pacing keeps its fixed total and never extends.
+  const manual = buildTimeline(EXTREME, buildLegs(EXTREME), { ...DEFAULT_TIMELINE, pacing: 'manual' });
+  assert.equal(manual.segments.filter((s) => s.adaptiveDwellMs).length, 0);
+  // Sampling is still exact and monotone across the longer hold.
+  let last = -1;
+  for (let ms = 0; ms <= on.totalMs; ms += 7) {
+    const f = sampleFrame(on, ms)!;
+    assert.ok(f.segment.startMs >= last);
+    last = f.segment.startMs;
+  }
 });

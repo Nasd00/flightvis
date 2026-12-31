@@ -29,6 +29,14 @@ export interface Segment {
    * Absent in manual pacing, which dwells instead.
    */
   holdMs?: number;
+  /**
+   * Auto pacing only (FV-51): ms of `holdMs` added by the adaptive arrival
+   * dwell, because the zoom-in from the inbound leg's framing to this
+   * departure's framing needs more time than the inbound flight's approach
+   * gives it. The extension sits at the head of the hold: the inbound flight's
+   * late zoom blend runs on through it (`camera.ts`). Absent when none.
+   */
+  adaptiveDwellMs?: number;
 }
 
 /**
@@ -66,6 +74,12 @@ export interface TimelineOptions {
    * `DEFAULT_TIMELINE`. Ignored for a trip with no legs.
    */
   outroMs?: number;
+  /**
+   * Auto pacing only: extend an arrival's hold where an extreme zoom-in needs
+   * it (FV-51, `adaptiveDwellMs`). Defaults to `true`; `false` reproduces the
+   * pre-FV-51 timeline exactly. The app reads `?adaptiveZoom=0` for an A/B.
+   */
+  adaptiveZoom?: boolean;
 }
 
 /**
@@ -159,6 +173,153 @@ export const LONG_LEG_KM = 1000;
  */
 export function autoFlightDurations(legs: readonly Leg[], legKm?: readonly number[]): number[] {
   return legs.map((leg, i) => flightDurationMs(legKm?.[i] ?? leg.distanceKm));
+}
+
+/* ------------------------------------------------------------------ *
+ * Adaptive arrival dwell (FV-51). `docs/SPEC.md` §4 "Adaptive zoom
+ * scheduling (FV-51)".
+ * ------------------------------------------------------------------ */
+
+/**
+ * Late anticipation (FV-52): the next leg's zoom is held back until the
+ * vehicle has covered this fraction of the leg's distance. Defined here so
+ * the adaptive dwell can size the approach without importing `camera.ts`,
+ * which re-exports it and documents it.
+ */
+export const ANTICIPATION_LATE_START = 0.65;
+
+/**
+ * Anticipatory zoom-in (FV-37): a stop before a short leg sits this fraction
+ * of the way from home to that leg's close-in. Defined here for the same
+ * reason; `camera.ts` re-exports and documents it.
+ */
+export const ANTICIPATION_IN = 0.75;
+
+/**
+ * Soft cap on how far a stop sits wider than the closer of its two legs
+ * (FV-36). Defined here for the same reason; `camera.ts` re-exports it.
+ */
+export const ANTICIPATION_MAX = 1.0;
+
+/**
+ * Mean zoom speed an approach may run at, levels per second (FV-51). A
+ * smootherstep peaks at 15/8 of its mean, so 8 levels/s on average is
+ * FV-37's 15 levels/s cap (`camera.ts` `MAX_ZOOM_RATE`) at the steepest
+ * point. Every reference-trip stop fits inside it with the plain late blend.
+ */
+export const ZOOM_TRANSITION_RATE = 8;
+
+/** The most the adaptive dwell may extend one arrival, ms (FV-51; the issue proposes ≈ 1.5 s). */
+export const ADAPTIVE_DWELL_CAP_MS = 1500;
+
+/**
+ * Adaptive dwell over which the stop's zoom moves from FV-37's anticipation
+ * (`ANTICIPATION_IN` of the hop's close-in) to the hop's full framing, ms
+ * (FV-51 minimum departure framing): the extra time is what lets the hop be
+ * framed when it departs. Smootherstep, so continuous in the extension.
+ */
+export const DEPARTURE_FRAMING_RAMP_MS = 500;
+
+/**
+ * The camera's framing reduced to distances (FV-51), so the timeline can size
+ * a zoom change without importing `camera.ts`. Mirrors `legTargetZoom`'s fit
+ * curve and short-leg framing; `camera.test.ts` checks the two agree.
+ *
+ * - `HOME_FIT_KM`: longest leg that fits at home zoom; longer legs widen by
+ *   `WIDEN_PER_OCTAVE` (`ZOOM_AMPLITUDE`) per octave, to `WIDEN_MAX_LEVELS`.
+ * - `HOME_FRAME_KM`: a short leg framed at `SHORT_LEG_SPAN` sits at home zoom
+ *   here; shorter legs close in a level per octave, to `CLOSE_IN_MAX_LEVELS`.
+ */
+const HOME_FIT_KM = 450;
+const WIDEN_PER_OCTAVE = 0.85;
+const WIDEN_MAX_LEVELS = 3.825;
+const HOME_FRAME_KM = 136;
+const CLOSE_IN_MAX_LEVELS = 4.8;
+const SHORT_FADE_OCTAVES = 0.5;
+
+function smootherstep01(t: number): number {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * x * (x * (6 * x - 15) + 10);
+}
+
+/**
+ * A leg's estimated framing relative to home zoom, levels (FV-51): positive
+ * closes in (short band), negative widens (long legs), 0 at home.
+ */
+export function legZoomEstimate(km: number): number {
+  const d = Math.max(km, 1e-3);
+  const l = Math.log2(d);
+  const fadeStart = Math.log2(MEDIUM_LEG_KM) - SHORT_FADE_OCTAVES;
+  const shortW = 1 - smootherstep01((l - fadeStart) / SHORT_FADE_OCTAVES);
+  const closeIn = shortW * Math.min(CLOSE_IN_MAX_LEVELS, Math.max(0, Math.log2(HOME_FRAME_KM / d)));
+  const widen = Math.min(WIDEN_MAX_LEVELS, WIDEN_PER_OCTAVE * Math.max(0, Math.log2(d / HOME_FIT_KM)));
+  return closeIn - widen;
+}
+
+/** Fraction of an auto-paced flight's time after `ANTICIPATION_LATE_START` of its distance. */
+export const LATE_APPROACH_FRACTION = (() => {
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (autoEase(mid) < ANTICIPATION_LATE_START) lo = mid;
+    else hi = mid;
+  }
+  return 1 - (lo + hi) / 2;
+})();
+
+/**
+ * Share of the late approach a zoom-in may use (FV-51): all of it after a leg
+ * flown at home zoom, half after one widened a level or more. A wide leg is
+ * still crossing the ground fast when its approach opens — about
+ * `2^(widening)` times a home-zoom leg's speed on screen — so zooming in there
+ * multiplies an already fast pan; the rest of the zoom waits for the landing.
+ */
+function approachShare(estimate: number): number {
+  return 1 - 0.5 * Math.min(1, Math.max(0, -estimate));
+}
+
+/** How far a stop with `adaptiveMs` of extension has moved to full departure framing, 0..1. */
+export function departureFramingWeight(adaptiveMs: number): number {
+  return smootherstep01(adaptiveMs / DEPARTURE_FRAMING_RAMP_MS);
+}
+
+/**
+ * Adaptive arrival dwell at the stop between `inbound` and `outbound`, ms
+ * (FV-51). The zoom-in from the inbound leg's framing to the departure's runs
+ * in the inbound flight's late approach; at `ZOOM_TRANSITION_RATE` it needs
+ * `Δ / rate`. Where the approach is shorter, the hold grows by exactly the
+ * shortfall, capped at `ADAPTIVE_DWELL_CAP_MS`. The departure framing deepens
+ * with the extension (`departureFramingWeight`), so `Δ` does too; the
+ * extension is the root of `available(e) = need(e)`, unique because `need`
+ * grows slower than `e`. Zero for zoom-outs and for legs of similar framing,
+ * non-decreasing in the gap, continuous in both distances and the duration.
+ */
+export function adaptiveDwellMs(inboundKm: number, inboundFlightMs: number, outboundKm: number): number {
+  const I = legZoomEstimate(inboundKm);
+  const O = legZoomEstimate(outboundKm);
+  const approach = approachShare(I) * LATE_APPROACH_FRACTION * Math.max(0, inboundFlightMs);
+  // The stop's zoom, as `camera.ts` `boundaryZoom` places it, relative to home.
+  const closer = Math.max(I, O);
+  const stop =
+    Math.min(I, O) < 0
+      ? closer - ANTICIPATION_MAX * Math.tanh((closer - Math.min(0, closer, I / 2, O / 2)) / ANTICIPATION_MAX)
+      : Math.max(Math.min(I, O), ANTICIPATION_IN * I, ANTICIPATION_IN * O);
+  const shortfall = (e: number) => {
+    const framed = stop + Math.max(0, O - stop) * departureFramingWeight(e);
+    const need = (1000 * Math.max(0, framed - I)) / ZOOM_TRANSITION_RATE;
+    return need - approach - e;
+  };
+  if (shortfall(0) <= 0) return 0;
+  if (shortfall(ADAPTIVE_DWELL_CAP_MS) >= 0) return ADAPTIVE_DWELL_CAP_MS;
+  let lo = 0;
+  let hi = ADAPTIVE_DWELL_CAP_MS;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (shortfall(mid) > 0) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
 }
 
 /**
@@ -272,15 +433,22 @@ export function buildTimeline(
       cursor += seg.durationMs;
     };
     const flights = autoFlightDurations(legs, legKm);
+    // FV-51: where an extreme zoom-in needs more time than the inbound
+    // flight's approach gives it, that arrival's hold grows by the shortfall
+    // (`adaptiveDwellMs`). It depends on the two legs beside the stop alone,
+    // so locality is unchanged.
+    const adaptive = options.adaptiveZoom ?? true;
     push({ kind: 'dwell', legIndex: -1, stopIndex: 0, durationMs: options.dwellMs });
-    legs.forEach((_leg, i) => {
-      const holdMs = i > 0 ? hold : 0;
+    legs.forEach((leg, i) => {
+      const extra = adaptive && i > 0 ? adaptiveDwellMs(legs[i - 1].distanceKm, flights[i - 1], leg.distanceKm) : 0;
+      const holdMs = i > 0 ? hold + extra : 0;
       push({
         kind: 'travel',
         legIndex: i,
         stopIndex: i,
         durationMs: holdMs + flights[i],
         holdMs,
+        ...(extra > 0 ? { adaptiveDwellMs: extra } : {}),
       });
     });
     push({

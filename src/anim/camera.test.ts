@@ -46,6 +46,9 @@ import {
   REFERENCE_SHORT_SIDE,
   TALL_FRAME_PITCH_SCALE,
   zoomForDistance,
+  DEPARTURE_FRAMING_TOLERANCE,
+  MAX_ZOOM_ACCEL,
+  SCHEDULED_ZOOM_RATE_TOLERANCE,
   type CameraMode,
   type CameraOptions,
   type OverviewFrame,
@@ -60,6 +63,7 @@ import {
   OUTRO_REVEAL_MS,
   outroPhases,
   outroPullbackT,
+  legZoomEstimate,
   sampleFrame,
   type Segment,
   type Timeline,
@@ -385,8 +389,10 @@ test('auto pacing: flights meet at one shared boundary zoom', () => {
   const tl = autoTimeline();
   const travel = tl.segments.filter((s) => s.kind === 'travel');
   for (let i = 1; i < travel.length; i++) {
-    const end = autoPose(tl, travel[i].startMs - 1e-9, DEFAULT_CAMERA).zoom;
-    const start = autoPose(tl, travel[i].startMs, DEFAULT_CAMERA).zoom;
+    // FV-51: an extended arrival hands over at the end of its extension.
+    const handover = travel[i].startMs + (travel[i].adaptiveDwellMs ?? 0);
+    const end = autoPose(tl, handover - 1e-9, DEFAULT_CAMERA).zoom;
+    const start = autoPose(tl, handover, DEFAULT_CAMERA).zoom;
     const shared = boundaryZoom(tl, i);
     assert.ok(Math.abs(start - shared) < 1e-9);
     assert.ok(Math.abs(end - shared) < 1e-6);
@@ -1385,8 +1391,12 @@ test('FV-52: long-haul → 5 km hop — no zoom toward the hop through mid-fligh
     assert.ok(Math.abs(zoomAt(tl, flightAtU(seg, 0.5)) - own) < 1e-6, `${pacing}: mid-flight at own framing`);
     const v = (zoomAt(tl, flightAtU(seg, 0.52)) - zoomAt(tl, flightAtU(seg, 0.48))) / 0.04;
     assert.ok(Math.abs(v) < 0.05, `${pacing}: zooming at mid-flight (${v} levels per flight)`);
-    // ...and still lands at the hop's anticipatory zoom.
-    assert.ok(Math.abs(zoomAt(tl, flightAtU(seg, 1)) - boundaryZoom(tl, 1)) < 1e-9);
+    // ...and still reaches the hop's anticipatory zoom: on landing, or in auto
+    // pacing at the end of FV-51's adaptive arrival dwell.
+    const next = travels(tl)[1];
+    const reached = next.adaptiveDwellMs ? next.startMs + next.adaptiveDwellMs : flightAtU(seg, 1);
+    if (pacing === 'auto') assert.ok((next.adaptiveDwellMs ?? 0) > 0, 'auto: arrival extended');
+    assert.ok(Math.abs(zoomAt(tl, reached) - boundaryZoom(tl, 1)) < 1e-9);
     assert.ok(boundaryZoom(tl, 1) > own + 4, `${pacing}: lands well closed in`);
   }
 });
@@ -1430,5 +1440,132 @@ test('intro: descends over the first dwell, eased at both ends; off means it sta
     }
     // Turned off: the first frame is already the rest pose.
     assert.ok(Math.abs(pose(0, false).zoom - pose(win.endMs - 1e-6).zoom) < 1e-3);
+  }
+});
+
+/* ------------------------------------ adaptive zoom scheduling (FV-51) */
+
+const kmDeg = (km: number) => km / 111.195;
+/** `longKm` flight → `hopKm` hop → long flight back out, along the equator. */
+const extremeTrip = (longKm: number, hopKm: number) => [
+  stop('A', [-kmDeg(longKm), 0]),
+  stop('B', [0, 0]),
+  stop('C', [kmDeg(hopKm), 0]),
+  stop('D', [kmDeg(hopKm) + kmDeg(longKm) * 0.98, 0.5]),
+];
+const autoAB = (stops: Stop[], adaptiveZoom: boolean) =>
+  buildTimeline(stops, buildLegs(stops), { ...OPTS, outroMs: OUTRO_MS, pacing: 'auto', adaptiveZoom });
+
+/** Peak |zoom velocity| (levels/s) and |acceleration| (levels/s²) between intro and outro. */
+function zoomPeaks(tl: Timeline): { v: number; a: number } {
+  const dt = 1000 / 240;
+  const z: number[] = [];
+  const from = tl.segments[0].durationMs + 50;
+  const to = tl.segments.at(-1)!.startMs - 50;
+  for (let t = from; t <= to; t += dt) z.push(zoomAt(tl, t));
+  let v = 0;
+  let a = 0;
+  for (let i = 1; i < z.length - 1; i++) {
+    v = Math.max(v, (Math.abs(z[i + 1] - z[i - 1]) / (2 * dt)) * 1000);
+    a = Math.max(a, (Math.abs(z[i + 1] - 2 * z[i] + z[i - 1]) / (dt * dt)) * 1e6);
+  }
+  return { v, a };
+}
+
+test('FV-51: the timeline’s zoom estimate tracks legTargetZoom', () => {
+  for (let l = Math.log2(0.5); l <= Math.log2(20_000); l += 0.05) {
+    const km = 2 ** l;
+    const err = Math.abs(legZoomEstimate(km) - (legTargetZoom(km) - HOME_ZOOM));
+    assert.ok(err < 0.6, `${km.toFixed(1)} km: off by ${err.toFixed(2)} levels`);
+  }
+});
+
+test('FV-51: an extreme zoom-in stays within the velocity and acceleration bounds', () => {
+  for (const longKm of [2000, 10_000, 19_000]) {
+    for (const hopKm of [2, 5, 20]) {
+      const on = autoAB(extremeTrip(longKm, hopKm), true);
+      const off = autoAB(extremeTrip(longKm, hopKm), false);
+      assert.ok((travels(on)[1].adaptiveDwellMs ?? 0) > 0, `${longKm} → ${hopKm}: extended`);
+      const after = zoomPeaks(on);
+      const before = zoomPeaks(off);
+      const label = `${longKm} km → ${hopKm} km: v ${after.v.toFixed(1)} a ${after.a.toFixed(0)}`;
+      assert.ok(after.v <= MAX_ZOOM_RATE * 1000 * SCHEDULED_ZOOM_RATE_TOLERANCE, label);
+      assert.ok(after.a <= MAX_ZOOM_ACCEL, label);
+      assert.ok(after.v <= before.v + 1e-9, `${label}: not gentler (was ${before.v.toFixed(1)})`);
+    }
+  }
+});
+
+test('FV-51: the hop is framed when it departs an extended arrival', () => {
+  for (const longKm of [2000, 10_000, 19_000]) {
+    for (const hopKm of [0.5, 5]) {
+      const tl = autoAB(extremeTrip(longKm, hopKm), true);
+      const hop = travels(tl)[1];
+      const depart = hop.startMs + (hop.holdMs ?? 0);
+      const z = zoomAt(tl, depart);
+      assert.ok(z >= legZoomFor(tl, 1) - DEPARTURE_FRAMING_TOLERANCE, `${longKm} → ${hopKm}: ${z} at departure`);
+    }
+  }
+});
+
+test('FV-51: zoom is continuous through landing and the extension; scrub = play', () => {
+  const tl = autoAB(extremeTrip(10_000, 5), true);
+  const hop = travels(tl)[1];
+  const ext = hop.adaptiveDwellMs!;
+  for (const t of [hop.startMs, hop.startMs + ext, hop.startMs + hop.holdMs!]) {
+    assert.ok(Math.abs(zoomAt(tl, t - 0.05) - zoomAt(tl, t + 0.05)) < 1e-3, `jump at ${t}`);
+  }
+  // The inbound zoom-in carries on, monotonically, through the extension.
+  let prev = -Infinity;
+  for (let k = 0; k <= 40; k++) {
+    const z = zoomAt(tl, hop.startMs + (ext * k) / 40);
+    assert.ok(z >= prev - 1e-9);
+    prev = z;
+  }
+  const times = Array.from({ length: 301 }, (_, i) => (i / 300) * tl.totalMs);
+  const forward = times.map((t) => poseAt(tl, t, DEFAULT_CAMERA));
+  const backward = [...times].reverse().map((t) => poseAt(tl, t, DEFAULT_CAMERA)).reverse();
+  assert.deepEqual(backward, forward);
+});
+
+test('FV-51: ordinary trips, the intro and the outro are unchanged', () => {
+  const REF_TRIP = [
+    stop('State College', [-77.86, 40.7934]),
+    stop('Pittsburgh', [-79.9959, 40.4406]),
+    stop('CMU', [-79.9428, 40.4433]),
+    stop('State College 2', [-77.86, 40.7934]),
+    stop('UVA', [-78.508, 38.0336]),
+    stop('DC', [-77.0369, 38.9072]),
+    stop('State College 3', [-77.86, 40.7934]),
+    stop('LAX', [-118.4085, 33.9416]),
+  ];
+  const opts = { ...DEFAULT_CAMERA, startingZoomIn: true, endingZoomOut: true };
+  for (const stops of [REF_TRIP, MIXED]) {
+    const on = autoAB(stops, true);
+    const off = autoAB(stops, false);
+    assert.equal(on.totalMs, off.totalMs);
+    for (let k = 0; k <= 200; k++) {
+      const t = (k / 200) * on.totalMs;
+      assert.deepEqual(poseAt(on, t, opts), poseAt(off, t, opts));
+    }
+  }
+  // An extended trip: the intro is the same, and the outro runs the same
+  // course, shifted by the extension.
+  const on = autoAB(extremeTrip(10_000, 5), true);
+  const off = autoAB(extremeTrip(10_000, 5), false);
+  const shift = on.totalMs - off.totalMs;
+  for (let k = 0; k <= 40; k++) {
+    const u = k / 40;
+    // Not bit-identical: the camera path's zero-phase filter runs over the
+    // whole timeline, so a later hold moves the intro by float noise (1e-26°).
+    const i1 = poseAt(on, at(on.segments[0], u), opts);
+    const i0 = poseAt(off, at(off.segments[0], u), opts);
+    assert.ok(Math.abs(i1.zoom - i0.zoom) < 1e-9 && i1.pitch === i0.pitch, `intro at ${u}`);
+    assert.ok(Math.hypot(i1.center[0] - i0.center[0], i1.center[1] - i0.center[1]) < 1e-9, `intro centre at ${u}`);
+    const lastOff = off.segments.at(-1)!;
+    const a = poseAt(on, at(lastOff, u) + shift, opts);
+    const b = poseAt(off, at(lastOff, u), opts);
+    assert.ok(Math.abs(a.zoom - b.zoom) < 1e-6, `outro zoom at ${u}`);
+    assert.ok(Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]) < 1e-4, `outro centre at ${u}`);
   }
 });
