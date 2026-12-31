@@ -242,6 +242,17 @@ export function parseColor(css: string): [number, number, number, number] {
   return [1, 1, 1, 1];
 }
 
+/** Parsed once per distinct CSS string; the palette and themes are a handful of constants. */
+const colorCache = new Map<string, [number, number, number, number]>();
+function rgba(css: string): [number, number, number, number] {
+  let c = colorCache.get(css);
+  if (!c) {
+    c = parseColor(css);
+    colorCache.set(css, c);
+  }
+  return c;
+}
+
 function legsKey(p: ArcPayload): string {
   let key = '';
   for (let i = 0; i <= p.legCount; i++) key += `${p.stops[i].coord[0]},${p.stops[i].coord[1]};`;
@@ -587,19 +598,19 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindVertexArray(gpu.vao);
 
-    const casing = parseColor(ROUTE_CASING);
+    const casing = rgba(ROUTE_CASING);
     const noCasing: [number, number, number, number] = [0, 0, 0, 0];
-    const ahead = parseColor(this.theme.ahead);
+    const ahead = rgba(this.theme.ahead);
     const aheadCore = flownCore * AHEAD_WIDTH_RATIO * 0.5;
     for (const draw of draws) {
       const range = this.geometry.ranges[draw.leg];
-      if (!range) continue;
+      if (!range || draw.progress <= 0) continue;
       if (draw.style === 'flown') {
         gl.uniform1f(loc.u_core, flownCore * 0.5);
         gl.uniform1f(loc.u_half, flownHalf);
         gl.uniform1f(loc.u_dashes, 0);
         gl.uniform4fv(loc.u_casing, casing);
-        gl.uniform4fv(loc.u_color, parseColor(legColor(draw.leg)));
+        gl.uniform4fv(loc.u_color, rgba(legColor(draw.leg)));
       } else {
         // The look-ahead has no casing, as on the flat layer.
         gl.uniform1f(loc.u_core, aheadCore);
