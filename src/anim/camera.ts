@@ -26,9 +26,10 @@ import {
   interpolate,
   type LngLat,
 } from '../geo/greatCircle';
+import { OUTRO_PILL_HEADROOM } from '../map/labelPlacement';
 import { cameraPathFor, outroEase, sampleCameraPath, type PathZooms } from './cameraPath';
 import { outroAnchor, placesOf, statsBandTop, tripStats } from './stats';
-import { flightT, LONG_LEG_KM, MEDIUM_LEG_KM, type FrameState, type Timeline } from './timeline';
+import { flightT, LONG_LEG_KM, MEDIUM_LEG_KM, outroPullbackT, type FrameState, type Timeline } from './timeline';
 
 export type CameraMode = 'follow' | 'heading' | 'overview' | 'orbit';
 
@@ -581,9 +582,10 @@ export const OUTRO_MAX_ZOOM_OUT = 2.0;
  * The part of the frame the visited places are fitted into, fractions of
  * output height (`top`, `clearance`) and width (`side`). The bottom edge is
  * the top of the statistics band (`statsBandTop`) less `clearance`; `top`
- * leaves room for the place pills, which stand above their dots.
+ * leaves the safe margin plus room for a place pill standing above its dot at
+ * its closing size (`OUTRO_PILL_HEADROOM`, FV-40; was 0.15).
  */
-export const OUTRO_FRAME = { top: 0.15, side: 0.11, clearance: 0.05 } as const;
+export const OUTRO_FRAME = { top: OUTRO_PILL_HEADROOM, side: 0.11, clearance: 0.05 } as const;
 
 /** The closing composition, in reference-frame zoom. */
 export interface OutroFrame {
@@ -871,8 +873,8 @@ function referencePose(
     return { ...base, zoom: wide + (base.zoom - wide) * t, pitch: options.pitch * t };
   }
 
-  // Outro (FV-35): over the final dwell, pull back to the closing composition
-  // and slow to a stop on the last frame. The centre is already gliding to the
+  // Outro (FV-35, FV-40): in the pull-back phase of the final dwell, pull back
+  // to the closing composition and slow to a stop before the statistics. The centre is already gliding to the
   // closing anchor on the camera path; here the zoom eases to the closing
   // zoom, the pitch to top-down, and the centre is offset screen-down so the
   // anchor rises above the statistics band. Everything rides `outroEase`, so
@@ -883,7 +885,9 @@ function referencePose(
   if (closing && frame.segment === last && last.kind === 'dwell' && timeline.segments.length > 1) {
     const end = outroFrame(timeline, aspectOf(options.viewport), options.pitch);
     if (end) {
-      const t = outroEase(frame.segmentT);
+      // FV-40: the pull-back phase only — the destination settles first, and
+      // the camera is at rest before the statistics appear and the hold.
+      const t = outroEase(outroPullbackT(timeline, frame.timeMs) ?? frame.segmentT);
       const zoom = base.zoom + (end.zoom - base.zoom) * t;
       const H = REFERENCE_SHORT_SIDE / Math.min(1, aspectOf(options.viewport));
       const lat = base.center[1];

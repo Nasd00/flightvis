@@ -23,10 +23,11 @@
  *    falls off as ω⁻⁴, so the result is C² and smoother; sampling it with a
  *    Catmull-Rom spline keeps it C¹ between samples.
  *
- * 4. **Closing keyframe (FV-35).** Through the final dwell the target glides
- *    from the last stop's anchor to the closing anchor (`stats.ts`
- *    `outroAnchor`) on `outroEase`, which leaves the last flight at rest and
- *    arrives at rest on the final frame. It goes through the same damper, so
+ * 4. **Closing keyframe (FV-35).** Through the pull-back phase of the final
+ *    dwell (FV-40, `outroPhases`) the target glides from the last stop's
+ *    anchor to the closing anchor (`stats.ts` `outroAnchor`) on `outroEase`,
+ *    which leaves the last flight at rest and arrives at rest before the
+ *    statistics appear. It goes through the same damper, so
  *    the join with the last flight is as smooth as any other, and the
  *    backward pass starts from rest at the end: zero velocity on the last
  *    frame.
@@ -41,7 +42,7 @@
  */
 
 import { distanceKm, EARTH_RADIUS_KM, interpolate, type LngLat } from '../geo/greatCircle';
-import { autoEase, type Timeline } from './timeline';
+import { autoEase, outroPullbackT, type Timeline } from './timeline';
 
 /** Internal sampling step of the precomputed path, ms. */
 export const PATH_STEP_MS = 5;
@@ -203,7 +204,8 @@ function targetAt(
     const at = toVec3(anchors.stopsAt[seg.stopIndex]);
     const final = segIndex === timeline.segments.length - 1 && segIndex > 0;
     if (!outro || !final || seg.durationMs <= 0) return at;
-    const u = (timeMs - seg.startMs) / seg.durationMs;
+    // FV-40: only during the pull-back phase; still before it and after it.
+    const u = outroPullbackT(timeline, timeMs) ?? (timeMs - seg.startMs) / seg.durationMs;
     return slerpVec(at, toVec3(outro), outroEase(u));
   }
   const i = seg.legIndex;
