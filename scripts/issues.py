@@ -817,6 +817,33 @@ Manual mode (today's fixed total) is unchanged.
 
 **Touches** — `src/store/playback.ts`, `src/store/derived.ts`, `src/ui/SettingsPanel.tsx`, `src/persist/schema.ts`, `src/store/savedTrip.ts`
 """),
+    issue("FV-29", "Stop markers: ring contrast, height-relative sizes, label fade",
+          "M2 Visual parity", "A", "P1", blocked_by=["FV-27", "FV-12"], body="""
+**Objective** — Close the pass-2 follow-ups on FV-08 and FV-12 (PR #46). FV-08
+was **not signed off**.
+
+**Findings from the UI pass**
+- The white arrival ring is effectively invisible on Satellite, Hybrid, Light
+  and Topo at 80 ms after arrival; only Dark reads. Needs a contrasting casing
+  or a basemap-aware colour, validated on all five basemaps.
+- Ring radius (9.5) and the stop dots are CSS pixels, violating invariant 4.
+  Convert both to fractions of output height, together, so they stay in
+  proportion.
+- `prefers-reduced-motion` is not honoured by the ring. Under reduced motion,
+  show a static marker in the editor preview (export is unaffected — it is a
+  video).
+- The 280 ms pill label fade in `docs/SPEC.md` §4 is not implemented. It must
+  be a pure function of timeline position (key on `arrivalAgeMs` from FV-27),
+  never a MapLibre fade.
+
+**Acceptance criteria**
+- Ring legible on all five basemaps at 80 ms and mid-ring (contact sheet in PR).
+- Sizes identical as fractions of height at 720p, 1080p, 4K and 9:16.
+- Label fade scrubs backwards identically (hash).
+- Preview and export agree by frame hash.
+
+**Touches** — `src/map/layers/arrivalRing.ts`, `src/map/layers/arrivalRing.test.ts`, `src/map/layers/stops.ts`, `src/map/sprites/pill.ts`
+"""),
 ]
 
 
