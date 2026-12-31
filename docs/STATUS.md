@@ -82,12 +82,12 @@ npm run build && npm test && npm run lint   # must be green before you start
 1. **PR #108 FV-51** (adaptive arrival dwell, zoom accel cap, departure framing) — **done, not merged; see the #110 note above first.**
    Review its owner questions in the PR (3 levels/s rate, 1.5 s cap, 30 levels/s² accel cap,
    Pittsburgh→CMU departs closer). Merge first; FV-25 and FV-44 wait on it.
-2. **FV-42 #80** offset reciprocal arcs — agent stopped before any change; worktree `../fv-42`
-   is clean. Restart from scratch.
-3. **Stable arrival label** (follow-up to FV-41/39, `Refs #77`) — agent stopped mid-work;
-   uncommitted WIP in `../fv-41` (`src/map/labelPlacement.ts`, branch
-   `fix/fv-41b-stable-arrival-label`). Goal: pick the destination pill's anchor once at reveal,
-   hold it through touchdown and early departure. Inspect or discard the WIP.
+2. ✅ **FV-42 #80** offset reciprocal arcs — merged (#114). Owner to judge: past legs dimmed on
+   every multi-leg trip; labels/camera follow the unshifted route (plane up to ~140 km off mid-flight).
+3. ✅ **Stable arrival label** — merged (#115). Hold runs from reveal to 15 % into the next flight;
+   a held pill the vehicle covers fades rather than moves. Owner to judge both.
+4. ✅ **Outro movement** — owner preferred the old whole-dwell pull-back; restored (#113), stats
+   timing and pill shrink unchanged.
 
 **Next after those:** FV-25 (intro). #85 (globe colours)
 and #86 (controls revamp) have no body — need the owner's direction before an agent can run.
