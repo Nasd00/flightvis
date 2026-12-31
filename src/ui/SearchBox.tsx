@@ -4,11 +4,11 @@
  * on screen when Photon is rate-limited or unreachable.
  */
 
+import './searchBox.css';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
-  flagEmoji,
   GeocodeError,
-  kindIcon,
+  kindLabel,
   searchPlaces,
   type Place,
 } from '../geo/geocode';
@@ -177,34 +177,28 @@ export function SearchBox({ onPick }: Props) {
       {listVisible && (
         <ul className="fv-results" id={listId} role="listbox" aria-label={showRecents ? 'Recent places' : 'Search results'}>
           {showRecents && (
-            <li role="presentation" className="fv-result-empty" style={{ paddingBottom: 0 }}>
+            <li role="presentation" className="fv-result-empty fv-result-heading">
               Recent
             </li>
           )}
           {items.map((place, i) => {
-            const icon = kindIcon(place.kind);
-            const flag = flagEmoji(place.countryCode);
+            const kind = kindLabel(place.kind);
             return (
               <li
                 key={place.id}
                 id={optionId(i)}
                 role="option"
                 aria-selected={i === hl}
-                aria-label={[place.name, place.context, icon.label].filter(Boolean).join(', ')}
+                aria-label={[place.name, kind, place.context].filter(Boolean).join(', ')}
                 className={`fv-result${i === hl ? ' is-active' : ''}`}
-                style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', cursor: 'pointer' }}
                 onMouseEnter={() => setHighlight(i)}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => choose(place)}
               >
-                <span aria-hidden="true" title={icon.label} style={{ flex: 'none', width: '1.4em', textAlign: 'center' }}>
-                  {icon.glyph}
+                <span className="fv-result-name">{place.name}</span>
+                <span className="fv-result-context">
+                  {[kind, place.context].filter(Boolean).join(' · ')}
                 </span>
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span className="fv-result-name">{place.name}</span>
-                  {place.context && <span className="fv-result-context">{place.context}</span>}
-                </span>
-                {flag && <span aria-hidden="true" style={{ flex: 'none' }}>{flag}</span>}
               </li>
             );
           })}

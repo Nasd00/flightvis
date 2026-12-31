@@ -229,23 +229,17 @@ export async function searchPlaces(
   return places;
 }
 
-/** ISO 3166 alpha-2 code to a flag emoji (regional indicator pair). */
-export function flagEmoji(code?: string): string {
-  if (!code || !/^[A-Za-z]{2}$/.test(code)) return '';
-  return String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0)));
-}
-
-/** Glyph and accessible label for a place kind. */
-export function kindIcon(kind: string): { glyph: string; label: string } {
+/** Human label for a place kind, shown as muted text in results. */
+export function kindLabel(kind: string): string {
   switch (kind) {
-    case 'country': return { glyph: '\u{1F30D}', label: 'Country' };
-    case 'state': return { glyph: '\u{1F5FA}\uFE0F', label: 'Region' };
-    case 'city': return { glyph: '\u{1F3D9}\uFE0F', label: 'City' };
+    case 'country': return 'Country';
+    case 'state': return 'Region';
+    case 'city': return 'City';
     case 'district':
-    case 'locality': return { glyph: '\u{1F3D8}\uFE0F', label: 'Neighbourhood' };
+    case 'locality': return 'Neighbourhood';
     case 'street':
-    case 'house': return { glyph: '\u{1F4CD}', label: 'Address' };
-    case 'pin': return { glyph: '\u{1F4CC}', label: 'Coordinates' };
-    default: return { glyph: '\u2B50', label: 'Landmark' };
+    case 'house': return 'Address';
+    case 'pin': return 'Coordinates';
+    default: return 'Landmark';
   }
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
   clearSearchCache,
-  flagEmoji,
+  kindLabel,
   GeocodeError,
   parseCoordinates,
   searchPlaces,
@@ -116,10 +116,10 @@ describe('parseCoordinates', () => {
 });
 
 describe('helpers', () => {
-  it('flagEmoji', () => {
-    assert.equal(flagEmoji('jp'), '\u{1F1EF}\u{1F1F5}');
-    assert.equal(flagEmoji('x'), '');
-    assert.equal(flagEmoji(undefined), '');
+  it('kindLabel', () => {
+    assert.equal(kindLabel('city'), 'City');
+    assert.equal(kindLabel('pin'), 'Coordinates');
+    assert.equal(kindLabel('something-else'), 'Landmark');
   });
   it('validateFeatures requires a features array', () => {
     assert.throws(() => validateFeatures(null));
