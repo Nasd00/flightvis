@@ -48,6 +48,9 @@ export const LAYER_AHEAD = 'fv-route-ahead';
 /** Softness of the casing's edge, in pixels. Not scaled: it is an edge, not a stroke. */
 const CASING_BLUR = 1.5;
 
+/** The output height `ROUTE_WIDTH` is expressed at (`docs/SPEC.md` §3). */
+const REFERENCE_HEIGHT = 1080;
+
 /**
  * Where the route's weight comes from.
  *
@@ -121,12 +124,16 @@ export class RouteLayer implements MapLayer<RoutePayload> {
   private appliedOffset = 0;
   /** The weight the sources were last written with; `null` until they were. */
   private appliedWidth: number | null = null;
+  private readonly onResize = (): void => this.rewriteForWidth();
 
   constructor(map: MLMap, theme: RouteTheme, width: RouteWidthSource = styleRouteWidth) {
     this.map = map;
     this.theme = theme;
     this.width = width;
     this.unsubscribeWidth = width.subscribe(() => this.rewriteForWidth());
+    // The weight is a fraction of the canvas height (CLAUDE.md invariant 4):
+    // a window resize changes what 8 "reference" pixels come to.
+    map.on?.('resize', this.onResize);
   }
 
   install(): void {
@@ -226,7 +233,7 @@ export class RouteLayer implements MapLayer<RoutePayload> {
 
   update(payload: RoutePayload): void {
     const { travelled, ahead, legCount } = payload;
-    const width = this.width.get();
+    const width = this.effectiveWidth();
     // A width change invalidates every feature, not just the ones that moved.
     const resized = width !== this.appliedWidth;
     this.appliedWidth = width;
@@ -254,6 +261,7 @@ export class RouteLayer implements MapLayer<RoutePayload> {
 
   destroy(): void {
     const map = this.map;
+    map.off?.('resize', this.onResize);
     this.unsubscribeWidth?.();
     this.unsubscribeWidth = null;
     for (const id of [LAYER_LINE, LAYER_GLOW, LAYER_AHEAD]) {
@@ -268,6 +276,20 @@ export class RouteLayer implements MapLayer<RoutePayload> {
   }
 
   /**
+   * Canvas height as a fraction of the 1080 px the weight was measured at.
+   * Falls back to 1 where there is no canvas to measure (the node tests).
+   */
+  private heightScale(): number {
+    const h = this.map.getCanvas?.()?.clientHeight ?? 0;
+    return h > 0 ? h / REFERENCE_HEIGHT : 1;
+  }
+
+  /** The setting expressed in this canvas's pixels. */
+  private effectiveWidth(): number {
+    return Math.round(this.width.get() * this.heightScale() * 100) / 100;
+  }
+
+  /**
    * Redraw at the new weight without waiting for a frame.
    *
    * Dragging the width slider while paused has to show something, and a paused
@@ -276,7 +298,7 @@ export class RouteLayer implements MapLayer<RoutePayload> {
    * it.
    */
   private rewriteForWidth(): void {
-    const width = this.width.get();
+    const width = this.effectiveWidth();
     if (width === this.appliedWidth) return;
     if (this.appliedTravelled === null && this.appliedAhead === null) return;
     this.appliedWidth = width;
@@ -305,7 +327,7 @@ export class RouteLayer implements MapLayer<RoutePayload> {
           color: legColor(i),
           casing: ROUTE_CASING,
           width,
-          casingWidth: width + ROUTE_CASING_PAD,
+          casingWidth: width + ROUTE_CASING_PAD * this.heightScale(),
         }),
       );
     });

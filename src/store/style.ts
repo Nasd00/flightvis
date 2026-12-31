@@ -44,7 +44,7 @@ export interface StyleState {
 export const useStyleStore = create<StyleState>()((set) => ({
   basemapId: loadSavedTrip().basemapId ?? DEFAULT_BASEMAP_ID,
   cameraMode: INITIAL_MODE,
-  routeWidth: ROUTE_WIDTH.default,
+  routeWidth: clampRouteWidth(loadSavedTrip().routeWidth ?? ROUTE_WIDTH.default),
 
   setBasemap: (basemapId) => set({ basemapId }),
   setCameraMode: (cameraMode) => set({ cameraMode }),

@@ -424,6 +424,29 @@ test('a destroyed route layer stops listening for width changes', () => {
   }
 });
 
+test('route weight is a fraction of canvas height, not pixels', () => {
+  const widthsAt = (clientHeight: number) => {
+    const map = new FakeMap() as FakeMap & {
+      getCanvas(): { clientHeight: number };
+      on(): void;
+      off(): void;
+    };
+    map.getCanvas = () => ({ clientHeight });
+    map.on = () => {};
+    map.off = () => {};
+    const layers = new RouteLayers(map.asMap(), THEMES.satellite);
+    layers.install();
+    const tl = timeline();
+    layers.apply(sceneAt(tl, midSegment(tl, 'travel', 1)));
+    const f = map.collection('fv-route-done').features[0].properties;
+    layers.destroy();
+    return [f?.width, f?.casingWidth];
+  };
+  assert.deepEqual(widthsAt(1080), [8, 8 + ROUTE_CASING_PAD]);
+  assert.deepEqual(widthsAt(720), [5.33, 5.33 + ROUTE_CASING_PAD * (720 / 1080)]);
+  assert.deepEqual(widthsAt(2160), [16, 16 + ROUTE_CASING_PAD * 2]);
+});
+
 test('look-ahead features know their true leg index', () => {
   const map = new FakeMap();
   const layers = new RouteLayers(map.asMap(), THEMES.satellite);
