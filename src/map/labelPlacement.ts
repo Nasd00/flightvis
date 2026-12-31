@@ -287,6 +287,11 @@ export interface LabelInput {
    * the safe area or under the vehicle, never for another label or the HUD.
    */
   primary: boolean;
+  /**
+   * FV-41b: the anchor this label must keep (the destination pill through its
+   * arrival). Only its opacity is decided; it is still an obstacle to the rest.
+   */
+  fixed?: AnchorName;
 }
 
 export interface Obstacle {
@@ -426,6 +431,7 @@ export function placeLabelsOver(views: readonly PlacementView[], frame: Frame): 
     let bestCost = Infinity;
     let bestBad = 0;
     LABEL_ANCHORS.forEach((a, k) => {
+      if (l.fixed && a.name !== l.fixed) return;
       // Collisions at the knot itself (its obstacles already span the
       // window); the frame edge at the worst instant of the window.
       const k0 = state[0];
@@ -608,6 +614,8 @@ export interface PlacementClock {
   sceneAt(timeMs: number): KnotScene | null;
   /** The vehicle's sprite box, CSS px, for a canvas `heightPx` tall at map zoom `zoom`. */
   vehicleSizePx(heightPx: number, zoom: number): number;
+  /** FV-41b: the arrival whose destination pill is held at `timeMs`, if any. Omitted: no hold. */
+  arrivalWindow?(timeMs: number): ArrivalLabelWindow | null;
 }
 
 /**
@@ -745,4 +753,126 @@ export function labelRevealAt(
     }
   }
   return { visibleCount: reachedStops, ageMs: arrivalAgeMs };
+}
+
+/* ───────────────────────── stable arrival pill (FV-41b) ───────────────────────── */
+
+/**
+ * The destination pill keeps one anchor from its early reveal until this share
+ * of the next flight has flown (the readout's own `AUTO_HOLD_FRACTION`), so it
+ * never moves across touchdown. Picked once, against both the incoming
+ * aircraft's final approach and the outgoing one's opening.
+ */
+export const ARRIVAL_LABEL_HOLD_DEPART = 0.15;
+
+/** One arrival's hold, timeline ms. */
+export interface ArrivalLabelWindow {
+  /** The stop arrived at: its pill is the newest throughout. */
+  stopIndex: number;
+  /** The pill's reveal (`labelRevealStartMs`): the hold starts. */
+  revealMs: number;
+  /** Touchdown. */
+  landMs: number;
+  /** The next flight moves (after its hold); `landMs` at the final stop. */
+  departMs: number;
+  /** The next flight's own duration, hold excluded; 0 at the final stop. */
+  departFlightMs: number;
+  /** The hold ends: `departMs + ARRIVAL_LABEL_HOLD_DEPART × departFlightMs`. */
+  endMs: number;
+}
+
+/** Every arrival's hold window, in timeline order. Pure in `segments`. */
+export function arrivalLabelWindows(segments: readonly RevealSegment[]): ArrivalLabelWindow[] {
+  const out: ArrivalLabelWindow[] = [];
+  segments.forEach((seg, i) => {
+    if (seg.kind !== 'travel') return;
+    const stopIndex = seg.stopIndex + 1;
+    const landMs = seg.startMs + seg.durationMs;
+    let next: RevealSegment | undefined;
+    for (let k = i + 1; k < segments.length; k++) {
+      if (segments[k].kind === 'travel') {
+        if (segments[k].stopIndex === stopIndex) next = segments[k];
+        break;
+      }
+    }
+    const hold = next ? Math.max(0, next.holdMs ?? 0) : 0;
+    const departMs = next ? next.startMs + hold : landMs;
+    const departFlightMs = next ? Math.max(0, next.durationMs - hold) : 0;
+    out.push({
+      stopIndex,
+      revealMs: labelRevealStartMs(seg),
+      landMs,
+      departMs,
+      departFlightMs,
+      endMs: departMs + ARRIVAL_LABEL_HOLD_DEPART * departFlightMs,
+    });
+  });
+  return out;
+}
+
+/** The hold containing `timeMs` (both ends inclusive), or `null`. */
+export function arrivalLabelWindowAt(windows: readonly ArrivalLabelWindow[], timeMs: number): ArrivalLabelWindow | null {
+  for (const w of windows) if (w.revealMs <= timeMs && timeMs <= w.endMs) return w;
+  return null;
+}
+
+/** Approach samples, as shares of reveal → touchdown. */
+export const ARRIVAL_APPROACH_SAMPLES = [0, 0.25, 0.5, 0.75, 0.95] as const;
+/** Departure samples, as shares of the next flight (the vehicle is visible from 5 %). */
+export const ARRIVAL_DEPART_SAMPLES = [0.06, 0.09, 0.12, 0.15] as const;
+
+/** The instants whose vehicle the held anchor keeps clear of. */
+export function arrivalVehicleTimes(w: ArrivalLabelWindow): number[] {
+  const out = ARRIVAL_APPROACH_SAMPLES.map((f) => w.revealMs + f * (w.landMs - w.revealMs));
+  if (w.departFlightMs > 0) for (const f of ARRIVAL_DEPART_SAMPLES) out.push(w.departMs + f * w.departFlightMs);
+  return out;
+}
+
+/**
+ * The one anchor a held pill keeps across its arrival: each anchor is charged
+ * its preference, its mean collision cost over `views` (the arrival's sampled
+ * instants, each with its own vehicle and the other dots, never the other
+ * labels, which will move round it) and its worst frame-edge cost over the
+ * first `edgeViews` (the approach: once the camera turns to the next leg the
+ * place slides toward the edge, and the drawn frame's `clipGuard` covers
+ * that). Pure in its inputs; `null` when label `id` is visible in no view.
+ */
+export function holdAnchor(
+  views: readonly PlacementView[],
+  id: number,
+  frame: Frame,
+  edgeViews = views.length,
+): AnchorName | null {
+  const safe = safeArea(frame);
+  const seen = views
+    .map((v, n) => {
+      const l = v.labels.find((x) => x.id === id);
+      if (!l || !l.visible || !(l.w > 0) || !(l.h > 0)) return null;
+      const all: Obstacle[] = [...v.obstacles];
+      for (const o of v.labels) {
+        if (o.id === id || !o.visible) continue;
+        const r = Math.max(2, o.gap * 0.6);
+        all.push({ rect: rectAround(o.x, o.y, 2 * r, 2 * r), weight: OBSTACLE_WEIGHT.dot });
+      }
+      return { l, all, edge: n < edgeViews };
+    })
+    .filter((s): s is { l: LabelInput; all: Obstacle[]; edge: boolean } => s !== null);
+  if (seen.length === 0) return null;
+  let best: AnchorName = LABEL_ANCHORS[0].name;
+  let bestCost = Infinity;
+  for (const a of LABEL_ANCHORS) {
+    let hit = 0;
+    let edge = 0;
+    for (const { l, all, edge: weighEdge } of seen) {
+      const rect = capsuleRect(l, a.name);
+      hit += obstacleCost(rect, all, l.h)[0];
+      if (weighEdge) edge = Math.max(edge, edgeCost(rect, safe));
+    }
+    const cost = a.pref + hit / seen.length + edge;
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = a.name;
+    }
+  }
+  return best;
 }
