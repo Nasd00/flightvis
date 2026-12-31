@@ -266,10 +266,8 @@ as the fallback for a WebGL 1 context.
 | Depth | Test on (`LEQUAL`), writes off | The globe writes depth, so a leg on the far side is hidden behind it; arcs do not occlude one another |
 | Look-ahead (FV-09, off by default) | Same elevated geometry, theme `ahead` colour, `0.4 ×` width, no casing; dashed by arc fraction at 12 dashes per 1,000 km, clamped to 6–120 per leg, 40 % ink (the flat `[2, 3]` ratio) | A ground-draped preview under elevated flown legs would read as a different route. Dash length is per leg, not per screen pixel — a shader cannot integrate screen length without a second pass |
 
-Vehicle and place pills still sit on the ground. Mid-flight the arc's head is
-therefore above the vehicle, not on it: ~27 px on an 846 px frame (3 %) at the
-middle of London → Tokyo, the head at the sprite's nose. Riding the vehicle at
-`h(s)` is a follow-up.
+Place pills still sit on the ground. The vehicle rides the arc since FV-34
+(below).
 
 
 ### Vehicle (FV-13)
@@ -288,6 +286,25 @@ per transport mode in `public/transports/`, nose to north, on a 128 × 128 box.
 | Collision | `icon-allow-overlap`, `icon-ignore-placement` | Never hidden by a label, never hides one |
 | During a dwell | Hidden | Unchanged from before |
 
+### Vehicle in 3D (FV-34)
+
+On a WebGL 2 context the vehicle is a raw-WebGL custom layer,
+`fv-vehicle-3d` (`src/map/layers/vehicle3d.ts`), drawn last through the same
+`projectTileFor3D` as the arcs. FV-13's ground symbol above is now only the
+WebGL 1 fallback, chosen exactly as the flat route is.
+
+| Value | Setting | Why |
+|---|---|---|
+| Position | The arc's drawn head: the point at `s` on the chord between the two `legSamples()` either side, `s` from the same `headProgress()` as the arc | The ribbon is straight chords once projected, so this is the head pixel for pixel, in both pacings |
+| Heading | Great-circle tangent at the anchor, `(Â × B̂) × P̂` | Exact on the sphere; continuous across the antimeridian |
+| Tilt | **`pitch = clamp(0.6 × climb, ±12°)`**, `climb = atan2(dh/ds, θ·(R + h))` of the arc profile | Nose up leaving, level at the apex, down landing. 0.6 keeps it slight: ≈ 6° on a 10,000 km leg, the 12° cap on short hops (true climb up to 31°). No bank: a great circle does not turn |
+| Model | Plane: original procedural low-poly airliner (284 triangles: octagonal fuselage, swept low wings with dihedral, two engines, tailplane, blue fin), colours from `plane.svg`. Train / car / boat / walk: their FV-13 SVG on a card, posed and tilted the same way | Built in code: no asset, no licence. Ground modes ride their arc because `arc3d.ts` arcs every leg whatever its mode; a ground vehicle under a bowed route would be the gap this fixed |
+| Size | Nose-to-tail **0.85 ×** the FV-13 sprite box (the airliner fills 0.85 of it), so 0.102 of output height at zoom scale 1 with the same zoom multiplier; card = the whole box. Metres per CSS px = `2πR·cos(centreLat) / (512·2^zoom)` | Same on-screen size as the sprite it replaces; MapLibre scales the globe to match mercator at the camera centre |
+| Lighting | Flat-shaded Lambert, `0.52 + 0.48·max(0, n·l)`, light `(−0.35 E, 0.45 N, 1 U)` in the local frame | High from the north-west, as the SVG artwork is shaded |
+| Drop shadow | Silhouette flattened onto the model's lowest plane, offset **0.04 E, 0.055 S** (× length), black at **35 %**, stencilled so overlaps do not darken | The SVG's own shadow; without it the white airliner vanished on the Light basemap |
+| Occlusion | Depth test against the globe, depth pre-pass then colour (no inner faces show while fading); lifted along up only as far as needed for its lowest point to clear the ground by **0.02 × length** | Hidden behind the horizon with its leg, partly at the limb; nose never buried at take-off or landing. Mid-flight the lift is zero |
+| Draw order | Moved to the top on every `install()` | A diffed `setStyle` keeps custom layers but lands the new basemap above them; `arc3d.ts` got the same fix (it was hidden after any basemap switch) |
+
 ---
 
 ## 4 · Motion
@@ -295,6 +312,8 @@ per transport mode in `public/transports/`, nose to north, on a 128 × 128 box.
 | Element | Duration | Curve | Note |
 |---|---|---|---|
 | Label fade in/out | 280 ms | ease-out / ease-in | Never cross-fade two labels for the same stop |
+| Vehicle fade-out (FV-34) | **180 ms** after landing, capped to end where the next fade-in starts (a 20 ms hold + 5 % of a 1 s flight = 70 ms) | smoothstep, 1 → 0 | Parked at the stop it landed on (arc end, s = 1), arrival pose |
+| Vehicle fade-in (FV-34) | invisible for the first **5 %** of the leg's flight time (after any hold), then in over a further **8 %** | smoothstep, 0 → 1 | Every leg, the first included, both pacings. Out and in never overlap: one vehicle on screen at most |
 | Arrival ring | 650 ms | scale `cubic-bezier(.16,1,.3,1)`; opacity `1 - p^2` (FV-30) | Fires once on arrival; scale 1→3.6 (pass 2: it must read as an expanding circle, not a static ring); stays ~90% bright through the first 150 ms |
 | Distance readout | 280 ms in, hold through dwell, 280 ms out | ease-out / ease-in | Appears **on arrival** |
 | Country title | 400 in / 900 hold / 500 out | ease-out / ease-in | Hold scales with total duration |

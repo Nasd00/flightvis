@@ -1,5 +1,8 @@
 /**
- * The travelling vehicle, drawn inside the map canvas.
+ * The travelling vehicle, drawn inside the map canvas — **WebGL 1 fallback
+ * only since FV-34.** On a WebGL 2 context `vehicle3d.ts` draws the vehicle at
+ * arc height instead, and `index.ts` does not register this layer. The pure
+ * helpers here (sprite URLs, `vehicleSizePx`) are shared with it.
  *
  * It used to be a `maplibregl.Marker`: a DOM element over the canvas, so
  * nothing captured from the canvas could contain it, and every exported frame
