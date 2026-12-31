@@ -35,23 +35,32 @@ import type { LngLat } from '../../geo/greatCircle';
 import type { Stop } from '../../trip';
 import type { MapLayer } from '../layerManager';
 import { colorFrom, emptyCollection, numberFrom, pointFeature } from './geojson';
+import { MARKER, markerPx } from '../sprites';
 import type { RouteTheme } from './theme';
 
 export const SRC_ARRIVAL_RINGS = 'fv-arrival-rings';
 export const LAYER_ARRIVAL_RING = 'fv-arrival-ring';
+export const LAYER_ARRIVAL_RING_CASING = 'fv-arrival-ring-casing';
 
 /** How long one ring lives, in timeline milliseconds. `docs/SPEC.md` §4. */
 export const ARRIVAL_RING_MS = 520;
 /** The ring grows from the marker's own size to this multiple of it. */
 export const ARRIVAL_RING_SCALE = 2.2;
 /**
- * Where the ring starts: the outer edge of the arrived-at stop's dot, which is
- * `DOT_RADIUS_ACTIVE` (7) plus its 2.5 px stroke. Repeated rather than imported
- * because no layer module may import a sibling — see `registry.test.ts`.
+ * Where the ring starts: the outer edge of the arrived-at stop's dot. Fractions
+ * of canvas height (`MARKER`, FV-29), so the ring stays in proportion with the
+ * dot at every output size. These constants are the 1080 px values.
  */
-export const ARRIVAL_RING_RADIUS = 9.5;
+export const ARRIVAL_RING_RADIUS = markerPx(MARKER.ringStart, 1080);
 /** Thin, per the reference: the ring reads as a line, not as a disc. */
-export const ARRIVAL_RING_WIDTH = 1.5;
+export const ARRIVAL_RING_WIDTH = markerPx(MARKER.ringWidth, 1080);
+/**
+ * A dark casing under the ring, so a white ring reads on Satellite, Light and
+ * Topo as well as Dark. It fades with the ring.
+ */
+export const ARRIVAL_RING_CASING = 'rgba(8, 12, 20, 0.85)';
+/** Casing opacity relative to the ring's own. */
+const CASING_OPACITY = 1.3;
 
 /** `cubic-bezier(.16, 1, .3, 1)` — `docs/SPEC.md` §4. */
 const EASE_X1 = 0.16;
@@ -160,8 +169,13 @@ export interface ArrivalRing {
   scale: number;
   /** 1 → 0. */
   opacity: number;
-  /** Screen-space radius in CSS pixels. */
+  /** Radius in canvas pixels, from `MARKER.ringStart` of the canvas height. */
   radius: number;
+  /** Stroke width of the ring, canvas pixels. */
+  width: number;
+  /** Stroke width of the dark casing under it, canvas pixels. */
+  casingWidth: number;
+  casingOpacity: number;
 }
 
 /**
@@ -188,7 +202,10 @@ export function msSinceArrival(
  * Pure, total and directly testable — which is the point. Everything the layer
  * draws, and everything `samePayload` compares, comes from here.
  */
-export function ringAt(payload: ArrivalRingPayload): ArrivalRing | null {
+export function ringAt(
+  payload: ArrivalRingPayload,
+  mapHeight = 1080,
+): ArrivalRing | null {
   const { segment, segmentT, stops } = payload;
   const elapsed =
     payload.arrivalAgeMs === undefined
@@ -212,7 +229,12 @@ export function ringAt(payload: ArrivalRingPayload): ArrivalRing | null {
     progress,
     scale,
     opacity: 1 - eased,
-    radius: ARRIVAL_RING_RADIUS * scale,
+    radius: markerPx(MARKER.ringStart, mapHeight) * scale,
+    width: markerPx(MARKER.ringWidth, mapHeight),
+    casingWidth:
+      markerPx(MARKER.ringWidth, mapHeight) +
+      2 * markerPx(MARKER.ringCasing, mapHeight),
+    casingOpacity: Math.min(1, (1 - eased) * CASING_OPACITY),
   };
 }
 
@@ -234,6 +256,21 @@ export class ArrivalRingLayer implements MapLayer<ArrivalRingPayload> {
       map.addSource(SRC_ARRIVAL_RINGS, {
         type: 'geojson',
         data: emptyCollection<Point>(),
+      });
+    }
+
+    if (!map.getLayer(LAYER_ARRIVAL_RING_CASING)) {
+      map.addLayer({
+        id: LAYER_ARRIVAL_RING_CASING,
+        type: 'circle',
+        source: SRC_ARRIVAL_RINGS,
+        paint: {
+          'circle-radius': numberFrom('radius', ARRIVAL_RING_RADIUS),
+          'circle-opacity': 0,
+          'circle-stroke-width': numberFrom('casingWidth', ARRIVAL_RING_WIDTH),
+          'circle-stroke-color': ARRIVAL_RING_CASING,
+          'circle-stroke-opacity': numberFrom('casingOpacity', 1),
+        },
       });
     }
 
@@ -261,6 +298,11 @@ export class ArrivalRingLayer implements MapLayer<ArrivalRingPayload> {
     this.theme = theme;
   }
 
+  /** Same height source as the pill sprites: the map canvas's CSS height. */
+  private height(): number {
+    return this.map.getCanvas?.()?.clientHeight ?? 0;
+  }
+
   /**
    * Compare what would be *drawn*, not the payload that produced it.
    *
@@ -271,24 +313,28 @@ export class ArrivalRingLayer implements MapLayer<ArrivalRingPayload> {
    * empty collection and none of them is.
    */
   samePayload(prev: ArrivalRingPayload, next: ArrivalRingPayload): boolean {
-    const a = ringAt(prev);
-    const b = ringAt(next);
+    const h = this.height();
+    const a = ringAt(prev, h);
+    const b = ringAt(next, h);
     if (a === null || b === null) return a === b;
     return (
       a.stopIndex === b.stopIndex &&
       a.radius === b.radius &&
+      a.width === b.width &&
       a.opacity === b.opacity
     );
   }
 
   update(payload: ArrivalRingPayload): void {
-    const ring = ringAt(payload);
+    const ring = ringAt(payload, this.height());
     const features: Array<Feature<Point>> = ring
       ? [
           pointFeature(ring.coord, {
             stopIndex: ring.stopIndex,
             radius: ring.radius,
-            strokeWidth: ARRIVAL_RING_WIDTH,
+            strokeWidth: ring.width,
+            casingWidth: ring.casingWidth,
+            casingOpacity: ring.casingOpacity,
             opacity: ring.opacity,
             color: this.theme.dot,
           }),
@@ -307,7 +353,9 @@ export class ArrivalRingLayer implements MapLayer<ArrivalRingPayload> {
 
   destroy(): void {
     const map = this.map;
-    if (map.getLayer(LAYER_ARRIVAL_RING)) map.removeLayer(LAYER_ARRIVAL_RING);
+    for (const id of [LAYER_ARRIVAL_RING, LAYER_ARRIVAL_RING_CASING]) {
+      if (map.getLayer(id)) map.removeLayer(id);
+    }
     if (map.getSource(SRC_ARRIVAL_RINGS)) map.removeSource(SRC_ARRIVAL_RINGS);
   }
 }

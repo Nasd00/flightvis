@@ -115,7 +115,13 @@ export class RouteLayers {
   apply(scene: SceneState): void {
     this.manager.update(this.route, scene.route);
     this.manager.update(this.ring, scene.ring ?? NO_ARRIVAL_RING);
-    this.manager.update(this.stops, scene.stops);
+    // The pill fade keys on the same arrival age as the ring. Copied here so
+    // the player stays untouched; the layer compares the opacity it would draw,
+    // so this allocation never causes a write on its own.
+    this.manager.update(this.stops, {
+      ...scene.stops,
+      arrivalAgeMs: scene.ring?.arrivalAgeMs ?? null,
+    });
     this.manager.update(this.vehicle, scene.vehicle);
   }
 

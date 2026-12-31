@@ -29,15 +29,22 @@ import {
   pointFeature,
 } from './geojson';
 import type { RouteTheme } from './theme';
-import { SpriteSet, normaliseCountry } from '../sprites';
+import {
+  MARKER,
+  SpriteSet,
+  labelOpacity,
+  markerPx,
+  normaliseCountry,
+} from '../sprites';
 
 export const SRC_STOPS = 'fv-stops';
 export const LAYER_DOT = 'fv-stop-dot';
 export const LAYER_LABEL = 'fv-stop-label';
 
-const DOT_RADIUS = 4.5;
-const DOT_RADIUS_ACTIVE = 7;
-const DOT_STROKE = 2.5;
+// Fallbacks only: the real sizes are `MARKER` fractions of canvas height,
+// carried per feature (FV-29, invariant 4).
+const DOT_RADIUS = markerPx(MARKER.dot, 1080);
+const DOT_STROKE = markerPx(MARKER.stroke, 1080);
 
 export interface StopPayload {
   stops: Stop[];
@@ -45,6 +52,20 @@ export interface StopPayload {
   visibleCount: number;
   /** The stop that gets the enlarged dot; -1 for none. */
   activeIndex: number;
+  /**
+   * `FrameState.arrivalAgeMs`. The newest stop's pill fades in over 280 ms of
+   * this (`docs/SPEC.md` §4); omitted means every pill is opaque.
+   */
+  arrivalAgeMs?: number | null;
+}
+
+/** What is drawn of the pill fade: only the newest stop's opacity varies. */
+function fadeOf(p: StopPayload): number {
+  return labelOpacity(p.arrivalAgeMs);
+}
+
+function canvasHeight(map: MLMap): number {
+  return map.getCanvas?.()?.clientHeight ?? 0;
 }
 
 export class StopLayer implements MapLayer<StopPayload> {
@@ -101,6 +122,10 @@ export class StopLayer implements MapLayer<StopPayload> {
         id: LAYER_LABEL,
         type: 'symbol',
         source: SRC_STOPS,
+        paint: {
+          // Driven by timeline position, never by MapLibre's wall-clock fade.
+          'icon-opacity': numberFrom('labelOpacity', 1),
+        },
         layout: {
           'icon-image': ['get', 'pill'],
           'icon-anchor': 'bottom',
@@ -121,7 +146,8 @@ export class StopLayer implements MapLayer<StopPayload> {
     return (
       prev.stops === next.stops &&
       prev.visibleCount === next.visibleCount &&
-      prev.activeIndex === next.activeIndex
+      prev.activeIndex === next.activeIndex &&
+      fadeOf(prev) === fadeOf(next)
     );
   }
 
@@ -130,6 +156,11 @@ export class StopLayer implements MapLayer<StopPayload> {
     const { stops, visibleCount, activeIndex } = payload;
     this.last = payload;
 
+    const height = canvasHeight(this.map);
+    const dot = markerPx(MARKER.dot, height);
+    const dotActive = markerPx(MARKER.dotActive, height);
+    const stroke = markerPx(MARKER.stroke, height);
+    const fade = fadeOf(payload);
     const shown = stops.slice(0, Math.max(0, visibleCount));
     const canvas = this.map.getCanvas();
     const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
@@ -151,8 +182,9 @@ export class StopLayer implements MapLayer<StopPayload> {
           country: normaliseCountry(stop.countryCode) ?? null,
           pill: ids[i],
           active: i === activeIndex,
-          radius: i === activeIndex ? DOT_RADIUS_ACTIVE : DOT_RADIUS,
-          strokeWidth: DOT_STROKE,
+          radius: i === activeIndex ? dotActive : dot,
+          strokeWidth: stroke,
+          labelOpacity: i === shown.length - 1 ? fade : 1,
           color: t.dot,
           halo: t.dotHalo,
         }),
