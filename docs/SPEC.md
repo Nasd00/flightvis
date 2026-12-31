@@ -95,7 +95,7 @@ on every keyless basemap layer, 10 of 10 were bit-identical. Every raster layer
 
 | Role | Treatment | Used by |
 |---|---|---|
-| Place name | Bold 700, white, 1 px dark shadow at 35%, 0.046 of height (FV-30) | FV-12 |
+| Place name | Bold 700, white, 1 px dark shadow at 35%, 0.030–0.041 of height with zoom (FV-38) | FV-12 |
 | Country title | Medium 500, ~2× place-name size, flag at cap height | FV-25 |
 | Distance readout | Medium 500, 100% white (FV-30), unit suffix at 45% of numeral size | FV-11 |
 | Trip statistics | Medium 500 numerals over Semibold 600 tracked caps labels, white (§4 "Closing screen") | FV-35 |
@@ -118,19 +118,33 @@ still lays out.
 
 | Token | Value |
 |---|---|
-| Height | 0.082 (FV-30; was 0.066) |
-| Font | system sans, 700, 0.046 (was 600, 0.036) |
-| Horizontal padding | 0.034 |
+| Height | 0.073 = 1.78 em (FV-38; was 0.082) |
+| Font | system sans, 700, **0.030–0.041** with zoom (FV-38; was 0.046 fixed) |
+| Horizontal padding | 0.030 = 0.74 em |
 | Flag | none: name only (FV-30) |
 | Radius | full (0.5 of pill height) |
-| Fill / hairline | `rgba(20,16,13,.72)` / `rgba(255,255,255,.22)` |
+| Fill / hairline | `rgba(20,16,13,.66)` / `rgba(255,255,255,.22)` |
 | Text / shadow | white / `rgba(0,0,0,.35)` 1 px |
 | Drop shadow | `rgba(0,0,0,.35)`, blur 0.012, y 0.004 |
 | Clear space above dot | 0.02 (shadow included) |
-| Max width | 0.5 of map width, then the name ends in `…` |
+| Max width | **0.28 of map width** (FV-38; was 0.5), then the short name, then `…` |
 
-The pill is the same fixed dark capsule in every theme. Fill alpha is .72 so basemap place names do not bleed through on light and topo grounds. The flag emoji and the two-letter badge fallback were removed in FV-30. Collisions: newest stop wins (`symbol-sort-key`). Timeline-driven
-label fades (§4) are not part of this issue.
+The pill is the same fixed dark capsule in every theme. The flag emoji and the two-letter badge fallback were removed in FV-30. Collisions: newest stop wins (`symbol-sort-key`).
+
+**Zoom scaling and short names (FV-38).** Product-owner comparison, 2026-12-31:
+constant-size pills dominated zoomed-out views and competed with the outro
+statistics.
+
+| Token | Value | Why |
+|---|---|---|
+| Size | Rasterised once at the 0.041 font; `icon-size` = `PILL_MIN_SCALE` (0.030 / 0.041 ≈ 0.73) at reference zoom ≤ **3**, 1 at ≥ **7**, `cubic-bezier(.42, 0, .58, 1)` between (`PILL_ZOOM`) | Padding, radius, height and shadow scale with the type. 7 sits just under `HOME_ZOOM` (7.2), so every resting view is full size; 3 and wider is continent / whole-globe framing |
+| Zoom units | Reference-frame zoom (800 px short side); the expression's stops are shifted by `framingFor(viewport).zoomOffset` and rebuilt on resize | Same framing → same pill size at 720p, 4K, 16:9 and 9:16 |
+| Short name | Parenthesised 2–5 capital/digit code (`LAX airport (LAX)` → `LAX`), else the text before the first comma (`Paris, France` → `Paris`), else the name (`shortName`, `src/map/labelText.ts`) | Deterministic. A user-editable short name is a trip-model follow-up (lane C) |
+| Crossfade band | Short at reference zoom ≤ **4.0**, full at ≥ **5.0**, smootherstep between (`SHORT_NAME_BAND`) | Only long-flight zoom-outs and the closing globe go short (the 50-stop fixture's widest flight is ≈ 4.1) |
+| Crossfade rendering | 11 cached blend steps per stop (`LABEL_BLEND_STEPS` = 10): both names alpha-blended, centred, in a capsule of interpolated width; one symbol per stop | Two opacity-faded layers would make each stop's full and short pill collide with each other; one bearer per stop keeps collisions exact. Each step is drawn once while the stop is shown |
+| Fill alpha | **.66** | Owner range .60–.75. White text on the fill over pure white ground is 6.1 : 1 at .66 (AA needs 4.5; .60 gives 4.95), so every basemap passes; .66 rather than .60 keeps the light and terrain basemaps' own place names from bleeding through |
+
+Timeline-driven label fades (§4) are not part of this table.
 
 ### HUD frame geometry
 

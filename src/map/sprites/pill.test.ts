@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   PILL,
+  PILL_MIN_SCALE,
+  PILL_ZOOM,
+  pillFamily,
   pillId,
   pillMetrics,
+  pillZoomScale,
   type PillImage,
   type PillSpec,
 } from './pill';
@@ -93,4 +97,42 @@ test('a dpr change replaces every sprite without leaking', () => {
   set.sync([spec('A'), spec('B')]);
   set.sync([spec('A', { dpr: 2 }), spec('B', { dpr: 2 })]);
   assert.equal(sink.images.size, 2);
+});
+
+test('zoom scale stays inside the 0.030–0.041 H font bounds', () => {
+  assert.equal(PILL.fontSize, 0.041);
+  assert.equal(PILL.fontSizeMin, 0.03);
+  assert.equal(pillZoomScale(0), PILL_MIN_SCALE);
+  assert.equal(pillZoomScale(PILL_ZOOM.from), PILL_MIN_SCALE);
+  assert.equal(pillZoomScale(PILL_ZOOM.to), 1);
+  assert.equal(pillZoomScale(14), 1);
+  let prev = 0;
+  for (let z = -2; z <= 16; z += 0.05) {
+    const font = pillZoomScale(z) * PILL.fontSize;
+    assert.ok(font >= PILL.fontSizeMin - 1e-12 && font <= PILL.fontSize + 1e-12, `z=${z}`);
+    assert.ok(font >= prev - 1e-12, 'monotone in zoom');
+    prev = font;
+  }
+  // At 1080 p: ≈ 32 px wide-out, ≈ 44 px close-in.
+  assert.equal(Math.round(PILL.fontSizeMin * 1080), 32);
+  assert.equal(Math.round(PILL.fontSize * 1080), 44);
+});
+
+test('width cap is 28 % of map width, at 16:9 and 9:16', () => {
+  assert.equal(pillMetrics(1080, 1920).maxWidth, Math.round(0.28 * 1920));
+  assert.equal(pillMetrics(1920, 1080).maxWidth, Math.round(0.28 * 1080));
+});
+
+test('crossfade steps of one stop share a family and are kept while it is shown', () => {
+  const sink = new FakeSink();
+  let renders = 0;
+  const set = new SpriteSet(sink, () => (renders++, stub()));
+  const at = (blend: number) => spec('Paris, France', { blend });
+  assert.equal(pillFamily(at(0)), pillFamily(at(1)));
+  assert.notEqual(pillId(at(0)), pillId(at(1)));
+  for (const b of [1, 0.5, 0, 0.5, 1]) set.sync([at(b)]);
+  assert.equal(renders, 3, 'each step drawn once, zooming out and back');
+  assert.equal(sink.images.size, 3);
+  set.sync([spec('Lyon')]);
+  assert.equal(sink.images.size, 1, 'a removed stop takes all its steps with it');
 });
