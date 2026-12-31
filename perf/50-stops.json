@@ -1,0 +1,607 @@
+{
+  "stops": [
+    {
+      "id": "stop-perf-01",
+      "name": "Lisbon",
+      "context": "Lisbon, Portugal",
+      "countryCode": "PT",
+      "coord": [
+        -9.1393,
+        38.7223
+      ],
+      "date": "2026-03-01",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-02",
+      "name": "Porto",
+      "context": "Porto, Portugal",
+      "countryCode": "PT",
+      "coord": [
+        -8.6109,
+        41.1496
+      ],
+      "date": "2026-03-03",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-03",
+      "name": "Madrid",
+      "context": "Community of Madrid, Spain",
+      "countryCode": "ES",
+      "coord": [
+        -3.7038,
+        40.4168
+      ],
+      "date": "2026-03-06",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-04",
+      "name": "Barcelona",
+      "context": "Catalonia, Spain",
+      "countryCode": "ES",
+      "coord": [
+        2.1734,
+        41.3851
+      ],
+      "date": "2026-03-09",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-05",
+      "name": "Marseille",
+      "context": "Provence-Alpes-Cote d'Azur, France",
+      "countryCode": "FR",
+      "coord": [
+        5.3698,
+        43.2965
+      ],
+      "date": "2026-03-11",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-06",
+      "name": "Paris",
+      "context": "Ile-de-France, France",
+      "countryCode": "FR",
+      "coord": [
+        2.3522,
+        48.8566
+      ],
+      "date": "2026-03-14",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-07",
+      "name": "Brussels",
+      "context": "Brussels-Capital, Belgium",
+      "countryCode": "BE",
+      "coord": [
+        4.3517,
+        50.8503
+      ],
+      "date": "2026-03-16",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-08",
+      "name": "Amsterdam",
+      "context": "North Holland, Netherlands",
+      "countryCode": "NL",
+      "coord": [
+        4.9041,
+        52.3676
+      ],
+      "date": "2026-03-18",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-09",
+      "name": "Berlin",
+      "context": "Berlin, Germany",
+      "countryCode": "DE",
+      "coord": [
+        13.405,
+        52.52
+      ],
+      "date": "2026-03-21",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-10",
+      "name": "Prague",
+      "context": "Prague, Czechia",
+      "countryCode": "CZ",
+      "coord": [
+        14.4378,
+        50.0755
+      ],
+      "date": "2026-03-24",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-11",
+      "name": "Vienna",
+      "context": "Vienna, Austria",
+      "countryCode": "AT",
+      "coord": [
+        16.3738,
+        48.2082
+      ],
+      "date": "2026-03-26",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-12",
+      "name": "Budapest",
+      "context": "Budapest, Hungary",
+      "countryCode": "HU",
+      "coord": [
+        19.0402,
+        47.4979
+      ],
+      "date": "2026-03-28",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-13",
+      "name": "Rome",
+      "context": "Lazio, Italy",
+      "countryCode": "IT",
+      "coord": [
+        12.4964,
+        41.9028
+      ],
+      "date": "2026-04-02",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-14",
+      "name": "Vatican City",
+      "context": "Vatican City",
+      "countryCode": "VA",
+      "coord": [
+        12.4534,
+        41.9029
+      ],
+      "date": "2026-04-03",
+      "mode": "walk"
+    },
+    {
+      "id": "stop-perf-15",
+      "name": "Athens",
+      "context": "Attica, Greece",
+      "countryCode": "GR",
+      "coord": [
+        23.7275,
+        37.9838
+      ],
+      "date": "2026-04-05",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-16",
+      "name": "Istanbul",
+      "context": "Istanbul, Turkiye",
+      "countryCode": "TR",
+      "coord": [
+        28.9784,
+        41.0082
+      ],
+      "date": "2026-04-08",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-17",
+      "name": "Cairo",
+      "context": "Cairo Governorate, Egypt",
+      "countryCode": "EG",
+      "coord": [
+        31.2357,
+        30.0444
+      ],
+      "date": "2026-04-12",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-18",
+      "name": "Nairobi",
+      "context": "Nairobi County, Kenya",
+      "countryCode": "KE",
+      "coord": [
+        36.8219,
+        -1.2921
+      ],
+      "date": "2026-04-16",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-19",
+      "name": "Cape Town",
+      "context": "Western Cape, South Africa",
+      "countryCode": "ZA",
+      "coord": [
+        18.4241,
+        -33.9249
+      ],
+      "date": "2026-04-21",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-20",
+      "name": "Dubai",
+      "context": "Dubai, United Arab Emirates",
+      "countryCode": "AE",
+      "coord": [
+        55.2708,
+        25.2048
+      ],
+      "date": "2026-04-26",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-21",
+      "name": "Mumbai",
+      "context": "Maharashtra, India",
+      "countryCode": "IN",
+      "coord": [
+        72.8777,
+        19.076
+      ],
+      "date": "2026-04-30",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-22",
+      "name": "Delhi",
+      "context": "Delhi, India",
+      "countryCode": "IN",
+      "coord": [
+        77.209,
+        28.6139
+      ],
+      "date": "2026-05-03",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-23",
+      "name": "Kathmandu",
+      "context": "Bagmati Province, Nepal",
+      "countryCode": "NP",
+      "coord": [
+        85.324,
+        27.7172
+      ],
+      "date": "2026-05-06",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-24",
+      "name": "Dhaka",
+      "context": "Dhaka Division, Bangladesh",
+      "countryCode": "BD",
+      "coord": [
+        90.4125,
+        23.8103
+      ],
+      "date": "2026-05-09",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-25",
+      "name": "Bangkok",
+      "context": "Bangkok, Thailand",
+      "countryCode": "TH",
+      "coord": [
+        100.5018,
+        13.7563
+      ],
+      "date": "2026-05-13",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-26",
+      "name": "Singapore",
+      "context": "Singapore",
+      "countryCode": "SG",
+      "coord": [
+        103.8198,
+        1.3521
+      ],
+      "date": "2026-05-17",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-27",
+      "name": "Jakarta",
+      "context": "Jakarta, Indonesia",
+      "countryCode": "ID",
+      "coord": [
+        106.8456,
+        -6.2088
+      ],
+      "date": "2026-05-20",
+      "mode": "boat"
+    },
+    {
+      "id": "stop-perf-28",
+      "name": "Ho Chi Minh City",
+      "context": "Ho Chi Minh City, Vietnam",
+      "countryCode": "VN",
+      "coord": [
+        106.6297,
+        10.8231
+      ],
+      "date": "2026-05-24",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-29",
+      "name": "Hong Kong",
+      "context": "Hong Kong",
+      "countryCode": "HK",
+      "coord": [
+        114.1694,
+        22.3193
+      ],
+      "date": "2026-05-27",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-30",
+      "name": "Taipei",
+      "context": "Taipei, Taiwan",
+      "countryCode": "TW",
+      "coord": [
+        121.5654,
+        25.033
+      ],
+      "date": "2026-05-30",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-31",
+      "name": "Shanghai",
+      "context": "Shanghai, China",
+      "countryCode": "CN",
+      "coord": [
+        121.4737,
+        31.2304
+      ],
+      "date": "2026-06-02",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-32",
+      "name": "Seoul",
+      "context": "Seoul, South Korea",
+      "countryCode": "KR",
+      "coord": [
+        126.978,
+        37.5665
+      ],
+      "date": "2026-06-05",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-33",
+      "name": "Osaka",
+      "context": "Osaka Prefecture, Japan",
+      "countryCode": "JP",
+      "coord": [
+        135.5023,
+        34.6937
+      ],
+      "date": "2026-06-08",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-34",
+      "name": "Kyoto",
+      "context": "Kyoto Prefecture, Japan",
+      "countryCode": "JP",
+      "coord": [
+        135.7681,
+        35.0116
+      ],
+      "date": "2026-06-09",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-35",
+      "name": "Yokohama",
+      "context": "Kanagawa Prefecture, Japan",
+      "countryCode": "JP",
+      "coord": [
+        139.638,
+        35.4437
+      ],
+      "date": "2026-06-12",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-36",
+      "name": "Tokyo",
+      "context": "Tokyo, Japan",
+      "countryCode": "JP",
+      "coord": [
+        139.6917,
+        35.6895
+      ],
+      "date": "2026-06-13",
+      "mode": "train"
+    },
+    {
+      "id": "stop-perf-37",
+      "name": "Sapporo",
+      "context": "Hokkaido, Japan",
+      "countryCode": "JP",
+      "coord": [
+        141.3545,
+        43.0618
+      ],
+      "date": "2026-06-16",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-38",
+      "name": "Petropavlovsk-Kamchatsky",
+      "context": "Kamchatka Krai, Russia",
+      "countryCode": "RU",
+      "coord": [
+        158.65,
+        53.0452
+      ],
+      "date": "2026-06-20",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-39",
+      "name": "Anchorage",
+      "context": "Alaska, United States",
+      "countryCode": "US",
+      "coord": [
+        -149.9003,
+        61.2181
+      ],
+      "date": "2026-06-25",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-40",
+      "name": "Honolulu",
+      "context": "Hawaii, United States",
+      "countryCode": "US",
+      "coord": [
+        -157.8583,
+        21.3069
+      ],
+      "date": "2026-06-29",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-41",
+      "name": "Vancouver",
+      "context": "British Columbia, Canada",
+      "countryCode": "CA",
+      "coord": [
+        -123.1207,
+        49.2827
+      ],
+      "date": "2026-07-04",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-42",
+      "name": "Seattle",
+      "context": "Washington, United States",
+      "countryCode": "US",
+      "coord": [
+        -122.3321,
+        47.6062
+      ],
+      "date": "2026-07-06",
+      "mode": "car"
+    },
+    {
+      "id": "stop-perf-43",
+      "name": "Portland",
+      "context": "Oregon, United States",
+      "countryCode": "US",
+      "coord": [
+        -122.6765,
+        45.5231
+      ],
+      "date": "2026-07-08",
+      "mode": "car"
+    },
+    {
+      "id": "stop-perf-44",
+      "name": "San Francisco",
+      "context": "California, United States",
+      "countryCode": "US",
+      "coord": [
+        -122.4194,
+        37.7749
+      ],
+      "date": "2026-07-11",
+      "mode": "car"
+    },
+    {
+      "id": "stop-perf-45",
+      "name": "Los Angeles",
+      "context": "California, United States",
+      "countryCode": "US",
+      "coord": [
+        -118.2437,
+        34.0522
+      ],
+      "date": "2026-07-14",
+      "mode": "car"
+    },
+    {
+      "id": "stop-perf-46",
+      "name": "Mexico City",
+      "context": "Mexico City, Mexico",
+      "countryCode": "MX",
+      "coord": [
+        -99.1332,
+        19.4326
+      ],
+      "date": "2026-07-18",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-47",
+      "name": "Lima",
+      "context": "Lima Region, Peru",
+      "countryCode": "PE",
+      "coord": [
+        -77.0428,
+        -12.0464
+      ],
+      "date": "2026-07-22",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-48",
+      "name": "Santiago",
+      "context": "Santiago Metropolitan Region, Chile",
+      "countryCode": "CL",
+      "coord": [
+        -70.6693,
+        -33.4489
+      ],
+      "date": "2026-07-26",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-49",
+      "name": "Buenos Aires",
+      "context": "Buenos Aires, Argentina",
+      "countryCode": "AR",
+      "coord": [
+        -58.3816,
+        -34.6037
+      ],
+      "date": "2026-07-29",
+      "mode": "plane"
+    },
+    {
+      "id": "stop-perf-50",
+      "name": "Rio de Janeiro",
+      "context": "Rio de Janeiro, Brazil",
+      "countryCode": "BR",
+      "coord": [
+        -43.1729,
+        -22.9068
+      ],
+      "date": "2026-08-02",
+      "mode": "plane"
+    }
+  ],
+  "basemapId": "satellite",
+  "durationSec": 60,
+  "cameraMode": "follow"
+}

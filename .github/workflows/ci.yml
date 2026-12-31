@@ -1,0 +1,53 @@
+name: CI
+
+# Three agents work concurrently and every handoff gate is "build, test, lint
+# green", so this runs on every pull request and on every push to main. Feature
+# branches are covered by their pull request rather than by their pushes: the
+# same commit would otherwise be built twice, and a queued duplicate is a
+# blocked agent.
+on:
+  push:
+    branches: [main]
+    tags: ['m*']
+  pull_request:
+  workflow_dispatch:
+
+# A rebase-and-force-push should supersede the run it interrupts, not queue
+# behind it.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: build / test / lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # Script names are pinned to package.json:
+      #   build = tsc -b && vite build
+      #   test  = tsc -p tsconfig.test.json && node --import tsx --test
+      #   lint  = oxlint
+      # Build first: a type error should fail before the test runner starts.
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+      - name: Lint
+        run: npm run lint
