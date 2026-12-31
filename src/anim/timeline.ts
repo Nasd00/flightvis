@@ -23,11 +23,28 @@ export interface Segment {
   durationMs: number;
 }
 
+/**
+ * How flight durations are decided.
+ *
+ * - `manual`: every flight is a slice of one fixed `totalMs`, weighted by
+ *   `sqrt(distance)`, with a dwell at every stop. Adding a stop re-paces every
+ *   other flight.
+ * - `auto`: each flight lasts `flightDurationMs(distance)` on its own, flights
+ *   run back to back with no dwell between them, and the total is the sum.
+ *   `docs/SPEC.md` §4 "Auto pacing".
+ */
+export type Pacing = 'auto' | 'manual';
+
 export interface TimelineOptions {
-  /** Target wall-clock length of the whole animation. */
+  /** Target wall-clock length of the whole animation. Ignored in auto pacing. */
   totalMs: number;
-  /** Pause at each stop before moving on. */
+  /**
+   * Pause at each stop before moving on. In auto pacing only the first stop
+   * (intro) and the last (outro) dwell.
+   */
   dwellMs: number;
+  /** Defaults to `'manual'`, which is byte-identical to the pre-FV-27 model. */
+  pacing?: Pacing;
 }
 
 export const DEFAULT_TIMELINE: TimelineOptions = {
@@ -42,6 +59,37 @@ export interface Timeline {
   stops: Stop[];
   /** Precomputed polyline per leg, reused every frame. */
   legPaths: LngLat[][];
+  pacing: Pacing;
+}
+
+/** Shortest and longest flight in auto pacing, in ms. `docs/SPEC.md` §4. */
+export const AUTO_FLIGHT_MIN_MS = 1000;
+export const AUTO_FLIGHT_MAX_MS = 3000;
+/** Distance at which an auto-paced flight reaches its 3 s ceiling. */
+const AUTO_REFERENCE_KM = 20_000;
+
+/**
+ * Auto-paced flight duration: `T(d) = 1 + 2·sqrt(d / 20000)` seconds, clamped
+ * to [1, 3]. Square-root scaling compresses long-haul against short-hop, so a
+ * long flight takes a little longer while moving proportionally faster.
+ */
+export function flightDurationMs(distanceKm: number): number {
+  const d = Math.max(0, distanceKm);
+  const ms = 1000 * (1 + 2 * Math.sqrt(d / AUTO_REFERENCE_KM));
+  return Math.min(AUTO_FLIGHT_MAX_MS, Math.max(AUTO_FLIGHT_MIN_MS, ms));
+}
+
+/**
+ * Auto-pacing easing: `f(t) = 0.5·t + 0.5·(1 − cos πt)/2`.
+ *
+ * Half linear, half sinusoidal ease-in-out, so velocity runs 50% → 129% → 50%
+ * of the mean (`f'(t) = 0.5 + (π/4)·sin πt`) and never stops: consecutive
+ * flights hand over without a standstill. Maps [0, 1] onto [0, 1], so it never
+ * changes a flight's duration.
+ */
+export function autoEase(t: number): number {
+  const x = Math.min(1, Math.max(0, t));
+  return 0.5 * x + 0.25 * (1 - Math.cos(Math.PI * x));
 }
 
 /**
@@ -60,6 +108,7 @@ export function buildTimeline(
   options: TimelineOptions = DEFAULT_TIMELINE,
 ): Timeline {
   const legPaths = legs.map((leg) => arcPoints(leg.from.coord, leg.to.coord));
+  const pacing: Pacing = options.pacing ?? 'manual';
 
   if (legs.length === 0) {
     const only: Segment[] = stops.length
@@ -71,7 +120,31 @@ export function buildTimeline(
       legs,
       stops,
       legPaths,
+      pacing,
     };
+  }
+
+  if (pacing === 'auto') {
+    // Intro dwell, back-to-back flights, outro dwell. Each flight's duration
+    // depends on its own distance only, so adding or removing a stop leaves
+    // every other flight exactly as long as it was.
+    const segments: Segment[] = [];
+    let cursor = 0;
+    const push = (seg: Omit<Segment, 'startMs'>) => {
+      segments.push({ ...seg, startMs: cursor });
+      cursor += seg.durationMs;
+    };
+    push({ kind: 'dwell', legIndex: -1, stopIndex: 0, durationMs: options.dwellMs });
+    legs.forEach((leg, i) => {
+      push({
+        kind: 'travel',
+        legIndex: i,
+        stopIndex: i,
+        durationMs: flightDurationMs(leg.distanceKm),
+      });
+    });
+    push({ kind: 'dwell', legIndex: -1, stopIndex: legs.length, durationMs: options.dwellMs });
+    return { segments, totalMs: cursor, legs, stops, legPaths, pacing };
   }
 
   // Dwell at every stop, including the first and last.
@@ -103,7 +176,7 @@ export function buildTimeline(
     });
   });
 
-  return { segments, totalMs: cursor, legs, stops, legPaths };
+  return { segments, totalMs: cursor, legs, stops, legPaths, pacing };
 }
 
 export interface FrameState {
@@ -128,6 +201,14 @@ export interface FrameState {
   ahead: LngLat[][];
   /** Great-circle km covered so far. */
   distanceKm: number;
+  /**
+   * Timeline ms since the traveller last landed on a stop, or `null` before the
+   * first arrival. The arrived-at stop is `segment.stopIndex` — in a dwell the
+   * stop being rested at, in a flight the stop it departed from. Arrival
+   * effects key on this rather than on dwell segments, because auto pacing has
+   * no dwell between flights.
+   */
+  arrivalAgeMs: number | null;
 }
 
 /** Smoothstep easing — eases both departure and arrival of each leg. */
@@ -152,25 +233,47 @@ function sliceUpTo(path: LngLat[], t: number): LngLat[] {
   return head;
 }
 
-function findSegment(timeline: Timeline, timeMs: number): Segment {
+function findSegmentIndex(timeline: Timeline, timeMs: number): number {
   const segs = timeline.segments;
   // Linear scan: trip lengths are small (tens of segments) and this runs once
   // per frame, so a binary search would be noise.
   for (let i = segs.length - 1; i >= 0; i--) {
-    if (timeMs >= segs[i].startMs) return segs[i];
+    if (timeMs >= segs[i].startMs) return i;
   }
-  return segs[0];
+  return 0;
+}
+
+/**
+ * Time since the most recent arrival. In a dwell it is the dwell's own elapsed
+ * time, computed exactly as the arrival ring always computed it, so manual
+ * mode keeps its bits. In a flight it is the flight's elapsed time plus the
+ * dwell (if any) that sat between the landing and this departure.
+ */
+function arrivalAge(
+  timeline: Timeline,
+  index: number,
+  timeMs: number,
+  segmentT: number,
+): number | null {
+  const segment = timeline.segments[index];
+  if (segment.stopIndex <= 0) return null;
+  if (segment.kind === 'dwell') return segmentT * segment.durationMs;
+  const prev = timeline.segments[index - 1];
+  const dwelt = prev && prev.kind === 'dwell' ? prev.durationMs : 0;
+  return dwelt + (timeMs - segment.startMs);
 }
 
 export function sampleFrame(timeline: Timeline, timeMsRaw: number): FrameState | null {
   if (timeline.segments.length === 0) return null;
 
   const timeMs = Math.min(Math.max(timeMsRaw, 0), timeline.totalMs);
-  const segment = findSegment(timeline, timeMs);
+  const segmentIndex = findSegmentIndex(timeline, timeMs);
+  const segment = timeline.segments[segmentIndex];
   const segmentT =
     segment.durationMs > 0
       ? Math.min(1, (timeMs - segment.startMs) / segment.durationMs)
       : 1;
+  const arrivalAgeMs = arrivalAge(timeline, segmentIndex, timeMs, segmentT);
 
   const { legs, stops, legPaths } = timeline;
 
@@ -199,12 +302,13 @@ export function sampleFrame(timeline: Timeline, timeMsRaw: number): FrameState |
       distanceKm: legs
         .slice(0, stopIndex)
         .reduce((sum, leg) => sum + leg.distanceKm, 0),
+      arrivalAgeMs,
     };
   }
 
   const leg = legs[segment.legIndex];
   const path = legPaths[segment.legIndex];
-  const t = ease(segmentT);
+  const t = timeline.pacing === 'auto' ? autoEase(segmentT) : ease(segmentT);
   const position = interpolate(leg.from.coord, leg.to.coord, t);
 
   // Sample the heading slightly ahead so the icon leads the curve rather than
@@ -233,5 +337,6 @@ export function sampleFrame(timeline: Timeline, timeMsRaw: number): FrameState |
     distanceKm:
       legs.slice(0, segment.legIndex).reduce((sum, l) => sum + l.distanceKm, 0) +
       leg.distanceKm * t,
+    arrivalAgeMs,
   };
 }

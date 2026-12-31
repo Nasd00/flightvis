@@ -620,3 +620,80 @@ test('the 50-stop fixture rings every arrival once and never two at once', () =>
   assert.equal(fired.size, saved.stops.length - 1, 'every arrival but the first');
   assert.ok(!fired.has(0), 'the first stop never rings');
 });
+
+/* ---------------------------------------------------- auto pacing (FV-27) */
+
+function autoTimeline(): Timeline {
+  return buildTimeline(STOPS, buildLegs(STOPS), {
+    totalMs: 20_000,
+    dwellMs: 1_200,
+    pacing: 'auto',
+  });
+}
+
+/** `Player.applyFrame`'s ring mapping, including the arrival age. */
+function autoPayloadAt(tl: Timeline, timeMs: number): ArrivalRingPayload {
+  const frame = sampleFrame(tl, timeMs);
+  assert.ok(frame);
+  return {
+    stops: tl.stops,
+    segment: frame.segment,
+    segmentT: frame.segmentT,
+    arrivalAgeMs: frame.arrivalAgeMs,
+  };
+}
+
+test('auto pacing: every arrival rings once, over the start of the next flight', () => {
+  const tl = autoTimeline();
+  const fired = new Map<number, number>();
+  let previous: number | null = null;
+  for (let t = 0; t <= tl.totalMs; t += 1000 / 60) {
+    const ring = ringAt(autoPayloadAt(tl, t));
+    const index = ring ? ring.stopIndex : null;
+    if (index !== null && index !== previous) {
+      assert.ok(!fired.has(index), `stop ${index} rang twice`);
+      fired.set(index, t);
+    }
+    previous = index;
+  }
+  assert.deepEqual([...fired.keys()], [1, 2, 3]);
+  // The interior arrivals play during a flight — there is no dwell to host them.
+  for (const index of [1, 2]) {
+    const frame = sampleFrame(tl, fired.get(index)!)!;
+    assert.equal(frame.segment.kind, 'travel');
+  }
+  // Without the arrival age, the old dwell keying would never fire them.
+  const blind = ringAt({ ...autoPayloadAt(tl, fired.get(1)! + 50), arrivalAgeMs: undefined });
+  assert.equal(blind, null);
+});
+
+test('auto pacing: the ring at an instant is the same played, scrubbed or reversed', () => {
+  const tl = autoTimeline();
+  const landed = tl.segments[2].startMs;
+  const at = (t: number) => {
+    const p = autoPayloadAt(tl, t);
+    return { ...p, segment: p.segment, ring: ringAt(p) };
+  };
+  const forward = [0, 1, 130, 260, 519, 520].map((d) => ringAt(autoPayloadAt(tl, landed + d)));
+  const backward = [520, 519, 260, 130, 1, 0]
+    .map((d) => at(landed + d).ring)
+    .reverse();
+  assert.deepEqual(forward, backward);
+  assert.ok(forward[0] && forward[0].progress === 0 && forward[0].stopIndex === 1);
+  assert.equal(forward[5], null, 'gone at 520 ms');
+});
+
+test('arrival age, when given, matches the dwell keying in manual mode bit for bit', () => {
+  const tl = timeline();
+  for (let t = 0; t <= tl.totalMs; t += 1000 / 60) {
+    const frame = sampleFrame(tl, t)!;
+    const legacy = ringAt({ stops: tl.stops, segment: frame.segment, segmentT: frame.segmentT });
+    const keyed = ringAt(autoPayloadAt(tl, t));
+    assert.deepEqual(keyed, legacy, `t=${t}`);
+  }
+});
+
+test('the player hands the ring its arrival age', () => {
+  const source = readFileSync(new URL('../../anim/player.ts', import.meta.url), 'utf8');
+  assert.match(source, /ring:\s*\{[^}]*arrivalAgeMs:\s*frame\.arrivalAgeMs/s);
+});

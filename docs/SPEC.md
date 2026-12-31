@@ -340,6 +340,25 @@ complaint was about *orientation*, the reference has its own intro and outro
 camera move, and a tilt reads as cinematography where a rotation reads as
 wobble. The no-dwell-rotation rule governs bearing. Do not "fix" this.
 
+### Auto pacing (FV-27)
+
+Two pacing modes, `TimelineOptions.pacing`. **Manual** (default in the engine)
+is the original model: one fixed total, legs weighted by `sqrt(km)`, smoothstep
+per leg, a dwell at every stop — byte-identical to before FV-27. **Auto** gives
+each flight its own duration and velocity profile and makes the total the sum.
+
+| Value | Setting | Why |
+|---|---|---|
+| Flight duration | `T(d) = 1 + 2·√(d / 20000)` s, `d` = great-circle km, clamped to **[1 s, 3 s]** | Square root compresses short-haul against long-haul: a long flight takes a little longer while moving proportionally faster |
+| Flight easing | `f(t) = 0.5·t + 0.5·(1 − cos πt)/2`; `f'(t) = 0.5 + (π/4)·sin πt` | Velocity 50% → 129% → 50% of the mean (10% → 74%, 25% → 106%). Never reaches zero, so consecutive flights hand over without a standstill. Maps [0,1]→[0,1], so it cannot change a duration |
+| Dwells | Intro (first stop) and outro (last stop) keep `dwellMs`; **none between flights** | The next flight departs on arrival |
+| Total | `intro + Σ T(dᵢ) + outro`; `totalMs` option ignored | Adding or removing a flight changes no other flight's duration |
+| Boundary zoom | At stop *k*: `restZoom(mean(cruise(leg k−1), cruise(leg k)))` over whichever neighbours exist; `restZoom(c) = clamp(c + 2.6, 2.5, 12)`, `cruise = zoomForDistance` | One value shared by the arriving and departing flight, so zoom is C0 across the boundary. At the first and last stop it reduces to the intro/outro rest zoom, so those joins are continuous too |
+| Flight zoom | `ramp(t) = Z₀ + (Z₁ − Z₀)·smoothstep(t)`; `zoom = ramp − max(0, ramp − cruise)·sin²(πt)` with `Z₀`, `Z₁` the boundary zooms at either end, `t` = normalised flight time | Pulls back mid-flight as manual does, but every term has zero slope at `t = 0, 1`, so zoom has zero velocity on both sides of a boundary — no V-snap from closing in to pulling back. Never zooms in past the ends |
+| Intro and outro progress (auto) | `smoothstep(t)` over the first / last dwell (manual keeps linear `t`) | The flights either side have zero zoom velocity at the join; a linear ramp would arrive at full speed and stop dead |
+| Heading-follow turn window (auto) | First **0.50** of the flight | A fifth of a 1–3 s flight is a 200–600 ms swing of the whole frame |
+| Arrival effects | Keyed on `FrameState.arrivalAgeMs` (timeline ms since the last landing; `null` before the first) — never on dwell segments | With no dwell between flights, the arrival ring plays over the opening 520 ms of the next flight. FV-11's readout keys on the same field |
+
 ### Framerates (FV-06)
 
 Preview 24 fps, export 60 fps, fully decoupled. Both sample the same pure
