@@ -20,6 +20,8 @@ import {
   DEFAULT_CAMERA,
   boundaryZoom,
   computeCamera,
+  flightPeakZoom,
+  flightPullback,
   framingFor,
   REFERENCE_SHORT_SIDE,
   TALL_FRAME_PITCH_SCALE,
@@ -379,8 +381,8 @@ test('auto pacing: mid-flight still pulls back, never zooms in past the ends', (
         assert.ok(z <= Math.max(a, b) + 1e-9);
       }
       const mid = autoPose(tl, seg.startMs + seg.durationMs / 2, DEFAULT_CAMERA).zoom;
-      const cruise = zoomForDistance(tl.legs[seg.legIndex].distanceKm);
-      if (cruise < Math.min(a, b)) assert.ok(mid < Math.min(a, b), 'pulls back mid-leg');
+      const peak = flightPeakZoom(tl.legs[seg.legIndex].distanceKm);
+      if (peak < Math.min(a, b)) assert.ok(mid < Math.min(a, b), 'pulls back mid-leg');
     });
 });
 
@@ -475,6 +477,135 @@ test('framing stays continuous in both pacing modes', () => {
       assert.ok(Math.abs(pose.zoom - prev.zoom) < 0.25, `${pacing}: zoom jump at ${ms}ms`);
       assert.ok(Math.abs(pose.pitch - prev.pitch) < 1, `${pacing}: pitch jump at ${ms}ms`);
       prev = pose;
+    }
+  }
+});
+
+/* ---------------------------------------------- flight camera (FV-31) */
+
+const BOTH: Array<'manual' | 'auto'> = ['manual', 'auto'];
+
+function paced(stops: Stop[], pacing: 'manual' | 'auto'): Timeline {
+  return buildTimeline(stops, buildLegs(stops), { ...OPTS, pacing });
+}
+
+const zoomAt = (tl: Timeline, t: number, opts: CameraOptions = DEFAULT_CAMERA) =>
+  poseAt(tl, t, opts).zoom;
+
+/**
+ * Every instant the camera changes regime: each segment start, plus the moment
+ * an auto arrival hold gives way to the flight.
+ */
+function joins(tl: Timeline): number[] {
+  const out: number[] = [];
+  for (const s of tl.segments.slice(1)) {
+    out.push(s.startMs);
+    if (s.holdMs) out.push(s.startMs + s.holdMs);
+  }
+  return out;
+}
+
+test('zoom is continuous and C1 at every boundary, both pacing modes', () => {
+  // One-sided slopes, in zoom levels per ms, over a 0.5 ms step. Every curve
+  // has zero slope at its ends, so both sides must read ~0 and agree; the old
+  // manual sin() profile left a leg at ~0.008 /ms into a still dwell.
+  const h = 0.5;
+  for (const stops of [MIXED, STOPS]) {
+    for (const pacing of BOTH) {
+      const tl = paced(stops, pacing);
+      for (const mode of ['follow', 'heading', 'orbit'] as CameraMode[]) {
+        const opts = options(mode);
+        for (const b of joins(tl)) {
+          const z = (t: number) => zoomAt(tl, t, opts);
+          const jump = Math.abs(z(b + 1e-6) - z(b - 1e-6));
+          assert.ok(jump < 1e-5, `${pacing}/${mode} @${b.toFixed(1)}: C0 jump ${jump}`);
+          const left = (z(b - 1e-6) - z(b - h)) / h;
+          const right = (z(b + h) - z(b + 1e-6)) / h;
+          assert.ok(
+            Math.abs(left) < 2e-4 && Math.abs(right) < 2e-4,
+            `${pacing}/${mode} @${b.toFixed(1)}: slopes ${left} | ${right}`,
+          );
+        }
+      }
+    }
+  }
+});
+
+test('peak zoom-out is monotone in distance', () => {
+  let prev = Infinity;
+  for (let km = 1; km <= 20_000; km += 25) {
+    const z = flightPeakZoom(km);
+    assert.ok(z <= prev + 1e-12, `widens with distance: ${km} km`);
+    // Strictly, until zoomForDistance itself clamps (~9 km and ~10,000 km).
+    if (km > 10 && km < 10_000) assert.ok(z < prev, `strictly: ${km} km`);
+    prev = z;
+  }
+  // And as realised by the camera: the widest point of a lone flight, both modes.
+  for (const pacing of BOTH) {
+    let widest = Infinity;
+    for (const km of [50, 100, 300, 1000, 3000, 6000, 12_000]) {
+      const deg = km / 111.195; // along the equator
+      const tl = paced([stop('A', [0, 0]), stop('B', [deg, 0])], pacing);
+      const seg = travels(tl)[0];
+      let min = Infinity;
+      for (let k = 0; k <= 100; k++) min = Math.min(min, zoomAt(tl, at(seg, k / 100)));
+      assert.ok(min < widest, `${pacing}: ${km} km frames wider than shorter flights`);
+      widest = min;
+    }
+  }
+});
+
+test('a ~100 km hop pulls back less than one zoom level, in any company', () => {
+  const hop = [stop('Paris', [2.3522, 48.8566]), stop('Reims', [4.0317, 49.2583])];
+  assert.ok(Math.abs(buildLegs(hop)[0].distanceKm - 130) < 5);
+  const trips = [hop, MIXED, [stop('Senlis', [2.5833, 49.2069]), ...hop]];
+  for (const stops of trips) {
+    for (const pacing of BOTH) {
+      const tl = paced(stops, pacing);
+      for (const seg of travels(tl)) {
+        if (tl.legs[seg.legIndex].distanceKm > 150) continue;
+        const ends = Math.min(zoomAt(tl, at(seg, 0)), zoomAt(tl, at(seg, 1)));
+        let min = Infinity;
+        for (let k = 0; k <= 100; k++) min = Math.min(min, zoomAt(tl, at(seg, k / 100)));
+        assert.ok(ends - min < 1, `${pacing}: pulled back ${ends - min}`);
+      }
+    }
+  }
+  assert.ok(flightPullback(100) < 1);
+});
+
+test('pull-back is calibrated to the reference footage', () => {
+  // The reference's own route tail: State College, UVA, DC, State College, LAX.
+  const ref = [
+    stop('State College', [-77.86, 40.7934]),
+    stop('UVA', [-78.508, 38.0336]),
+    stop('DC', [-77.0369, 38.9072]),
+    stop('State College', [-77.86, 40.7934]),
+    stop('LAX', [-118.4085, 33.9416]),
+  ];
+  for (const pacing of BOTH) {
+    const tl = paced(ref, pacing);
+    const seg = travels(tl)[3];
+    assert.ok(Math.abs(tl.legs[3].distanceKm - 3630) < 10);
+    // State College -> LAX: reference-frame zoom ≈ 4.2 at mid-flight.
+    const mid = zoomAt(tl, seg.startMs + (seg.holdMs ?? 0) + (seg.durationMs - (seg.holdMs ?? 0)) / 2);
+    assert.ok(Math.abs(mid - 4.2) < 0.15, `${pacing}: ${mid}`);
+  }
+  assert.ok(Math.abs(flightPeakZoom(3630) - 4.2) < 0.1, `${flightPeakZoom(3630)}`);
+  // Shallower than the pre-FV-31 pull-back to cruise on every distance.
+  for (const km of [200, 1000, 5000, 15_000]) {
+    assert.ok(flightPeakZoom(km) > zoomForDistance(km) + 1.5, `${km} km`);
+  }
+});
+
+test('the zoom profile is eased: no faster than ~1 level per 100 ms anywhere', () => {
+  for (const pacing of BOTH) {
+    const tl = paced(MIXED, pacing);
+    let prev = zoomAt(tl, 0);
+    for (let t = 1000 / 60; t <= tl.totalMs; t += 1000 / 60) {
+      const z = zoomAt(tl, t);
+      assert.ok(Math.abs(z - prev) < 0.2, `${pacing} @${t.toFixed(0)}ms: ${Math.abs(z - prev)}`);
+      prev = z;
     }
   }
 });
