@@ -70,6 +70,40 @@ test('round-trips optional fields absent, unicode, and an empty trip', async () 
   }
 });
 
+test('short-name overrides (FV-47) round-trip, with and without; old links still decode', async () => {
+  const base: Stop[] = [
+    { id: 'a', name: 'LAX airport (LAX)', context: '', coord: [-118.4085, 33.9416], mode: 'plane' },
+    { id: 'b', name: 'Paris, France', context: 'FR', coord: [2.3522, 48.8566], mode: 'train', date: '2026-05-01' },
+    { id: 'c', name: 'Zürich', context: '', countryCode: 'CH', coord: [8.5417, 47.3769], mode: 'walk' },
+  ];
+  const doc = { basemapId: 'esri-imagery', durationSec: 30, cameraMode: 'follow' as const };
+  const plain: SharedTrip = { doc: { ...doc, stops: base } };
+  const overridden: SharedTrip = {
+    doc: { ...doc, stops: base.map((s, i) => (i === 1 ? s : { ...s, shortName: i === 0 ? 'Los Angeles' : 'ZRH' })) },
+  };
+  for (const t of [plain, overridden]) {
+    const decoded = await decodeTrip(await encodeTrip(t));
+    assert.deepEqual(withoutIds(decoded!), withoutIds(t));
+  }
+  // Without overrides the wire is exactly the pre-FV-47 shape (≤ 7 slots).
+  assert.deepEqual(
+    toWire(plain).s.map((w) => w.length),
+    [5, 6, 7],
+  );
+  // An override after absent date/country pads them with 0.
+  assert.deepEqual(toWire(overridden).s[0].slice(5), [0, 0, 'Los Angeles']);
+  // A link written by the old encoder (7-slot tuples) decodes with no override.
+  const legacy = { s: [['Zürich', '', 8.5417, 47.3769, 4, 0, 'CH']], b: 'x', d: 30, c: 'follow' };
+  const json = new TextEncoder().encode(JSON.stringify(legacy));
+  const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  const b64 = Buffer.from(bytes).toString('base64url');
+  const old = await decodeTrip(`1.${b64}`);
+  assert.ok(old);
+  assert.equal(old.doc.stops[0].countryCode, 'CH');
+  assert.equal('shortName' in old.doc.stops[0], false);
+});
+
 test('the wire shape carries no road geometry and no ids', () => {
   const json = JSON.stringify(toWire(trip(5)));
   assert.doesNotMatch(json, /stop-perf/);
