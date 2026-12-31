@@ -70,7 +70,7 @@ const statsCache = new WeakMap<Timeline, TripStats>();
 function statsFor(timeline: Timeline): TripStats {
   let s = statsCache.get(timeline);
   if (!s) {
-    s = tripStats(timeline.stops, timeline.legs);
+    s = tripStats(timeline.stops, timeline.legs, timeline.legKm);
     statsCache.set(timeline, s);
   }
   return s;

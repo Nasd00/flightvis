@@ -109,7 +109,9 @@ export function distanceReadoutAt(state: HudFrameState): DistanceReadoutState | 
   if (opacity <= 0) return null;
 
   const unit = state.distanceUnit ?? 'km';
-  const value = Math.round(unit === 'mi' ? leg.distanceKm / KM_PER_MI : leg.distanceKm);
+  // FV-45: the leg's ground length — driving distance for a routed car leg.
+  const km = timeline.legKm?.[stopIndex - 1] ?? leg.distanceKm;
+  const value = Math.round(unit === 'mi' ? km / KM_PER_MI : km);
   return { value, unit, opacity };
 }
 
