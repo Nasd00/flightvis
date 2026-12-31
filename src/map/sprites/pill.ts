@@ -2,8 +2,8 @@
  * Place-name pills (FV-12), drawn once to a canvas and handed to MapLibre as an
  * image.
  *
- * Why a sprite and not `text-field`: glyph-based text cannot draw colour emoji,
- * and a DOM overlay would never reach the exported canvas (CLAUDE.md invariant
+ * Why a sprite and not `text-field`: glyph text cannot carry the capsule and its
+ * shadow in one registered image, and a DOM overlay would never reach the exported canvas (CLAUDE.md invariant
  * 3). A registered image placed by a symbol layer keeps MapLibre's collision
  * engine and horizon occlusion, and is captured with the map canvas.
  *
@@ -14,12 +14,9 @@
 
 /** Tokens, mirrored in `docs/SPEC.md` §2 "Place pill". Fractions of map height. */
 export const PILL = {
-  height: 0.066,
-  fontSize: 0.036,
-  padX: 0.026,
-  flagGap: 0.016,
-  /** Flag glyph height as a fraction of the pill's own height. */
-  flagScale: 0.5,
+  height: 0.082,
+  fontSize: 0.046,
+  padX: 0.034,
   radius: 0.5,
   /** Clear space under the pill (shadow included) so the anchor sits above the dot. */
   dotGap: 0.02,
@@ -42,9 +39,10 @@ export const MARKER = {
   stroke: 2.5 / REF_H,
   /** Arrival ring at scale 1: the active dot's outer edge (radius + stroke). */
   ringStart: 9.5 / REF_H,
-  ringWidth: 2.5 / REF_H,
+  /** FV-30: 2.4x of 2.5 so the ring reads as a glowing band. */
+  ringWidth: 6 / REF_H,
   /** Dark casing added to each side of the ring so it reads on light basemaps. */
-  ringCasing: 2 / REF_H,
+  ringCasing: 1.5 / REF_H,
 } as const;
 
 /** A marker fraction in canvas pixels, to 0.01 px so equal heights agree bit for bit. */
@@ -69,17 +67,23 @@ export function labelOpacity(age: number | null | undefined): number {
   return 1 - r * r * r;
 }
 
-export const PILL_BG = 'rgba(28, 22, 18, 0.68)';
-export const PILL_BORDER = 'rgba(255, 255, 255, 0.14)';
+/** The newest pill starts at this fraction of its size and grows to 1 (FV-30). */
+export const LABEL_START_SCALE = 0.88;
+
+/** Size of the newest stop's pill; same ease-out as `labelOpacity`, so it rises into place. */
+export function labelScale(age: number | null | undefined): number {
+  return LABEL_START_SCALE + (1 - LABEL_START_SCALE) * labelOpacity(age);
+}
+
+export const PILL_BG = 'rgba(20, 16, 13, 0.72)';
+export const PILL_BORDER = 'rgba(255, 255, 255, 0.22)';
 export const PILL_TEXT = '#ffffff';
 export const PILL_TEXT_SHADOW = 'rgba(0, 0, 0, 0.35)';
 export const PILL_SHADOW = 'rgba(0, 0, 0, 0.35)';
-export const PILL_FONT = '600 {px}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+export const PILL_FONT = '700 {px}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 export interface PillSpec {
   name: string;
-  /** ISO 3166-1 alpha-2; absent or malformed draws no flag. */
-  countryCode?: string;
   /** Map canvas height, CSS px. The pill is sized from this. */
   mapHeight: number;
   /** Map canvas width, CSS px. Only used to cap the pill's width. */
@@ -92,8 +96,6 @@ export interface PillMetrics {
   height: number;
   fontSize: number;
   padX: number;
-  flagGap: number;
-  flagSize: number;
   shadowPad: number;
   dotGap: number;
   maxWidth: number;
@@ -107,24 +109,10 @@ export function pillMetrics(mapHeight: number, mapWidth: number): PillMetrics {
     height,
     fontSize: Math.max(6, Math.round(PILL.fontSize * h)),
     padX: Math.round(PILL.padX * h),
-    flagGap: Math.round(PILL.flagGap * h),
-    flagSize: Math.round(PILL.flagScale * height),
     shadowPad: Math.ceil((PILL.shadowBlur + PILL.shadowOffsetY) * h) + 1,
     dotGap: Math.round(PILL.dotGap * h),
     maxWidth: Math.round(PILL.maxWidthOfMap * Math.max(1, mapWidth)),
   };
-}
-
-export function normaliseCountry(code: string | undefined): string | undefined {
-  const c = code?.trim().toUpperCase();
-  return c && /^[A-Z]{2}$/.test(c) ? c : undefined;
-}
-
-/** Regional-indicator pair for a country code: `US` becomes the US flag emoji. */
-export function flagEmoji(code: string): string {
-  return String.fromCodePoint(
-    ...[...code].map((ch) => 0x1f1e6 + ch.charCodeAt(0) - 65),
-  );
 }
 
 /**
@@ -133,7 +121,7 @@ export function flagEmoji(code: string): string {
  */
 export function pillId(spec: PillSpec): string {
   const m = pillMetrics(spec.mapHeight, spec.mapWidth);
-  return `fv-pill:${m.height}:${m.maxWidth}:${spec.dpr}:${normaliseCountry(spec.countryCode) ?? '--'}:${spec.name}`;
+  return `fv-pill:${m.height}:${m.maxWidth}:${spec.dpr}:${spec.name}`;
 }
 
 /* --------------------------------------------------------------- drawing */
@@ -156,34 +144,6 @@ function makeCanvas(w: number, h: number): { ctx: Ctx2D; canvas: OffscreenCanvas
   const ctx = canvas.getContext('2d', { willReadFrequently: true }) as Ctx2D | null;
   if (!ctx) throw new Error('2D canvas unavailable');
   return { ctx, canvas };
-}
-
-let emojiFlags: boolean | undefined;
-
-/**
- * Does this platform draw regional-indicator pairs as colour flags?
- *
- * macOS, Linux (Noto) and Android do; Windows draws two letters in a
- * monochrome font. Decided by pixels, not user agent: render the US flag and
- * look for any saturated pixel. Cached for the page.
- */
-export function supportsFlagEmoji(): boolean {
-  if (emojiFlags !== undefined) return emojiFlags;
-  try {
-    const { ctx } = makeCanvas(48, 48);
-    ctx.font = '32px sans-serif';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(flagEmoji('US'), 2, 24);
-    const d = ctx.getImageData(0, 0, 48, 48).data;
-    let chroma = 0;
-    for (let i = 0; i < d.length; i += 4) {
-      if (d[i + 3] > 200 && Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 60) chroma++;
-    }
-    emojiFlags = chroma > 20;
-  } catch {
-    emojiFlags = false;
-  }
-  return emojiFlags;
 }
 
 function roundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number) {
@@ -212,27 +172,14 @@ export function renderPill(spec: PillSpec): PillImage {
   }
   const m = pillMetrics(spec.mapHeight, spec.mapWidth);
   const dpr = spec.dpr;
-  const code = normaliseCountry(spec.countryCode);
-  const emoji = code !== undefined && supportsFlagEmoji();
-  const hasFlag = code !== undefined;
   const font = PILL_FONT.replace('{px}', String(m.fontSize));
 
   const probe = makeCanvas(4, 4).ctx;
   probe.font = font;
-  // Measured, not guessed: the emoji advance is wider than the glyph is tall,
-  // and a guessed width left a gap about twice the SPEC's flag-to-name gap.
-  probe.font = `${m.flagSize}px sans-serif`;
-  const flagW = hasFlag
-    ? emoji
-      ? Math.ceil(probe.measureText(flagEmoji(code as string)).width)
-      : Math.round(m.flagSize * 1.5)
-    : 0;
-  probe.font = font;
-  const lead = hasFlag ? flagW + m.flagGap : 0;
-  const textMax = m.maxWidth - 2 * m.padX - lead;
+  const textMax = m.maxWidth - 2 * m.padX;
   const text = fitText(probe, spec.name, Math.max(m.fontSize, textMax));
   const textW = probe.measureText(text).width;
-  const pillW = Math.ceil(2 * m.padX + lead + textW);
+  const pillW = Math.ceil(2 * m.padX + textW);
 
   const cssW = pillW + 2 * m.shadowPad;
   const cssH = m.shadowPad + m.height + m.dotGap;
@@ -256,27 +203,7 @@ export function renderPill(spec: PillSpec): PillImage {
 
   const midY = y + m.height / 2;
   ctx.textBaseline = 'middle';
-  let tx = x + m.padX;
-  if (hasFlag && code) {
-    if (emoji) {
-      ctx.font = `${m.flagSize}px sans-serif`;
-      ctx.fillStyle = '#fff';
-      ctx.fillText(flagEmoji(code), tx, midY + 1);
-    } else {
-      // No colour flags on this platform: a quiet two-letter badge, so the
-      // pill still says which country without drawing tofu.
-      const bh = Math.round(m.flagSize * 0.9);
-      roundRect(ctx, tx, midY - bh / 2, flagW, bh, bh * 0.25);
-      ctx.fillStyle = 'rgba(255,255,255,0.22)';
-      ctx.fill();
-      ctx.font = `700 ${Math.round(bh * 0.6)}px system-ui, sans-serif`;
-      ctx.fillStyle = PILL_TEXT;
-      ctx.textAlign = 'center';
-      ctx.fillText(code, tx + flagW / 2, midY + 1);
-      ctx.textAlign = 'left';
-    }
-    tx += lead;
-  }
+  const tx = x + m.padX;
   ctx.font = font;
   ctx.textAlign = 'left';
   ctx.fillStyle = PILL_TEXT_SHADOW;

@@ -22,16 +22,18 @@ import { formatGrouped, drawHudText, measureHudText } from '../text';
 import type { TextStyle } from '../text';
 import type { HudElement, HudFrameState, HudSurface } from '../types';
 
-/** Light 300, 85% white, `km` at 45% of the numeral (`docs/SPEC.md` § 2). */
+/** Medium 500, 100% white (FV-30), `km` at 45% of the numeral (`docs/SPEC.md` § 2). */
 export const DISTANCE_READOUT = {
   /** Numeral size, fraction of output height. The reference measures ~0.039. */
-  fontSize: 0.04,
+  fontSize: 0.052,
   unitScale: 0.45,
-  weight: 300,
-  opacity: 0.85,
+  weight: 500,
+  opacity: 1,
   tracking: -0.02,
   /** Baseline, fraction of output height from the top: lower-centre. */
   baselineY: 0.8,
+  /** Rise into place on arrival, fraction of output height (FV-30). */
+  rise: 0.012,
   /** Gap between numeral and unit, in numeral ems. */
   unitGap: 0.12,
 } as const;
@@ -40,6 +42,11 @@ export const DISTANCE_READOUT = {
 export const DISTANCE_FADE_MS = 280;
 /** Longest the readout stays when no dwell bounds it (auto pacing). */
 export const AUTO_HOLD_MS = 1200;
+
+function easeOutCubic(t: number): number {
+  const r = 1 - Math.min(1, Math.max(0, t));
+  return 1 - r * r * r;
+}
 
 export const KM_PER_MI = 1.609344;
 
@@ -110,7 +117,7 @@ export const distanceReadout: HudElement = {
     const numeralW = measureHudText(surface, text, numeral);
     const unitW = measureHudText(surface, shown.unit, unit);
     const left = surface.width / 2 - (numeralW + gap + unitW) / 2;
-    const y = surface.snap(surface.h(S.baselineY));
+    const y = surface.snap(surface.h(S.baselineY + S.rise * (1 - easeOutCubic(shown.opacity))));
 
     drawHudText(surface, text, left, y, numeral);
     drawHudText(surface, shown.unit, left + numeralW + gap, y, unit);
