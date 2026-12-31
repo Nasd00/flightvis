@@ -104,14 +104,30 @@ export class Player {
     const frame = sampleFrame(timeline, timeMs);
     if (!frame) return null;
 
-    this.layers.setTravelled(frame.travelled);
-    this.layers.setAhead(frame.ahead);
-    this.layers.setStops(timeline.stops, frame.reachedStops, frame.activeStopIndex);
-    this.layers.setVehicle(
-      frame.atRest ? null : frame.position,
-      frame.heading,
-      frame.transport,
-    );
+    // One call per frame, for the whole scene. The layer registry compares each
+    // payload against the last one it accepted and writes only what changed:
+    // mid-dwell every one of the three is identical to the previous frame, and
+    // mid-leg only the travelled path is, so the dashed look-ahead and the stop
+    // collection stop being re-parsed sixty times a second for no visible
+    // difference. Keeping the comparison there rather than here means the
+    // exporter gets it too, for free.
+    this.layers.apply({
+      route: {
+        travelled: frame.travelled,
+        ahead: frame.ahead,
+        legCount: timeline.legs.length,
+      },
+      stops: {
+        stops: timeline.stops,
+        visibleCount: frame.reachedStops,
+        activeIndex: frame.activeStopIndex,
+      },
+      vehicle: {
+        coord: frame.atRest ? null : frame.position,
+        bearing: frame.heading,
+        transport: frame.transport,
+      },
+    });
 
     const pose = computeCamera(timeline, frame, this.camera, this.overview);
     this.map.jumpTo({
@@ -169,10 +185,7 @@ export class Player {
     this.timeMs = 0;
     const timeline = this.timeline;
     if (!timeline) {
-      this.layers.setTravelled([]);
-      this.layers.setAhead([]);
-      this.layers.setStops([], 0, -1);
-      this.layers.setVehicle(null, 0, null);
+      this.layers.clear();
       return;
     }
     this.applyFrame(0);
@@ -186,10 +199,19 @@ export class Player {
     // The full-route preview is not a point on the timeline, so rewind to the
     // start; otherwise the transport bar keeps showing a stale elapsed time.
     this.timeMs = 0;
-    this.layers.setTravelled(timeline.legPaths);
-    this.layers.setAhead([]);
-    this.layers.setStops(timeline.stops, timeline.stops.length, -1);
-    this.layers.setVehicle(null, 0, null);
+    this.layers.apply({
+      route: {
+        travelled: timeline.legPaths,
+        ahead: [],
+        legCount: timeline.legs.length,
+      },
+      stops: {
+        stops: timeline.stops,
+        visibleCount: timeline.stops.length,
+        activeIndex: -1,
+      },
+      vehicle: { coord: null, bearing: 0, transport: null },
+    });
     if (this.overview) {
       this.map.easeTo({
         center: this.overview.center,
