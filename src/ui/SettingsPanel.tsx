@@ -125,17 +125,62 @@ export function SettingsPanel() {
             />
           </label>
         ) : (
-          <p className="fv-total">
-            {stopCount >= 2 && timeline ? (
-              <>
-                Total <b>{formatClock(timeline.totalMs)}</b> · auto
-              </>
-            ) : (
-              'Add two stops to see the total'
-            )}
-          </p>
+          <div className="fv-field">
+            <span>
+              Length{' '}
+              <b>{stopCount >= 2 && timeline ? formatClock(timeline.totalMs) : '–'}</b>
+            </span>
+            <p className="fv-total">
+              {stopCount >= 2 && timeline
+                ? 'Sum of each flight'
+                : 'Add two stops to see the total'}
+            </p>
+          </div>
         )}
       </fieldset>
+
+      <ExportPanel part="primary" />
+
+
+      <div className="fv-actions">
+        <button
+          type="button"
+          className="fv-ghost"
+          disabled={stopCount < 2}
+          onClick={sortByDate}
+          title="Reorder dated stops by date"
+        >
+          Sort by date
+        </button>
+
+        {exporting ? (
+          <button type="button" className="fv-ghost" onClick={cancelExport}>
+            Cancel ({pct}%)
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="fv-primary"
+            disabled={!canAnimate || !isExportSupported()}
+            onClick={runExport}
+            title={
+              isExportSupported()
+                ? 'Render the animation to a video file'
+                : 'This browser cannot record video'
+            }
+          >
+            Export video
+          </button>
+        )}
+      </div>
+
+      {stopCount >= 2 && (
+        <p className="fv-summary">
+          {stopCount} stops · {legs.length} legs ·{' '}
+          {Math.round(totalDistanceKm(legs)).toLocaleString()} km
+        </p>
+      )}
+      {notice && <p className="fv-notice">{notice}</p>}
 
       <details className="fv-more">
         <summary>More settings</summary>
@@ -182,54 +227,14 @@ export function SettingsPanel() {
           </label>
         </fieldset>
 
-        <ExportPanel />
-      </details>
-
-      <div className="fv-actions">
-        <button
-          type="button"
-          className="fv-ghost"
-          disabled={stopCount < 2}
-          onClick={sortByDate}
-          title="Reorder dated stops by date"
-        >
-          Sort by date
-        </button>
-
-        {exporting ? (
-          <button type="button" className="fv-ghost" onClick={cancelExport}>
-            Cancel ({pct}%)
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="fv-primary"
-            disabled={!canAnimate || !isExportSupported()}
-            onClick={runExport}
-            title={
-              isExportSupported()
-                ? 'Render the animation to a video file'
-                : 'This browser cannot record video'
-            }
-          >
-            Export video
-          </button>
+        <ExportPanel part="more" />
+        {!hasMapTiler && (
+          <p className="fv-hint">
+            Using keyless basemaps. Add <code>VITE_MAPTILER_KEY</code> to{' '}
+            <code>.env</code> for the full MapTiler style set.
+          </p>
         )}
-      </div>
-
-      {stopCount >= 2 && (
-        <p className="fv-summary">
-          {stopCount} stops · {legs.length} legs ·{' '}
-          {Math.round(totalDistanceKm(legs)).toLocaleString()} km
-        </p>
-      )}
-      {notice && <p className="fv-notice">{notice}</p>}
-      {!hasMapTiler && (
-        <p className="fv-hint">
-          Using keyless basemaps. Add <code>VITE_MAPTILER_KEY</code> to{' '}
-          <code>.env</code> for the full MapTiler style set.
-        </p>
-      )}
+      </details>
     </div>
   );
 }

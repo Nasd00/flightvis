@@ -27,7 +27,7 @@ import { useTimeline } from '../store/derived';
 import { ExportDialog } from './ExportDialog';
 import { countRender } from './renderLog';
 
-export function ExportPanel() {
+export function ExportPanel({ part }: { part: 'primary' | 'more' }) {
   countRender('ExportPanel');
 
   const aspect = useExportStore((s) => s.aspect);
@@ -68,10 +68,12 @@ export function ExportPanel() {
     durationSec,
   );
 
-  return (
-    <>
-    <ExportDialog />
-      <fieldset className="fv-group fv-export" disabled={exporting}>
+  const disabled = exporting;
+
+  if (part === 'primary') {
+    return (
+      <fieldset className="fv-group fv-export" disabled={disabled}>
+        <ExportDialog />
         <legend>Output</legend>
 
         <div className="fv-row">
@@ -101,47 +103,51 @@ export function ExportPanel() {
           </label>
         </div>
 
-        <div className="fv-row">
-          <label className="fv-field">
-            <span>Frame rate</span>
-            <select value={fps} onChange={(e) => setFps(Number(e.target.value))}>
-              {EXPORT_FPS_OPTIONS.map((f) => (
-                <option key={f} value={f}>
-                  {f} fps
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="fv-check fv-export-guide">
-            <input
-              type="checkbox"
-              checked={showSafeArea}
-              onChange={(e) => setShowSafeArea(e.target.checked)}
-            />
-            <span>Safe-area guide</span>
-          </label>
-        </div>
-
-        <div className="fv-row">
-          <label className="fv-field">
-            <span>Quality</span>
-            <select value={quality} onChange={(e) => setQuality(e.target.value as QualityId)}>
-              {QUALITY_PRESETS.map((q) => (
-                <option key={q.id} value={q.id}>
-                  {q.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-
         <p className="fv-summary" aria-live="polite">
           {size.width} × {size.height} px · {fps} fps ·{' '}
           {codecLabel ?? 'no encoder available at this size'}
           {durationSec > 0 && codecLabel ? ` · about ${formatBytes(estimate)}` : ''}
         </p>
       </fieldset>
-    </>
+    );
+  }
+
+  return (
+    <fieldset className="fv-group fv-export" disabled={disabled}>
+      <legend>Output details</legend>
+
+      <div className="fv-row">
+        <label className="fv-field">
+          <span>Frame rate</span>
+          <select value={fps} onChange={(e) => setFps(Number(e.target.value))}>
+            {EXPORT_FPS_OPTIONS.map((f) => (
+              <option key={f} value={f}>
+                {f} fps
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="fv-field">
+          <span>Quality</span>
+          <select value={quality} onChange={(e) => setQuality(e.target.value as QualityId)}>
+            {QUALITY_PRESETS.map((q) => (
+              <option key={q.id} value={q.id}>
+                {q.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <label className="fv-check">
+        <input
+          type="checkbox"
+          checked={showSafeArea}
+          onChange={(e) => setShowSafeArea(e.target.checked)}
+        />
+        <span>Safe-area guide</span>
+      </label>
+    </fieldset>
   );
 }
