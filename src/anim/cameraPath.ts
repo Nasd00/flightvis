@@ -307,28 +307,31 @@ export function sampleCameraPath(path: CameraPath, timeMs: number): LngLat {
   return toLngLat(catmull(path.x, i, u), catmull(path.y, i, u), catmull(path.z, i, u));
 }
 
-const cache = new WeakMap<Timeline, { plain?: CameraPath; outro?: CameraPath }>();
+const cache = new WeakMap<Timeline, Map<string, CameraPath>>();
 
 /**
  * `buildCameraPath`, memoised per timeline object — one path with the closing
  * keyframe and one without, since `endingZoomOut` can be toggled. `outro` is
  * a pure function of the timeline's stops, so the timeline is a sound key.
+ * `zoomKey` names the zooms the path was framed for (since FV-37 they depend
+ * on the camera pitch), so a different pitch builds its own path.
  */
 export function cameraPathFor(
   timeline: Timeline,
   zooms: PathZooms,
   outro: LngLat | null = null,
+  zoomKey: string | number = '',
 ): CameraPath {
   let entry = cache.get(timeline);
   if (!entry) {
-    entry = {};
+    entry = new Map();
     cache.set(timeline, entry);
   }
-  const key = outro ? 'outro' : 'plain';
-  let path = entry[key];
+  const key = `${outro ? 'outro' : 'plain'}@${zoomKey}`;
+  let path = entry.get(key);
   if (!path) {
     path = buildCameraPath(timeline, zooms, outro);
-    entry[key] = path;
+    entry.set(key, path);
   }
   return path;
 }
