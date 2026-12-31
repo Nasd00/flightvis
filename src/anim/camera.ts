@@ -29,7 +29,7 @@ import {
 import { OUTRO_PILL_HEADROOM } from '../map/labelPlacement';
 import { cameraPathFor, outroEase, sampleCameraPath, type PathZooms } from './cameraPath';
 import { outroAnchor, placesOf, statsBandTop, tripStats } from './stats';
-import { flightT, LONG_LEG_KM, MEDIUM_LEG_KM, outroPullbackT, type FrameState, type Timeline } from './timeline';
+import { autoEase, flightT, LONG_LEG_KM, MEDIUM_LEG_KM, outroPullbackT, type FrameState, type Timeline } from './timeline';
 
 export type CameraMode = 'follow' | 'heading' | 'overview' | 'orbit';
 
@@ -217,11 +217,17 @@ const SHORT_HOME_SOFTNESS = 1;
 export const SHORT_BAND_FADE_OCTAVES = 0.5;
 
 /**
- * Fraction of a flight that holds before any zoom-*out* ramp toward the next
- * stop begins (FV-37): anticipation of a wider next leg, or the return from a
- * close-in, waits until the current leg is 60 % flown.
+ * Late anticipation (FV-52, owner request 2026-12-31): the part of a flight's
+ * zoom that anticipates the *next* leg — the arrival stop's boundary zoom
+ * minus this leg's own target — is held back until the vehicle has covered
+ * this fraction of the leg's **distance**, then blended in by smootherstep in
+ * distance over the remainder. So the main travel phase, where the camera pans
+ * fastest, carries only the leg's own framing; the next leg's zoom arrives in
+ * the final approach, where lateral motion has dropped and the camera path has
+ * converged on the destination's arrival anchor. Replaces FV-37's
+ * `ANTICIPATION_DEFER = 0.6` of flight *time*, which deferred only zoom-outs.
  */
-export const ANTICIPATION_DEFER = 0.6;
+export const ANTICIPATION_LATE_START = 0.65;
 
 /**
  * Fastest a close-in may make the camera zoom, levels per ms (1.5 levels per
@@ -245,7 +251,7 @@ export const ANTICIPATION_IN = 0.75;
 /**
  * Fraction of a short leg's flight over which it closes the remaining
  * `1 − ANTICIPATION_IN` of its zoom-in; it then holds its framing until
- * `ANTICIPATION_DEFER` (a plateau, not FV-32's sin⁴ peak at mid-flight).
+ * the late anticipation begins (a plateau, not FV-32's sin⁴ peak at mid-flight).
  */
 export const CLOSE_IN_RISE = 0.3;
 
@@ -487,44 +493,65 @@ export function boundaryZoom(
 
 /**
  * Flight zoom, both pacing modes: run from the departure stop's boundary zoom
- * to the arrival stop's, reaching for the leg's own target mid-flight — wider
- * for a leg that does not fit at home zoom, closer for a very short hop.
+ * to this leg's own target (`legZoomFor`), then — late — on to the arrival
+ * stop's boundary zoom.
  *
- * `t` is normalised *flight* time (any arrival hold excluded). The base ramp
- * is smootherstep and the excursion is weighted by sin⁴(πt), so zoom has zero
- * velocity and acceleration at both ends: C² at every join, no jerk spike.
- * The excursion only ever moves away from home and never past the ramp in
- * the other direction, so a leg that fits at home zoom between two home
- * stops is a flat line.
+ * Since FV-52 a flight's zoom is two parts:
  *
- * Since FV-37 the part of a ramp that zooms out *past the leg's own target*
- * (anticipating a wider next leg) holds until `ANTICIPATION_DEFER` of the
- * flight and runs over the remainder: the current leg keeps its framing
- * while it is being flown. Smootherstep's flat ends keep the join C².
+ * - **Own framing**, over the whole flight: from the departure boundary toward
+ *   the leg's own target, clamped between the two stops' zooms. A zoom-out is pulled to the target by mid-flight
+ *   with the sin⁴(πt) excursion, so a long leg is framed while it is flown;
+ *   leaving a close-in stop, or settling in from a wider stop, completes in
+ *   the first `CLOSE_IN_RETURN` of the flight, while the camera is still
+ *   slow; a close-in rises over `CLOSE_IN_RISE` and holds.
+ * - **Anticipation** of the next leg, `to − own`: weighted by
+ *   `lateBlend(progress)`, zero until `ANTICIPATION_LATE_START` of the leg's
+ *   distance, smootherstep in distance thereafter.
+ *
+ * Every weight is flat at both ends, so zoom has zero velocity and
+ * acceleration at each join: C², no jerk spike. Targets, boundary zooms and
+ * durations are unchanged; only when their influence applies moved.
  */
 function travelZoom(timeline: Timeline, legIndex: number, t: number, pitch: number): number {
   const from = boundaryZoom(timeline, legIndex, pitch);
   const to = boundaryZoom(timeline, legIndex + 1, pitch);
   const peak = legZoomFor(timeline, legIndex, pitch);
-  // The part of a zoom-out that goes wider than this leg's own framing is
-  // anticipation of the next leg: it waits for ANTICIPATION_DEFER. Returning
-  // from a close-in toward the leg's own framing runs over the whole flight.
-  const own = to < from ? clamp(peak, to, from) : to;
-  const late = smootherstep((t - ANTICIPATION_DEFER) / (1 - ANTICIPATION_DEFER));
-  // Returning from a close-in (own < from) completes in the first
-  // CLOSE_IN_RETURN of the flight, so the aircraft leaving a street-level
-  // stop does not outrun the frame.
-  const back = own < from && from > HOME_ZOOM ? smootherstep(t / CLOSE_IN_RETURN) : smootherstep(t);
+  const late = lateBlend(timeline, t);
+  // The leg's own framing, kept between the two stops so a leg that fits at
+  // either never zooms in and back out: the leg's target where it lies
+  // between them, else the nearer stop. What remains, `to − own`, is
+  // anticipation of the next leg.
+  const own = clamp(peak, Math.min(from, to), Math.max(from, to));
+  // Zooming out runs over the whole flight (and the sin⁴ reach below frames a
+  // long leg by mid-flight). Leaving a close-in stop, or settling in from a
+  // stop wider than this leg needs, completes early, while the camera is
+  // still slow, so it does not stack on the mid-flight pan.
+  const early = own > from || from > HOME_ZOOM;
+  const back = early ? smootherstep(t / CLOSE_IN_RETURN) : smootherstep(t);
   const ramp = from + (own - from) * back + (to - own) * late;
   if (peak > HOME_ZOOM) {
     // Close-in: rise to the leg's framing over CLOSE_IN_RISE, hold it, and let
-    // go with the deferred ramp. Flat at both ends, so still C².
+    // go with the late anticipation. Flat at both ends, so still C².
     const hold = smootherstep(t / CLOSE_IN_RISE) * (1 - late);
     return ramp + Math.max(0, peak - ramp) * hold;
   }
   const s = Math.sin(Math.PI * clamp(t, 0, 1));
   const reach = peak < HOME_ZOOM ? -Math.max(0, ramp - peak) : 0;
   return ramp + reach * s * s * s * s;
+}
+
+/**
+ * Weight of the next leg's zoom at normalised flight time `t` (FV-52): 0
+ * until the vehicle has flown `ANTICIPATION_LATE_START` of the leg's distance,
+ * then smootherstep in distance to 1 on landing. Distance is the vehicle's
+ * eased progress (`autoEase` in auto pacing, smoothstep in manual — the same
+ * curves `sampleFrame` places it with), so the blend tracks how close the
+ * vehicle is to the destination rather than the clock, and its slope is
+ * steepest only where the camera's lateral speed has already dropped.
+ */
+export function lateBlend(timeline: Timeline, t: number): number {
+  const progress = timeline.pacing === 'auto' ? autoEase(t) : smoothstep(t);
+  return smootherstep((progress - ANTICIPATION_LATE_START) / (1 - ANTICIPATION_LATE_START));
 }
 
 function zoomFor(timeline: Timeline, frame: FrameState, pitch: number): number {
