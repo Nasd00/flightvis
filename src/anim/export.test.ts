@@ -178,7 +178,7 @@ test('a stage too small to fit has no frame', () => {
 
 /* ---- FV-17: progress, ETA, cancel ---- */
 
-import { createProgressTracker, ETA_WARMUP_FRAMES, formatDuration } from './export';
+import { createProgressTracker, ETA_MIN_ELAPSED_MS, ETA_MIN_FRACTION, formatDuration } from './export';
 
 function clock(start = 1000) {
   let t = start;
@@ -195,42 +195,52 @@ test('progress tracker reports fraction and frame counts', () => {
   assert.equal(info.elapsedMs, 50);
 });
 
-test('no ETA until the warm-up frames are in', () => {
-  const c = clock();
-  const track = createProgressTracker(100, c.now);
-  for (let i = 1; i < ETA_WARMUP_FRAMES; i++) {
-    c.advance(100);
-    assert.equal(track(i).etaMs, null);
-  }
-  c.advance(100);
-  assert.equal(track(ETA_WARMUP_FRAMES).etaMs, (100 - ETA_WARMUP_FRAMES) * 100);
+test('ETA is gated on both progress and elapsed time', () => {
+  // Fast frames: 15% reached before 2 s has elapsed -> still no ETA.
+  let c = clock();
+  let track = createProgressTracker(1000, c.now);
+  for (let i = 1; i <= 150; i++) { c.advance(5); track(i); }
+  c.advance(5);
+  assert.equal(track(151).etaMs, null);
+  // Slow frames: 2 s elapsed but under 15% -> no ETA.
+  c = clock();
+  track = createProgressTracker(1000, c.now);
+  for (let i = 1; i <= 100; i++) { c.advance(30); track(i); }
+  assert.ok(100 * 30 >= ETA_MIN_ELAPSED_MS && 100 / 1000 < ETA_MIN_FRACTION);
+  assert.equal(track(100).etaMs, null);
+  // Both met -> ETA shown.
+  c = clock();
+  track = createProgressTracker(1000, c.now);
+  let info = track(0);
+  for (let i = 1; i <= 160; i++) { c.advance(20); info = track(i); }
+  assert.ok(info.etaMs !== null);
 });
 
-test('ETA is within 20% at 10% progress on a steady render', () => {
+test('ETA is within 20% once shown on a steady render', () => {
   const c = clock();
   const track = createProgressTracker(1000, c.now);
   let info = track(0);
-  for (let i = 1; i <= 100; i++) {
+  for (let i = 1; i <= 200; i++) {
     c.advance(120);
     info = track(i);
   }
-  const actual = 900 * 120;
+  const actual = 800 * 120;
   assert.ok(Math.abs(info.etaMs! - actual) / actual < 0.2);
 });
 
-test('ETA stays within 20% when frame cost varies (slow tile stretch)', () => {
+test('ETA stays within 20% when frame cost varies (slow tile stretch), once shown', () => {
   const c = clock();
   const total = 1000;
   const cost = (i: number) => (i % 50 < 5 ? 400 : 100 + (i % 7) * 10); // bursty
   const track = createProgressTracker(total, c.now);
   let info = track(0);
-  for (let i = 1; i <= 100; i++) {
+  for (let i = 1; i <= 200; i++) {
     const ms = cost(i - 1);
     c.advance(ms);
     info = track(i);
   }
   let rest = 0;
-  for (let i = 100; i < total; i++) rest += cost(i);
+  for (let i = 200; i < total; i++) rest += cost(i);
   assert.ok(Math.abs(info.etaMs! - rest) / rest < 0.2, `eta ${info.etaMs} vs ${rest}`);
 });
 

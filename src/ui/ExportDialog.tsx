@@ -133,7 +133,7 @@ export function ExportDialog() {
                       ? 'Finishing file'
                       : progress?.etaMs != null
                         ? `about ${formatDuration(progress.etaMs)}`
-                        : 'estimating'}
+                        : 'Estimating…'}
                   </dd>
                 </div>
               </dl>

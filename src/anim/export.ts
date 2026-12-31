@@ -286,6 +286,13 @@ export interface ProgressInfo {
 
 /** Frames needed before an ETA is shown; one slow first frame is not a rate. */
 export const ETA_WARMUP_FRAMES = 5;
+/**
+ * The ETA is withheld until the render has settled: the cold start (tiles
+ * loading, a zoomed-out opening) runs slower than the rest and gave +50% on the
+ * reference fixture. Both conditions must hold.
+ */
+export const ETA_MIN_FRACTION = 0.15;
+export const ETA_MIN_ELAPSED_MS = 2000;
 /** Smoothing floor: later frames each move the estimate by at most this much. */
 export const ETA_SMOOTHING = 0.08;
 
@@ -320,7 +327,13 @@ export function createProgressTracker(
       frameCount,
       fraction: frameCount > 0 ? framesDone / frameCount : 1,
       elapsedMs: t - start,
-      etaMs: avg !== null && framesDone >= Math.min(ETA_WARMUP_FRAMES, frameCount) ? remaining * avg : null,
+      etaMs:
+        avg !== null &&
+        framesDone >= Math.min(ETA_WARMUP_FRAMES, frameCount) &&
+        (framesDone >= frameCount ||
+          (framesDone / frameCount >= ETA_MIN_FRACTION && t - start >= ETA_MIN_ELAPSED_MS))
+          ? remaining * avg
+          : null,
       msPerFrame: avg,
     };
   };
