@@ -18,6 +18,7 @@ import { getCompositor } from '../anim/compositor';
 import { fitFrame } from '../anim/export';
 import { HUD_SAFE_AREA } from '../hud';
 import { Player } from '../anim/player';
+import type { Timeline } from '../anim/timeline';
 import { useMapInstance } from '../map/useMapInstance';
 import { clearFrame, writeFrame } from '../store/frame';
 import { useTimeline } from '../store/derived';
@@ -28,6 +29,29 @@ import { countRender } from './renderLog';
 
 /** Clear space between the editor frame and the stage edge, CSS px (`--sp-4`). */
 const FRAME_GUTTER = 16;
+
+/**
+ * Where a playhead on `from` sits on `to` after a pacing switch: the same leg
+ * (or the same stop's dwell) at the same fraction of it. Auto has no dwell at
+ * intermediate stops, so there the playhead lands on that leg's arrival.
+ * Null when the two timelines are not the same trip, so the caller resets.
+ */
+function remapPlayhead(from: Timeline, to: Timeline, ms: number): number | null {
+  if (from.pacing === to.pacing || from.legs.length !== to.legs.length) return null;
+  const a = from.segments;
+  let i = a.length - 1;
+  while (i > 0 && ms < a[i].startMs) i--;
+  const seg = a[i];
+  const frac = seg.durationMs > 0 ? Math.min(1, (ms - seg.startMs) / seg.durationMs) : 0;
+  const same = to.segments.find((t) =>
+    seg.kind === 'travel'
+      ? t.kind === 'travel' && t.legIndex === seg.legIndex
+      : t.kind === 'dwell' && t.stopIndex === seg.stopIndex,
+  );
+  if (same) return same.startMs + frac * same.durationMs;
+  const arrive = to.segments.find((t) => t.kind === 'travel' && t.legIndex === seg.stopIndex - 1);
+  return arrive ? arrive.startMs + arrive.durationMs : null;
+}
 
 interface Box {
   width: number;
@@ -95,6 +119,14 @@ export function MapStage() {
 
   useEffect(() => {
     setMapReady(ready);
+    // MapLibre opens its compact attribution on load, and at editor-frame
+    // sizes that pill covers a tenth of the map. Start it collapsed to the (i)
+    // button: the credit stays one click away, as the imagery licence needs.
+    if (ready) {
+      containerRef.current
+        ?.querySelector('.maplibregl-ctrl-attrib')
+        ?.classList.remove('maplibregl-compact-show');
+    }
   }, [ready, setMapReady]);
 
   useEffect(() => {
@@ -146,8 +178,12 @@ export function MapStage() {
 
   // Rebuild the route whenever the itinerary changes. While paused this also
   // re-renders the static preview so edits show up immediately.
+  const prevTimeline = useRef<Timeline | null>(null);
   useEffect(() => {
     if (!player) return;
+    const before = prevTimeline.current;
+    const beforeMs = player.currentMs;
+    prevTimeline.current = timeline;
     player.setTimeline(timeline);
     if (!timeline) {
       player.reset();
@@ -155,8 +191,15 @@ export function MapStage() {
       return;
     }
     if (!player.isPlaying) {
-      player.showFullRoute();
-      clearFrame();
+      // Switching pacing rebuilds the same segments with new lengths, so a
+      // paused playhead keeps its leg and its place within it.
+      const mapped = before && beforeMs > 0 ? remapPlayhead(before, timeline, beforeMs) : null;
+      if (mapped !== null) {
+        player.seek(mapped);
+      } else {
+        player.showFullRoute();
+        clearFrame();
+      }
     }
   }, [player, timeline]);
 

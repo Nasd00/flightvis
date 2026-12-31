@@ -142,8 +142,12 @@ export class Player {
       new LngLatBounds(points[0], points[0]),
     );
 
+    // A fraction of the frame, so the route clears the edge at 390 px as it
+    // does at 1080p (invariant 4). Capped so a large frame keeps its old 90 px.
+    const { clientWidth: w, clientHeight: h } = this.map.getContainer();
+    const pad = Math.max(16, Math.min(90, Math.round(Math.min(w, h) * 0.12)));
     const cam = this.map.cameraForBounds(bounds, {
-      padding: { top: 90, bottom: 90, left: 90, right: 90 },
+      padding: { top: pad, bottom: pad, left: pad, right: pad },
     });
     if (!cam || cam.center === undefined || cam.zoom === undefined) return null;
 

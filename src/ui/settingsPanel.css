@@ -97,6 +97,9 @@
 .fv-segmented label:hover span { color: var(--text); }
 .fv-segmented input:checked + span { background: var(--accent); color: var(--accent-ink); }
 .fv-segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Auto's length readout fills the same box as Manual's slider, so switching
+   pacing never moves the controls below it. */
+.fv-pacing .fv-field { min-height: 40px; align-content: start; }
 .fv-total {
   margin: 0;
   font-size: var(--fs-body);
@@ -104,5 +107,4 @@
   font-variant-numeric: tabular-nums;
 }
 .fv-total b { color: var(--text); }
-/* Output group (FV-15): the guide toggle sits on the select row baseline. */
-.fv-export-guide { align-self: end; padding-bottom: var(--sp-1h); }
+
