@@ -149,6 +149,20 @@ what the reference does:
 - **No rotation during a dwell, in any mode.**
 - `zoomForDistance(km) = clamp(log2(50000/km) − 1.4, 0.9, 11)` — unchanged.
 
+Values FV-05 had to pin down because this section left them open. Changing any
+of them is a spec change, not an implementation detail:
+
+| Value | Setting | Why |
+|---|---|---|
+| Heading-follow turn window | First **0.20** of the leg | "Roughly the first 20%", made exact |
+| Turn curve | Smoothstep, `3t²−2t³` | The curve `timeline.ts` already eases legs with, so the turn and the flight share one feel |
+| The leg's one bearing | Its **initial** great-circle bearing, `bearing(from, to)` | Same value `timeline.ts` holds as `heading` through a dwell, so camera and vehicle never disagree at a stop |
+| Dwell bearing | The inbound leg's bearing; `0` at the first stop | Nothing to arrive on before the first leg |
+| Orbit rotation | `360° × (flying time elapsed / total flying time)` | Rotation accrues only in flight, so orbit obeys the no-dwell-rotation rule |
+| Overview bearing | `0` | Was a 12°/trip drift, which rotated through dwells |
+
+Modes are `follow` (default, north-up), `heading`, `overview`, `orbit`.
+
 ### Framerates (FV-06)
 
 Preview 24 fps, export 60 fps, fully decoupled. Both sample the same pure
