@@ -338,3 +338,18 @@ test('rename is one undo step, trims, and ignores blank or unchanged names', () 
   assert.equal(useTripStore.getState().stops[0].name, 'A');
   assert.equal(useHistoryStore.getState().past?.length ?? 0, 0);
 });
+
+test('a pacing change is one undo step, and redo puts it back', () => {
+  reset();
+  usePlaybackStore.setState({ pacing: 'manual' });
+  usePlaybackStore.getState().setPacing('auto');
+  usePlaybackStore.getState().setPacing('auto');
+  assert.equal(useHistoryStore.getState().past.length, 1, 'setting the same mode records nothing');
+  assert.equal(usePlaybackStore.getState().pacing, 'auto');
+
+  useTripStore.getState().undo();
+  assert.equal(usePlaybackStore.getState().pacing, 'manual');
+  assert.equal(useHistoryStore.getState().past.length, 0);
+  useTripStore.getState().redo();
+  assert.equal(usePlaybackStore.getState().pacing, 'auto');
+});

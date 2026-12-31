@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { exportNoticeFor } from './export';
 import { clampDuration, usePlaybackStore } from './playback';
-import { emptyDoc } from '../persist/schema';
+import { emptyDoc, makeTripRecord } from '../persist/schema';
 import { parseSavedTrip, toSavedTrip } from './savedTrip';
 
 test('a missing or broken saved trip degrades to defaults', () => {
@@ -56,6 +56,7 @@ test('the saved document is a projection, not the whole editor state', () => {
     'basemapId',
     'cameraMode',
     'durationSec',
+    'pacing',
     'routeWidth',
     'showUpcomingRoute',
     'stops',
@@ -92,4 +93,21 @@ test('the look-ahead defaults off for new trips and for saves without the field'
   assert.equal(parseSavedTrip(JSON.stringify({ showUpcomingRoute: 'yes' })).showUpcomingRoute, undefined);
   assert.equal(parseSavedTrip(JSON.stringify({ showUpcomingRoute: true })).showUpcomingRoute, true);
 
+});
+
+test('pacing persists, and a save without it reads as absent (manual)', () => {
+  assert.equal(parseSavedTrip(JSON.stringify({ pacing: 'auto' })).pacing, 'auto');
+  assert.equal(parseSavedTrip(JSON.stringify({ pacing: 'turbo' })).pacing, undefined);
+  assert.equal(emptyDoc(parseSavedTrip(JSON.stringify({ stops: [] }))).pacing, undefined);
+  assert.equal(toSavedTrip({ stops: [], basemapId: 'x', durationSec: 30, cameraMode: 'follow' }).pacing, undefined);
+  assert.equal(
+    toSavedTrip({ stops: [], basemapId: 'x', durationSec: 30, cameraMode: 'follow', pacing: 'auto' }).pacing,
+    'auto',
+  );
+});
+
+test('a new trip opens in auto; a document that already has stops keeps its mode', () => {
+  assert.equal(makeTripRecord({}).doc.pacing, 'auto');
+  assert.equal(makeTripRecord({ stops: [] }).doc.pacing, undefined, 'old save stays manual');
+  assert.equal(makeTripRecord({ stops: [], pacing: 'manual' }).doc.pacing, 'manual');
 });

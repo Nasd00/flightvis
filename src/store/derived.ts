@@ -16,11 +16,13 @@
 import {
   buildTimeline,
   DEFAULT_TIMELINE,
+  sampleFrame,
   type FrameState,
+  type Pacing,
   type Timeline,
 } from '../anim/timeline';
 import { buildLegs, type Leg, type Stop } from '../trip';
-import { usePlaybackStore } from './playback';
+import { getPlayer, usePlaybackStore } from './playback';
 import { useTripStore } from './trip';
 
 let legsKey: Stop[] | null = null;
@@ -36,20 +38,52 @@ export function selectLegs(stops: Stop[]): Leg[] {
 
 let timelineStops: Stop[] | null = null;
 let timelineDuration = -1;
+let timelinePacing: Pacing | null = null;
 let timelineValue: Timeline | null = null;
 
-export function selectTimeline(stops: Stop[], durationSec: number): Timeline | null {
-  if (stops === timelineStops && durationSec === timelineDuration) return timelineValue;
+/** `durationSec` is ignored in auto pacing: the total is the sum of the flights. */
+export function selectTimeline(
+  stops: Stop[],
+  durationSec: number,
+  pacing: Pacing = 'manual',
+): Timeline | null {
+  if (stops === timelineStops && durationSec === timelineDuration && pacing === timelinePacing) {
+    return timelineValue;
+  }
   timelineStops = stops;
   timelineDuration = durationSec;
+  timelinePacing = pacing;
   timelineValue =
     stops.length === 0
       ? null
       : buildTimeline(stops, selectLegs(stops), {
           ...DEFAULT_TIMELINE,
           totalMs: durationSec * 1000,
+          pacing,
         });
   return timelineValue;
+}
+
+/**
+ * Where the same moment sits on a re-paced timeline.
+ *
+ * A flight maps to the same flight at the same fraction of its duration; a
+ * dwell maps to that stop's dwell, or, where auto pacing has none (every stop
+ * but the first and last), to the instant the flight out of that stop departs.
+ * Pure, so the rule is tested without a player.
+ */
+export function remapPlayhead(from: Timeline, timeMs: number, to: Timeline): number {
+  const frame = sampleFrame(from, timeMs);
+  if (!frame) return 0;
+  const { segment, segmentT } = frame;
+  if (segment.kind === 'travel') {
+    const target = to.segments.find((s) => s.kind === 'travel' && s.legIndex === segment.legIndex);
+    return target ? target.startMs + segmentT * target.durationMs : 0;
+  }
+  const dwell = to.segments.find((s) => s.kind === 'dwell' && s.stopIndex === segment.stopIndex);
+  if (dwell) return dwell.startMs + segmentT * dwell.durationMs;
+  const departs = to.segments.find((s) => s.kind === 'travel' && s.stopIndex === segment.stopIndex);
+  return departs ? departs.startMs : to.totalMs;
 }
 
 export function useLegs(): Leg[] {
@@ -59,12 +93,14 @@ export function useLegs(): Leg[] {
 export function useTimeline(): Timeline | null {
   const stops = useTripStore((s) => s.stops);
   const durationSec = usePlaybackStore((s) => s.durationSec);
-  return selectTimeline(stops, durationSec);
+  const pacing = usePlaybackStore((s) => s.pacing);
+  return selectTimeline(stops, durationSec, pacing);
 }
 
 /** The current timeline for callers outside React. */
 export function getTimeline(): Timeline | null {
-  return selectTimeline(useTripStore.getState().stops, usePlaybackStore.getState().durationSec);
+  const { durationSec, pacing } = usePlaybackStore.getState();
+  return selectTimeline(useTripStore.getState().stops, durationSec, pacing);
 }
 
 /** Whether there is anything to play: two stops, a timeline and a live map. */
@@ -89,3 +125,23 @@ export function nowPlayingLabel(
   const leg = legs[frame.segment.legIndex];
   return leg ? `${leg.from.name} \u2192 ${leg.to.name}` : '';
 }
+
+/**
+ * Switching pacing re-times every segment, so the playhead is carried to the
+ * same stop or leg rather than left at the same millisecond (which would land
+ * on a different flight). Registered here, not in the settings panel, so undo
+ * and redo of a pacing change carry the playhead too. It runs before any React
+ * subscriber, so the cached timeline is still the one the player is showing.
+ * Only a running animation is carried: a paused editor shows the full-route
+ * preview after any timeline change, as it always has.
+ */
+usePlaybackStore.subscribe((s, prev) => {
+  if (s.pacing === prev.pacing) return;
+  const player = getPlayer();
+  const before = timelineValue;
+  const after = getTimeline();
+  if (!player || !before || !after || !player.isPlaying) return;
+  const ms = remapPlayhead(before, player.currentMs, after);
+  player.setTimeline(after);
+  player.seek(ms);
+});
