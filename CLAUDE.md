@@ -183,6 +183,9 @@ checked at 390 px wide and in 9:16 export framing.
   keeps history linear. The two-pass model depends on it — pass 2 reviews a
   PR, so there has to be a PR. Anything touching another agent's lane goes
   through a PR; only work that unblocks everyone may go direct.
+- **No Claude attribution.** Commits and PRs are attributed to the owner only:
+  no `Co-Authored-By: Claude` trailer, no "Generated with Claude Code" footer.
+  Owner decision, 2026-12-31 (history was scrubbed). Check squash-merge text.
 - One git worktree per agent — `../fv-agent-a` and so on — so three checkouts
   coexist without stashing.
 - `feat/fv-07-route-weight` for pass 1, `polish/fv-07-…` for pass 2. One issue

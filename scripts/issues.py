@@ -681,7 +681,7 @@ account and no backend.
 """),
 
     issue("FV-25", "Intro sequence and country titles",
-          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31", "FV-32", "FV-35", "FV-36"], body="""
+          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31", "FV-32", "FV-35", "FV-36", "FV-40"], body="""
 **Objective** — The reference opens with a globe-to-first-stop descent and
 announces each new country. We have an unstyled zoom and no titles.
 
@@ -1144,6 +1144,208 @@ influences position and zoom.**
 - Preview and export agree by frame hash; scrub equals play.
 
 **Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/cameraPath.ts`, `src/anim/cameraPath.test.ts`
+"""),
+    issue("FV-37", "Adaptive zoom range and short-distance framing",
+          "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-36"], body="""
+**Objective** — Product-owner comparison against the reference, 2026-12-31.
+Biggest remaining gap: at 6–7 s the Pittsburgh → Carnegie Mellon hop is barely
+larger than the aircraft; mult.dev zooms in far enough to show streets. Refine
+the FV-32/36 camera — **no rewrite**; keep the decoupled spline centre,
+stateless damping, home zoom and FV-35 outro.
+
+**Changes**
+1. **Raise the zoom-in ceiling for short legs.** FV-32 capped zoom-in at 3
+   levels (× FV-36's 0.85 amplitude). Replace the cap with framing-driven zoom,
+   bounded only by the basemap's usable max zoom (verify the five basemaps by
+   content at that zoom — no blank/upsampled tiles).
+2. **Frame in screen space.** Choose zoom so the projected endpoint separation
+   is ~25–40 % of the frame's *short side* (holds at 16:9 and 9:16), using the
+   actual camera pitch, not great-circle km alone.
+3. **Defer anticipatory zoom-out** until the current leg is sufficiently
+   complete (e.g. ≥ 60–70 % progress), building on FV-36's soft cap.
+4. **Local clusters keep local zoom.** Consecutive legs within the same area
+   (all within a few × the short-leg span) stay at the local framing instead
+   of returning to home between them. This intentionally refines the earlier
+   "always return to medium" rule for clusters only.
+5. Smooth (C¹, preferably C²); no hard clamps; pure function of timeline time.
+
+**Acceptance criteria**
+- Side-by-side vs the reference at 6–7 s (Pittsburgh → CMU): streets visible,
+  leg spans 25–40 % of the short side.
+- Zoom-vs-time plot on the reference trip and a cluster trip, before/after.
+- Unit tests: screen-space span within band for short legs at 16:9 and 9:16;
+  cluster legs never return to home between themselves; zoom C¹ at joins.
+- Five basemaps checked at the new max zoom; preview = export by hash.
+
+**Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/cameraPath.ts`, `src/anim/cameraPath.test.ts`
+"""),
+
+    issue("FV-38", "Adaptive label scaling, typography and short names",
+          "M2 Visual parity", "A", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-34", "FV-12", "FV-29", "FV-30"], body="""
+**Objective** — Product-owner comparison, 2026-12-31: pills keep a near-constant
+screen size, so they dominate zoomed-out views (and compete with the outro
+stats). Scale them with zoom, within bounds.
+
+**Changes** (sizes are fractions of output height — hard invariant 4; the
+owner's 1080p pixel suggestions are converted)
+- Font size interpolates with zoom between **min 0.030 H** (≈ 32 px @1080) and
+  **max 0.041 H** (≈ 44 px @1080); padding and corner radius scale with it.
+- **Max pill width 28 % of frame width**; longer names ellipsize or switch to
+  the short name.
+- **Background opacity 0.60–0.75** (pick by contrast check on all five basemaps).
+- **Short names for distant views**: derive deterministically —
+  parenthesised code first (`LAX airport (LAX)` → `LAX`), else the part before
+  the first comma — and crossfade full ↔ short across a zoom band (no pop).
+  A user-editable short-name field is out of scope (trip model, lane C); note
+  it as a follow-up.
+- Interpolation smooth and a pure function of timeline position. Render each
+  size/name variant once (sprite cache), select/scale via `icon-size` /
+  opacity expressions — no per-frame re-rasterising.
+
+**Acceptance criteria**
+- Contact sheet: close, medium, globe views × five basemaps, 16:9 and 9:16.
+- Unit tests: size bounds, short-name derivation table, width cap.
+- No pill exceeds the width cap; 50-stop fixture within 10 % of main.
+- Preview = export by hash; scrub = play.
+
+**Touches** — `src/map/sprites/pill.ts`, `src/map/sprites/pill.test.ts`, `src/map/sprites/spriteSet.ts`, `src/map/layers/stops.ts`, `src/map/labelText.ts`, `src/map/labelText.test.ts`
+"""),
+
+    issue("FV-39", "Deterministic label placement: collision avoidance and hierarchy",
+          "M2 Visual parity", "A", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-38"], body="""
+**Objective** — Product-owner comparison, 2026-12-31: at 7 s, 16.4 s and 18 s
+labels overlap the aircraft or are clipped by the frame edge.
+
+**Key constraint.** Pills currently rely on MapLibre's own symbol collision
+(`icon-allow-overlap: false`). That placement depends on *previous frames*,
+which breaks hard invariant 1 — it is the most likely cause of the
+unreproducible manual-mode outro hash mismatch (see STATUS loose ends).
+Replace it with our own placement that is a **pure function of
+(timeline time, camera pose, frame size)**; set MapLibre to
+allow-overlap/ignore-placement for pills.
+
+**Changes**
+- Screen-space collision against other pills, the **vehicle's projected
+  position** (from `vehicle3d`'s pure position function), and HUD regions
+  (distance readout, outro stats band).
+- Candidate anchors around each stop (e.g. 8 positions); choose by cost.
+- **Priority:** current destination > departure > others; historical labels
+  progressively fade with recency.
+- **5 % safe margin** at every frame edge (16:9 and 9:16) — nothing clipped.
+- **No flicker without state:** evaluate placement on a coarse fixed time grid
+  (and at arrivals), then interpolate offsets/opacity smoothly between grid
+  points — hysteresis that is still a pure function of `t`.
+
+**Acceptance criteria**
+- Frames at the reference's 7 s, 16.4 s and 18 s: no overlap with the aircraft,
+  nothing clipped.
+- Unit tests: placement deterministic for a given `t`; safe margin respected;
+  priority order; no anchor switch without a smooth transition.
+- Scrub = play including manual-mode outro (re-run FV-34's scrub probe);
+  preview = export by hash; 50-stop fixture within 10 % of main.
+
+**Touches** — `src/map/layers/stops.ts`, `src/map/labelPlacement.ts`, `src/map/labelPlacement.test.ts`
+"""),
+
+    issue("FV-40", "Cinematic outro phases and statistics presentation",
+          "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-37", "FV-39"], body="""
+**Objective** — Product-owner comparison, 2026-12-31: FV-35's outro is
+structurally close, but at 21–23 s the Los Angeles label is cut off and
+oversized labels compete with the statistics.
+
+**Four phases** (SPEC tokens; `OUTRO_MS` becomes their sum, ≈ 4.5 s, in both
+pacing modes)
+| Phase | Duration | Behaviour |
+|---|---|---|
+| Final arrival | 0.5 s | destination settles |
+| Pull-back | 1.2–1.8 s | smoothly reveal the completed journey |
+| Stats reveal | 0.6–0.8 s | fade in and count up |
+| Final hold | 1.5–2.0 s | completed composition held still |
+
+**Changes**
+- Frame the completed route **above the stats band** (accounting for the
+  5 % safe margin and pill extents from FV-39), keeping FV-35's
+  most-visited bias and max zoom-out.
+- Shrink endpoint labels during the pull-back; fade intermediate labels.
+- All counters finish on the same frame.
+- **Tabular numerals**: draw digits in fixed-width cells so counting never
+  shifts horizontally (canvas has no reliable `font-variant-numeric`).
+- Subtle dark gradient behind the stats band for readability (fraction of
+  height; check all five basemaps).
+
+**Acceptance criteria**
+- Final frame beside the reference's at 16:9 and 9:16: no clipped labels,
+  labels don't compete with stats.
+- Unit tests: phase boundaries, counters synchronous, digit x-positions
+  constant while counting, camera velocity → 0 before the hold.
+- Exported MP4 last frame decoded; scrub = play (manual and auto);
+  preview = export by hash.
+
+**Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/cameraPath.ts`, `src/anim/timeline.ts`, `src/hud/elements/TripStats.ts`, `src/hud/elements/TripStats.test.ts`, `src/map/labelPlacement.ts`
+"""),
+
+    issue("FV-41", "Arrival and departure choreography",
+          "M2 Visual parity", "B", "P2", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-39", "FV-40", "FV-29", "FV-30", "FV-33"], body="""
+**Objective** — Product-owner comparison, 2026-12-31: mult.dev gives each
+destination a little more time to register; ours can feel rushed, especially
+on consecutive short flights. Keep camera motion continuous.
+
+**Constraint.** The owner's auto-pacing spec (FV-27) says *no artificial
+pauses* and confirmed a 20 ms hold. So "settling" here is perceptual —
+camera follow-through and label/pulse timing — not stopping the aircraft.
+Keep `T(d)` and `f(t)`. If a longer hold still looks better, expose it as
+`ARRIVAL_HOLD_MS` evidence (side-by-side 20 ms vs proposed) and **leave the
+decision to the owner** in the PR.
+
+**Changes**
+- Reveal the destination label slightly *before* arrival (e.g. last 10–15 %
+  of the leg).
+- Synchronise arrival pulse, distance readout and vehicle fade-out on one
+  shared arrival clock (`arrivalAgeMs`); record the offsets in SPEC.
+- Smooth vehicle heading across consecutive legs (blend during FV-34's
+  fade-in window, no snap).
+- Fade the previous distance readout before the next flight gains
+  significant speed (done by ~10–15 % of the next leg).
+
+**Acceptance criteria**
+- Frame strips around arrivals on a short→short→short sequence, before/after,
+  beside the reference.
+- Unit tests: reveal/fade windows, heading continuity, readout gone by the
+  stated fraction.
+- Scrub = play; preview = export by hash.
+
+**Touches** — `src/hud/elements/DistanceReadout.ts`, `src/hud/elements/DistanceReadout.test.ts`, `src/map/layers/vehicle3d.ts`, `src/map/layers/vehicle3d.test.ts`, `src/map/layers/arrivalRing.ts`, `src/map/layers/arrivalRing.test.ts`, `src/map/labelPlacement.ts`
+"""),
+
+    issue("FV-42", "Bidirectional route rendering: offset reciprocal and repeated arcs",
+          "M2 Visual parity", "A", "P2", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-41"], body="""
+**Objective** — Product-owner comparison, 2026-12-31: at 2.6–3.6 s our return
+flight from New York draws over the outbound blue route; mult.dev keeps both
+directions visible.
+
+**Changes**
+- Detect legs sharing an endpoint pair (A→B / B→A, and repeated A→B).
+- Offset each such arc laterally (rotate its plane about the A–B chord by a
+  small angle), **tapered to zero at the shared endpoints**; both colours kept.
+- Bound the total spread when several flights share a path (no fan-out).
+- The vehicle follows the offset arc exactly (shared position function).
+- Reduce the prominence of completed routes (opacity/width), current leg
+  strongest.
+- Offset is a function of the itinerary only — deterministic.
+
+**Acceptance criteria**
+- Frames at the reference's 2.6–3.6 s: both routes visible, distinct colours.
+- Unit tests: offset zero at endpoints, symmetric for A→B/B→A, bounded for
+  n repeats; vehicle on its own arc head.
+- Five basemaps; scrub = play; preview = export by hash.
+
+**Touches** — `src/map/layers/arc3d.ts`, `src/map/layers/arc3d.test.ts`, `src/map/layers/vehicle3d.ts`
 """),
 ]
 
