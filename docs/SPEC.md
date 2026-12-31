@@ -379,6 +379,22 @@ each flight its own duration and velocity profile and makes the total the sum.
 | Heading-follow turn window (auto) | First **0.50** of the flight | A fifth of a 1–3 s flight is a 200–600 ms swing of the whole frame |
 | Arrival effects | Keyed on `FrameState.arrivalAgeMs` (timeline ms since the last landing; `null` before the first) — never on dwell segments | With no dwell between flights, the arrival ring plays over the opening 520 ms of the next flight. FV-11's readout keys on the same field |
 
+### Output framing (FV-15)
+
+The editor's map viewport **is** the output frame: the stage's largest box of
+the preset's aspect, letterboxed on `--bg`. The camera composes for that box,
+and the export renders the same box at a higher pixel ratio, so composition is
+identical and only resolution changes.
+
+| Value | Setting | Why |
+|---|---|---|
+| Presets | 16:9, 9:16, 1:1, 4:5 × 720p / 1080p / 4K (short side 720 / 1080 / 2160) × 24 / 30 / 60 fps; default 16:9 1080p 60 fps | 1080p vertical is 1080×1920. Every combination is even and ≤ 4096 px, MapLibre's default `maxCanvasSize` |
+| Editor frame | Whole multiples of the aspect in lowest terms (`k·w × k·h` CSS px), `16 px` (`--sp-4`) gutter to the stage edge | MapLibre sizes its canvas `round(clientSize × pixelRatio)` from integer client sizes; a `k·w × k·h` box at pixel ratio `output.height / (k·h)` is exactly the output size, so the map is never resampled |
+| Export pixel ratio | `output.height / viewport CSS height`, cleared after the export | Raises resolution only; the camera, pills, route and vehicle are laid out in CSS px as fractions of the viewport, the HUD as fractions of the output, so all of them keep their proportion of output height |
+| Zoom normalisation | `zoom += log2(min(w, h) / 800)`, viewport in CSS px | MapLibre zoom is absolute; normalising to the short side makes composition independent of window size and keeps a leg the same fraction of the narrow side at every aspect. The overview is already fitted to the viewport and is not offset |
+| Pitch in tall frames | `pitch × (1 − 0.3·s)`, `s = clamp((1 − aspect) / (1 − 9/16), 0, 1)`: full pitch at 1:1 and wider, ×0.7 at 9:16 | The extra height of a tall frame sits above the vehicle, where a tilted camera looks down-range into space at globe zooms |
+| Safe-area guide | 1 px dashed `--line-soft` rectangle at the HUD corner inset (0.028 of frame height); on by default, toggle in Output | Editor-only DOM; never reaches the video (invariant 3) |
+
 ### Framerates (FV-06)
 
 Preview 24 fps, export 60 fps, fully decoupled. Both sample the same pure

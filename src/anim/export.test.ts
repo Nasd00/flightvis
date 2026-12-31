@@ -13,6 +13,11 @@ import { test } from 'node:test';
 
 import {
   APPROXIMATE_TIMING_WARNING,
+  ASPECTS,
+  exportPixelRatio,
+  fitFrame,
+  outputSizeFor,
+  RESOLUTIONS,
   frameCountFor,
   frameTimeMs,
   frameTimeSec,
@@ -112,4 +117,66 @@ test('codec candidates are WebM-native and VP9 is preferred', () => {
 test('the fallback warning names the problem plainly', () => {
   assert.match(APPROXIMATE_TIMING_WARNING, /approximate/i);
   assert.match(APPROXIMATE_TIMING_WARNING, /MediaRecorder/);
+});
+
+/* ---------------------------------------------------------------- *
+ * FV-15: presets.
+ * ---------------------------------------------------------------- */
+
+test('every preset has the exact, even dimensions it is named for', () => {
+  assert.deepEqual(outputSizeFor('16:9', '1080p'), { width: 1920, height: 1080 });
+  assert.deepEqual(outputSizeFor('9:16', '1080p'), { width: 1080, height: 1920 });
+  assert.deepEqual(outputSizeFor('1:1', '1080p'), { width: 1080, height: 1080 });
+  assert.deepEqual(outputSizeFor('4:5', '1080p'), { width: 1080, height: 1350 });
+  assert.deepEqual(outputSizeFor('16:9', '720p'), { width: 1280, height: 720 });
+  assert.deepEqual(outputSizeFor('9:16', '4k'), { width: 2160, height: 3840 });
+  for (const a of ASPECTS) {
+    for (const r of RESOLUTIONS) {
+      const { width, height } = outputSizeFor(a.id, r.id);
+      assert.equal(width % 2, 0, `${a.id} ${r.id} width`);
+      assert.equal(height % 2, 0, `${a.id} ${r.id} height`);
+      assert.equal(Math.min(width, height), r.shortSide);
+      assert.equal(width * a.h, height * a.w, `${a.id} ${r.id} aspect`);
+      // MapLibre's default maxCanvasSize; above it the map renders soft.
+      assert.ok(Math.max(width, height) <= 4096, `${a.id} ${r.id} fits the canvas limit`);
+    }
+  }
+});
+
+test('the editor frame is whole pixels of the exact aspect, inside the stage', () => {
+  const stages = [
+    [1544, 916],
+    [1280, 648],
+    [390, 380],
+    [2560, 1368],
+    [1001, 777],
+  ];
+  for (const a of ASPECTS) {
+    for (const [sw, sh] of stages) {
+      const out = outputSizeFor(a.id, '1080p');
+      const box = fitFrame(sw, sh, out, 16);
+      assert.ok(Number.isInteger(box.width) && Number.isInteger(box.height));
+      assert.ok(box.width <= sw - 32 && box.height <= sh - 32, `${a.id} in ${sw}x${sh}`);
+      assert.equal(box.width * out.height, box.height * out.width, `${a.id} aspect exact`);
+    }
+  }
+});
+
+test('rendering the frame at exportPixelRatio gives a canvas of exactly the output size', () => {
+  // MapLibre: canvas = round(clientSize × pixelRatio), from integer client sizes.
+  for (const a of ASPECTS) {
+    for (const r of RESOLUTIONS) {
+      const out = outputSizeFor(a.id, r.id);
+      for (const [sw, sh] of [[1544, 916], [900, 1700], [390, 380], [3000, 1800]]) {
+        const box = fitFrame(sw, sh, out, 16);
+        const pr = exportPixelRatio(box.height, out);
+        assert.equal(Math.round(box.width * pr), out.width, `${a.id} ${r.id} ${sw}x${sh} width`);
+        assert.equal(Math.round(box.height * pr), out.height, `${a.id} ${r.id} ${sw}x${sh} height`);
+      }
+    }
+  }
+});
+
+test('a stage too small to fit has no frame', () => {
+  assert.deepEqual(fitFrame(20, 20, { width: 1920, height: 1080 }, 16), { width: 0, height: 0 });
 });

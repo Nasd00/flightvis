@@ -104,3 +104,5 @@
   font-variant-numeric: tabular-nums;
 }
 .fv-total b { color: var(--text); }
+/* Output group (FV-15): the guide toggle sits on the select row baseline. */
+.fv-export-guide { align-self: end; padding-bottom: var(--sp-1h); }

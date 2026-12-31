@@ -20,6 +20,9 @@ import {
   DEFAULT_CAMERA,
   boundaryZoom,
   computeCamera,
+  framingFor,
+  REFERENCE_SHORT_SIDE,
+  TALL_FRAME_PITCH_SCALE,
   zoomForDistance,
   type CameraMode,
   type CameraOptions,
@@ -405,5 +408,73 @@ test('auto pacing: intro hands over to the first flight, and the last to the out
     const d = poseDelta(autoPose(tl, a, DEFAULT_CAMERA), autoPose(tl, b, DEFAULT_CAMERA));
     assert.ok(d.zoom < 0.02, `zoom moved ${d.zoom} in one frame`);
     assert.ok(d.pitch < 0.1, `pitch moved ${d.pitch} in one frame`);
+  }
+});
+
+/* ---------------------------------------------------------------- *
+ * FV-15: framing adapts to the output frame rather than cropping it.
+ * ---------------------------------------------------------------- */
+
+const LANDSCAPE = { width: 1422, height: 800 };
+const VERTICAL = { width: 450, height: 800 };
+const SQUARE = { width: 800, height: 800 };
+
+test('no viewport, or the reference viewport, leaves every pose unchanged', () => {
+  const tl = makeTimeline();
+  for (const mode of MODES) {
+    const plain = options(mode);
+    const ref = { ...plain, viewport: { width: REFERENCE_SHORT_SIDE * 2, height: REFERENCE_SHORT_SIDE } };
+    for (let ms = 0; ms <= tl.totalMs; ms += 250) {
+      assert.deepEqual(poseAt(tl, ms, ref), poseAt(tl, ms, plain), `${mode} at ${ms}ms`);
+    }
+  }
+});
+
+test('zoom is normalised to the short side, so frame size does not change composition', () => {
+  assert.equal(framingFor(LANDSCAPE).zoomOffset, 0);
+  assert.equal(framingFor(SQUARE).zoomOffset, 0);
+  // A preview half the size shows the same world: one zoom step out.
+  assert.equal(framingFor({ width: 711, height: 400 }).zoomOffset, -1);
+  // Vertical keeps a leg the same fraction of its narrow side.
+  assert.ok(Math.abs(framingFor(VERTICAL).zoomOffset - Math.log2(450 / 800)) < 1e-12);
+});
+
+test('switching aspect rebalances zoom and pitch, not just the crop', () => {
+  const tl = makeTimeline();
+  const leg = travels(tl)[1];
+  const wide = poseAt(tl, at(leg, 0.5), { ...DEFAULT_CAMERA, viewport: LANDSCAPE });
+  const tall = poseAt(tl, at(leg, 0.5), { ...DEFAULT_CAMERA, viewport: VERTICAL });
+  const square = poseAt(tl, at(leg, 0.5), { ...DEFAULT_CAMERA, viewport: SQUARE });
+
+  assert.deepEqual(tall.center, wide.center, 'the subject stays centred');
+  assert.ok(tall.zoom < wide.zoom - 0.5, 'a 9:16 frame pulls back to keep the route in its width');
+  assert.ok(Math.abs(tall.pitch - DEFAULT_CAMERA.pitch * TALL_FRAME_PITCH_SCALE) < 1e-9);
+  assert.equal(wide.pitch, DEFAULT_CAMERA.pitch);
+  assert.equal(square.pitch, DEFAULT_CAMERA.pitch, 'square and wider keep the full tilt');
+  assert.ok(framingFor({ width: 4, height: 5 }).pitchScale < 1);
+  assert.ok(framingFor({ width: 4, height: 5 }).pitchScale > TALL_FRAME_PITCH_SCALE);
+});
+
+test('the overview, already fitted to the viewport, is not offset twice', () => {
+  const tl = makeTimeline();
+  const opts = { ...options('overview'), viewport: VERTICAL };
+  const pose = poseAt(tl, at(travels(tl)[0], 0.5), opts);
+  assert.ok(Math.abs(pose.zoom - OVERVIEW.zoom) < 1e-12);
+  // ...and the outro lands on it exactly.
+  const end = poseAt(tl, tl.totalMs, { ...DEFAULT_CAMERA, viewport: VERTICAL });
+  assert.ok(Math.abs(end.zoom - OVERVIEW.zoom) < 1e-9);
+});
+
+test('framing stays continuous in both pacing modes', () => {
+  for (const pacing of ['manual', 'auto'] as const) {
+    const tl = buildTimeline(STOPS, buildLegs(STOPS), { ...OPTS, pacing });
+    const opts = { ...DEFAULT_CAMERA, viewport: VERTICAL };
+    let prev = poseAt(tl, 0, opts);
+    for (let ms = 5; ms <= tl.totalMs; ms += 5) {
+      const pose = poseAt(tl, ms, opts);
+      assert.ok(Math.abs(pose.zoom - prev.zoom) < 0.25, `${pacing}: zoom jump at ${ms}ms`);
+      assert.ok(Math.abs(pose.pitch - prev.pitch) < 1, `${pacing}: pitch jump at ${ms}ms`);
+      prev = pose;
+    }
   }
 });
