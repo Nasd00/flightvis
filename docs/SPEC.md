@@ -450,7 +450,7 @@ values below are in reference-frame zoom (800 px short side, before FV-15's
 |---|---|---|
 | Home zoom `Z_home` | **7.2** (`HOME_ZOOM`, `camera.ts`) | Reference State College ↔ UVA ↔ DC section: SIFT zoom track anchored on FV-31's ground-scale points runs 7.1–7.9. Low end, because the reference's steeper pitch shows more ground at the same scale, and the owner found the old 8.7–9.3 "a bit too close" |
 | Leg target `Z(d)` | `flightPeakZoom(d)` if that is `< Z_home` (zoom out); `Z_home` if the leg fits (`d ≲ 450 km`); `Z_home + min(3, log2(40 / d))` for `d < 40 km` | Continuous and non-increasing in `d`. Lateral pan for everything that fits |
-| Short-hop threshold | **`SHORT_HOP_KM = 40`**, max zoom-in **3** levels (reached at 5 km), 1 level per halving | At home zoom a 40 km leg is ~1/7 of the frame's short side; below that the ends merge. The reference flies its 5 km hop ~4.5 levels in; 3 keeps the return gentle |
+| Short-hop threshold | **Superseded by FV-37 (distance bands, below).** Was: **`SHORT_HOP_KM = 40`**, max zoom-in **3** levels (reached at 5 km), 1 level per halving | At home zoom a 40 km leg is ~1/7 of the frame's short side; below that the ends merge. The reference flies its 5 km hop ~4.5 levels in; 3 keeps the return gentle |
 | Stop zoom | `I`, `O` = targets of the inbound/outbound leg (a missing one takes the other's; a lone stop is `Z_home`). If `min(I, O) < Z_home`: `min(Z_home, max(I, O), (I + Z_home)/2, (O + Z_home)/2)`; else `max(Z_home, min(I, O), (I + Z_home)/2, (O + Z_home)/2)` | Anticipation: the leg before a long one opens up half-way; a long leg lands half-way home and the next leg finishes the return. Between two wide legs the stop stays at the less wide one, so a short hop between long flights never zooms in then out. Mirror image for very short hops. Medium both sides → `Z_home` |
 | Flight zoom | `ramp = Z₀ + (Z₁ − Z₀)·smootherstep(u)`; `zoom = ramp + reach·sin⁴(πu)`, `reach = −max(0, ramp − Z(d))` for a wide leg, `+max(0, Z(d) − ramp)` for a short hop, 0 otherwise; `u` = normalised flight time | Velocity and acceleration zero at both ends: C² at every join, no jerk spike at stops. A leg that fits between two home stops is a flat line |
 | Camera centre | Independent path (`cameraPath.ts`), not the aircraft | Owner: the camera was "excessively coupled to the aircraft's position" |
@@ -472,6 +472,26 @@ current flight keeps visual priority. Supersedes the FV-32 rows it names.
 | Zoom amplitude | **`ZOOM_AMPLITUDE = 0.85`**: `Z(d) = Z_home + 0.85 · (Z_FV-32(d) − Z_home)`, both directions | "Slightly reduce overall zoom amplitude". State College → LAX mid-flight 4.18 → 4.64; a 5 km hop peaks 2.55 above home instead of 3 |
 | Anticipation cap | Where a neighbour is wider than home: `C = max(I, O)` (the closer-framed leg), FV-32's stop zoom `raw`, then `stop = C − Δ · tanh((C − raw) / Δ)` with **`ANTICIPATION_MAX` Δ = 1.0** level | A soft saturating cap, never a hard clamp: slope 1 for small anticipations, asymptote Δ. The current leg is never framed more than 1 level wider than its own target. Between two wide legs `raw = C` and nothing changes |
 | Deferred zoom-out | Unchanged FV-32 flight curve (smootherstep ramp + `sin⁴` excursion to `Z(d)`) | Whatever the capped stop zoom left undone, the long leg reaches during its own flight, peaking at mid-flight with the aircraft |
+
+### Adaptive zoom (FV-37)
+
+Product-owner comparison against the reference, 2026-12-31: the 5 km
+Pittsburgh → CMU hop was barely larger than the aircraft. Legs are now framed
+by **distance band** (owner decision, 2026-12-31). This supersedes FV-32's
+`SHORT_HOP_KM` / 3-level cap and FV-36's amplitude on zoom-*in*; everything
+else in FV-32/36 is unchanged.
+
+| Quantity | Value (`camera.ts`) | Why |
+|---|---|---|
+| Bands | **short** `< MEDIUM_LEG_KM = 100` km · **medium** 100–`LONG_LEG_KM = 1000` km · **long** ≥ 1000 km (`legBand`) | Owner: "short hops under 100 km vs 100–1000 km vs 1000 km and above" |
+| Short band | Zoom at which the endpoints' projected separation is **`SHORT_LEG_SPAN = 0.32`** of the frame's short side, under the actual camera pitch (north-south component × `cos(pitch)`), at the leg's mid-latitude. Smooth-max'd with `Z_home` (width 1 level) — a short leg never frames wider than home | Middle of the issue's 25–40 % band. Short-side framing holds at 16:9 and 9:16 (FV-15 normalisation) |
+| Short → medium | Close-in fades to home over the last **`SHORT_BAND_FADE_OCTAVES = 0.5`** octave below 100 km (smootherstep in log-distance); exactly `Z_home` from 100 km | A 99 km and a 101 km leg frame alike (< 0.01 level) |
+| Medium band | `Z_home`, widened only as far as the leg needs: `Z_home + 0.85·min(0, flightPeakZoom(d) − Z_home)`; range `[legTargetZoom(1000) ≈ 6.2, 7.2]` | Regional; same as FV-32/36 |
+| Long band | Same fit curve (FV-36), `≤ 6.2` | Continuous at 1000 km by construction |
+| Ceiling | **`MAX_LEG_ZOOM = 12`** reference-frame zoom, approached by a C¹ smooth-min (width 1 level) | Topo (World_Shaded_Relief) has native 256 px tiles to level 13 = map zoom 12; dark/light reach 15, satellite/hybrid 18. Checked by content at map zoom 12.08 on all five |
+| Deferred anticipation | The part of a flight's zoom-out ramp that goes **wider than the leg's own target** waits for **`ANTICIPATION_DEFER = 0.6`** of the flight, then runs smootherstep over the rest. Returning toward the leg's own framing is not deferred | Current leg keeps its framing; still C² at the joins |
+| Rate budget | Close-in excess over home soft-capped (smooth-min, width 1) at `2 · MAX_ZOOM_RATE · flyingMs / 5.21`, **`MAX_ZOOM_RATE = 0.015`** levels/ms | 5.21 = peak slope of the deferred drop joined with the falling `sin⁴` excursion. A hop squeezed to ~370 ms by manual pacing next to a 3,600 km leg closes in less rather than snapping |
+| Clusters | No new rule: between two short legs the stop sits at `max(Z_home, min(I, O), …)` ≥ the less close-in neighbour, so a run of short legs never returns to home | Tested on a 4-leg Pittsburgh cluster |
 
 ### Closing screen (FV-35)
 

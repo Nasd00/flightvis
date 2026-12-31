@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import { computeCamera, DEFAULT_CAMERA, type CameraMode } from './camera';
 import {
   buildCameraPath,
+  cameraPathFor,
   frameSpanKm,
   LEAD_FRAME_FRACTION,
   PATH_STEP_MS,
@@ -187,4 +188,14 @@ test('a single-stop trip rests on the stop', () => {
   const tl = buildTimeline(one, buildLegs(one), { totalMs: 5_000, dwellMs: 900 });
   const { cam } = pose(tl, 400);
   assert.ok(Math.abs(cam.center[0] - 10) < 1e-9 && Math.abs(cam.center[1] - 20) < 1e-9);
+});
+
+test('FV-37: paths are cached per framing pitch, since the zooms they frame for depend on it', () => {
+  const tl = paced(REF, 'auto');
+  const zooms = (z: number) => ({ stop: () => z, leg: () => z });
+  const a = cameraPathFor(tl, zooms(7), null, 30);
+  assert.equal(cameraPathFor(tl, zooms(7), null, 30), a, 'same pitch: same path');
+  const b = cameraPathFor(tl, zooms(11), null, 21);
+  assert.notEqual(b, a, 'another pitch builds its own path');
+  assert.equal(cameraPathFor(tl, zooms(11), null, 21), b);
 });

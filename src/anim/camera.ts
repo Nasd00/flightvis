@@ -170,21 +170,76 @@ export function flightPeakZoom(km: number): number {
 export const HOME_ZOOM = 7.2;
 
 /**
- * Legs shorter than this zoom in above `HOME_ZOOM`; longer legs that still fit
- * hold it. `docs/SPEC.md` §4. At home zoom a 40 km leg is already only ~1/7 of
- * the frame's short side; below it the two ends start to merge.
+ * Leg distance bands (FV-37, owner decision 2026-12-31). Each band has its own
+ * framing behaviour, joined continuously at the thresholds:
+ *
+ * - **short** (`< MEDIUM_LEG_KM`): street-level close-in, framed in screen space
+ *   so the leg spans `SHORT_LEG_SPAN` of the frame's short side, between
+ *   `HOME_ZOOM` and `MAX_LEG_ZOOM`;
+ * - **medium** (`MEDIUM_LEG_KM`–`LONG_LEG_KM`): regional — `HOME_ZOOM`, widened
+ *   only as far as the leg needs to fit, never below `legTargetZoom(LONG_LEG_KM)`;
+ * - **long** (`≥ LONG_LEG_KM`): FV-36's fit-based zoom-out.
+ *
+ * The short band fades into home zoom over the last `SHORT_BAND_FADE_OCTAVES`
+ * below `MEDIUM_LEG_KM`, so a 99 km and a 101 km leg frame the same; medium and
+ * long share the fit curve, which is continuous at `LONG_LEG_KM` by
+ * construction. `docs/SPEC.md` §4 "Adaptive zoom (FV-37)".
  */
-export const SHORT_HOP_KM = 40;
+export const MEDIUM_LEG_KM = 100;
+export const LONG_LEG_KM = 1000;
 
-/** Zoom-in per halving of distance below `SHORT_HOP_KM`. */
-const SHORT_HOP_GAIN = 1;
+export type LegBand = 'short' | 'medium' | 'long';
+
+export function legBand(km: number): LegBand {
+  return km < MEDIUM_LEG_KM ? 'short' : km < LONG_LEG_KM ? 'medium' : 'long';
+}
 
 /**
- * Most a very short hop zooms in above `HOME_ZOOM`, reached at 5 km. The
- * reference flies its 5 km Pittsburgh → Carnegie Mellon hop ~4.5 levels in;
- * we stop at 3 so the return to home stays gentle.
+ * Projected endpoint separation a short leg is framed at, fraction of the
+ * frame's short side (FV-37). Middle of the 25–40 % band read off the
+ * reference's Pittsburgh → Carnegie Mellon hop.
  */
-export const SHORT_HOP_MAX_ZOOM_IN = 3;
+export const SHORT_LEG_SPAN = 0.32;
+
+/**
+ * Closest any leg frames, in reference-frame zoom: the basemaps' usable
+ * ceiling. Topo (Esri World_Shaded_Relief) has native 256 px tiles to level
+ * 13, i.e. map zoom 12; the other four go to 15 (dark, light) and 18
+ * (satellite, hybrid). Approached softly over `MAX_LEG_ZOOM_SOFTNESS`.
+ */
+export const MAX_LEG_ZOOM = 12;
+const MAX_LEG_ZOOM_SOFTNESS = 1;
+
+/** Width of the smooth max joining short-leg framing to `HOME_ZOOM`, levels. */
+const SHORT_HOME_SOFTNESS = 1;
+
+/** Octaves of distance below `MEDIUM_LEG_KM` over which close-in fades to home. */
+export const SHORT_BAND_FADE_OCTAVES = 0.5;
+
+/**
+ * Fraction of a flight that holds before any zoom-*out* ramp toward the next
+ * stop begins (FV-37): anticipation of a wider next leg, or the return from a
+ * close-in, waits until the current leg is 60 % flown.
+ */
+export const ANTICIPATION_DEFER = 0.6;
+
+/**
+ * Fastest a close-in may make the camera zoom, levels per ms (1.5 levels per
+ * 100 ms; main's manual-pacing 5 km hop already ran at 1.4).
+ * A short hop given very little flying time (manual pacing next to a long
+ * leg) closes in only as far as it can return from at this rate; the excess
+ * over home is soft-capped over `CLOSE_IN_BUDGET_SOFTNESS` levels.
+ */
+export const MAX_ZOOM_RATE = 0.015;
+const CLOSE_IN_BUDGET_SOFTNESS = 1;
+
+/**
+ * Peak slope, per unit drop and unit flight time, of
+ * `smootherstep((u − ANTICIPATION_DEFER) / (1 − ANTICIPATION_DEFER)) · (1 − sin⁴(πu))`:
+ * the deferred ramp joined with the falling excursion (numerically, 5.21 at
+ * `ANTICIPATION_DEFER = 0.6`). The sin⁴ excursion alone peaks at 4.08.
+ */
+const CLOSE_IN_DROP_SLOPE = 5.21;
 
 /**
  * Every deviation from `HOME_ZOOM` — zoom-out on long legs and zoom-in on
@@ -205,26 +260,102 @@ export const ZOOM_AMPLITUDE = 0.85;
  */
 export const ANTICIPATION_MAX = 1.0;
 
-/**
- * The zoom a leg of `km` asks for, in reference-frame zoom:
- *
- * - `HOME_ZOOM` if the leg fits at home zoom — a pure lateral pan;
- * - wider if it does not — toward `flightPeakZoom(km)`, the zoom that frames it;
- * - up to `SHORT_HOP_MAX_ZOOM_IN` above home for hops under `SHORT_HOP_KM`;
- *
- * with the deviation from home scaled by `ZOOM_AMPLITUDE`. Continuous and
- * non-increasing in distance.
- */
-export function legTargetZoom(km: number): number {
-  return HOME_ZOOM + ZOOM_AMPLITUDE * (rawLegZoom(km) - HOME_ZOOM);
+/** Where a leg sits and how it is seen, for screen-space framing (FV-37). */
+export interface LegGeometry {
+  /** Latitude of the leg's midpoint, degrees. */
+  lat: number;
+  /** The leg's course, degrees; 90 is east-west (no foreshortening). */
+  bearing: number;
+  /** Camera pitch the leg is framed under, degrees. */
+  pitch: number;
 }
 
-function rawLegZoom(km: number): number {
-  const fit = flightPeakZoom(km);
-  if (fit < HOME_ZOOM) return fit;
+/** Geometry assumed when only a distance is known: east-west on the equator. */
+const PLAIN_GEOMETRY: LegGeometry = { lat: 0, bearing: 90, pitch: DEFAULT_CAMERA.pitch };
+
+/** Smooth (C¹) max: exact when `a`, `b` differ by more than `k`. */
+function smoothMax(a: number, b: number, k: number): number {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.max(a, b) + (h * h * k) / 4;
+}
+
+/** Smooth (C¹) min: exact when `a`, `b` differ by more than `k`. */
+function smoothMin(a: number, b: number, k: number): number {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - (h * h * k) / 4;
+}
+
+/**
+ * Projected separation of a leg's endpoints, as a fraction of the reference
+ * frame's short side, at reference-frame zoom `zoom`. North-up: the east-west
+ * component is seen whole, the north-south one foreshortened by `cos(pitch)`.
+ */
+export function legScreenSpan(km: number, geometry: LegGeometry, zoom: number): number {
+  const b = (geometry.bearing * Math.PI) / 180;
+  const p = (geometry.pitch * Math.PI) / 180;
+  const projected = km * Math.hypot(Math.sin(b), Math.cos(b) * Math.cos(p));
+  const cosLat = Math.cos((clamp(geometry.lat, -85, 85) * Math.PI) / 180);
+  const kmPerFrame = (REFERENCE_SHORT_SIDE * 2 * Math.PI * EARTH_RADIUS_KM * cosLat) / (512 * 2 ** zoom);
+  return projected / kmPerFrame;
+}
+
+/** The zoom at which a leg spans exactly `SHORT_LEG_SPAN` of the short side. */
+function framingZoom(km: number, geometry: LegGeometry): number {
+  return Math.log2(SHORT_LEG_SPAN / Math.max(legScreenSpan(km, geometry, 0), 1e-12));
+}
+
+/**
+ * The zoom a leg of `km` asks for, in reference-frame zoom, by band
+ * (`legBand`):
+ *
+ * - medium and long: `HOME_ZOOM` if the leg fits — a pure lateral pan — else
+ *   toward `flightPeakZoom(km)`, the deviation scaled by `ZOOM_AMPLITUDE`;
+ * - short: framed in screen space at `SHORT_LEG_SPAN` of the short side under
+ *   the actual pitch (`geometry`), never wider than home, approaching
+ *   `MAX_LEG_ZOOM` softly, and faded into home just below `MEDIUM_LEG_KM`.
+ *
+ * Continuous and non-increasing in distance for a fixed geometry.
+ */
+export function legTargetZoom(km: number, geometry: LegGeometry = PLAIN_GEOMETRY): number {
+  const H = HOME_ZOOM;
+  const fit = H + ZOOM_AMPLITUDE * Math.min(0, flightPeakZoom(km) - H);
   const d = Math.max(km, 1e-3);
-  if (d >= SHORT_HOP_KM) return HOME_ZOOM;
-  return HOME_ZOOM + Math.min(SHORT_HOP_MAX_ZOOM_IN, SHORT_HOP_GAIN * Math.log2(SHORT_HOP_KM / d));
+  const fadeStart = Math.log2(MEDIUM_LEG_KM) - SHORT_BAND_FADE_OCTAVES;
+  const closeIn = 1 - smootherstep((Math.log2(d) - fadeStart) / SHORT_BAND_FADE_OCTAVES);
+  if (closeIn === 0) return fit;
+  const framed = smoothMin(
+    smoothMax(H, framingZoom(d, geometry), SHORT_HOME_SOFTNESS),
+    MAX_LEG_ZOOM,
+    MAX_LEG_ZOOM_SOFTNESS,
+  );
+  return fit + closeIn * (framed - H);
+}
+
+/** The leg's own geometry, for `legTargetZoom`. */
+export function legGeometry(timeline: Timeline, legIndex: number, pitch: number): LegGeometry {
+  const leg = timeline.legs[legIndex];
+  const mid = interpolate(leg.from.coord, leg.to.coord, 0.5);
+  return { lat: mid[1], bearing: bearing(leg.from.coord, leg.to.coord), pitch };
+}
+
+/**
+ * The target of leg `legIndex` in `timeline`, framed under `pitch`. Distance
+ * is the straight great-circle separation of the endpoints — what the screen
+ * shows — not a routed length. A close-in is limited by the leg's flying
+ * time so it never zooms faster than `MAX_ZOOM_RATE`.
+ */
+export function legZoomFor(timeline: Timeline, legIndex: number, pitch: number = PLAIN_GEOMETRY.pitch): number {
+  const leg = timeline.legs[legIndex];
+  const target = legTargetZoom(distanceKm(leg.from.coord, leg.to.coord), legGeometry(timeline, legIndex, pitch));
+  if (target <= HOME_ZOOM) return target;
+  const seg = timeline.segments.find((s) => s.kind === 'travel' && s.legIndex === legIndex);
+  if (!seg) return target;
+  const flyingMs = seg.durationMs - (seg.holdMs ?? 0);
+  // The steepest part of a close-in is the deferred drop toward half-way home
+  // (excess / 2) as the excursion falls away: peak slope
+  // CLOSE_IN_DROP_SLOPE · drop / flyingMs. Keep that under MAX_ZOOM_RATE.
+  const budget = (2 * MAX_ZOOM_RATE * flyingMs) / CLOSE_IN_DROP_SLOPE;
+  return HOME_ZOOM + smoothMin(target - HOME_ZOOM, budget, CLOSE_IN_BUDGET_SOFTNESS);
 }
 
 /**
@@ -317,13 +448,16 @@ function travelProgress(timeline: Timeline, frame: FrameState): number {
  *   when it lands; a run of hops stays in.
  * - Medium on both sides reduces to `H`: every medium stop rests at home zoom.
  */
-export function boundaryZoom(timeline: Timeline, stopIndex: number): number {
-  const target = (leg: Timeline['legs'][number] | undefined) =>
-    leg ? legTargetZoom(leg.distanceKm) : HOME_ZOOM;
-  const inbound = timeline.legs[stopIndex - 1];
-  const outbound = timeline.legs[stopIndex];
-  const I = target(inbound ?? outbound);
-  const O = target(outbound ?? inbound);
+export function boundaryZoom(
+  timeline: Timeline,
+  stopIndex: number,
+  pitch: number = PLAIN_GEOMETRY.pitch,
+): number {
+  const target = (i: number) => (timeline.legs[i] ? legZoomFor(timeline, i, pitch) : HOME_ZOOM);
+  const inbound = timeline.legs[stopIndex - 1] ? stopIndex - 1 : stopIndex;
+  const outbound = timeline.legs[stopIndex] ? stopIndex : stopIndex - 1;
+  const I = target(inbound);
+  const O = target(outbound);
   const H = HOME_ZOOM;
   if (Math.min(I, O) < H) {
     const raw = Math.min(H, Math.max(I, O), (I + H) / 2, (O + H) / 2);
@@ -344,22 +478,32 @@ export function boundaryZoom(timeline: Timeline, stopIndex: number): number {
  * The excursion only ever moves away from home and never past the ramp in
  * the other direction, so a leg that fits at home zoom between two home
  * stops is a flat line.
+ *
+ * Since FV-37 the part of a ramp that zooms out *past the leg's own target*
+ * (anticipating a wider next leg) holds until `ANTICIPATION_DEFER` of the
+ * flight and runs over the remainder: the current leg keeps its framing
+ * while it is being flown. Smootherstep's flat ends keep the join C².
  */
-function travelZoom(timeline: Timeline, legIndex: number, t: number): number {
-  const from = boundaryZoom(timeline, legIndex);
-  const to = boundaryZoom(timeline, legIndex + 1);
-  const peak = legTargetZoom(timeline.legs[legIndex].distanceKm);
-  const ramp = from + (to - from) * smootherstep(t);
+function travelZoom(timeline: Timeline, legIndex: number, t: number, pitch: number): number {
+  const from = boundaryZoom(timeline, legIndex, pitch);
+  const to = boundaryZoom(timeline, legIndex + 1, pitch);
+  const peak = legZoomFor(timeline, legIndex, pitch);
+  // The part of a zoom-out that goes wider than this leg's own framing is
+  // anticipation of the next leg: it waits for ANTICIPATION_DEFER. Returning
+  // from a close-in toward the leg's own framing runs over the whole flight.
+  const own = to < from ? clamp(peak, to, from) : to;
+  const late = smootherstep((t - ANTICIPATION_DEFER) / (1 - ANTICIPATION_DEFER));
+  const ramp = from + (own - from) * smootherstep(t) + (to - own) * late;
   const s = Math.sin(Math.PI * clamp(t, 0, 1));
   const reach =
     peak < HOME_ZOOM ? -Math.max(0, ramp - peak) : peak > HOME_ZOOM ? Math.max(0, peak - ramp) : 0;
   return ramp + reach * s * s * s * s;
 }
 
-function zoomFor(timeline: Timeline, frame: FrameState): number {
+function zoomFor(timeline: Timeline, frame: FrameState, pitch: number): number {
   return frame.segment.kind === 'travel'
-    ? travelZoom(timeline, frame.segment.legIndex, flightT(frame.segment, frame.segmentT))
-    : boundaryZoom(timeline, frame.segment.stopIndex);
+    ? travelZoom(timeline, frame.segment.legIndex, flightT(frame.segment, frame.segmentT), pitch)
+    : boundaryZoom(timeline, frame.segment.stopIndex, pitch);
 }
 
 /**
@@ -373,9 +517,9 @@ function introOutroT(t: number): number {
 }
 
 /** The zooms the camera path frames its lead room for. */
-const PATH_ZOOMS = (timeline: Timeline): PathZooms => ({
-  stop: (k) => boundaryZoom(timeline, k),
-  leg: (i) => legTargetZoom(timeline.legs[i].distanceKm),
+const PATH_ZOOMS = (timeline: Timeline, pitch: number): PathZooms => ({
+  stop: (k) => boundaryZoom(timeline, k, pitch),
+  leg: (i) => legZoomFor(timeline, i, pitch),
 });
 
 /**
@@ -383,10 +527,15 @@ const PATH_ZOOMS = (timeline: Timeline): PathZooms => ({
  * the aircraft. Precomputed once per timeline. With `outro`, the path's final
  * dwell glides to the closing anchor (FV-35).
  */
-export function cameraCenter(timeline: Timeline, frame: FrameState, outro = false): LngLat {
+export function cameraCenter(
+  timeline: Timeline,
+  frame: FrameState,
+  outro = false,
+  pitch: number = PLAIN_GEOMETRY.pitch,
+): LngLat {
   if (timeline.stops.length === 0) return frame.position;
   const anchor = outro ? closingAnchor(timeline) : null;
-  return sampleCameraPath(cameraPathFor(timeline, PATH_ZOOMS(timeline), anchor), frame.timeMs);
+  return sampleCameraPath(cameraPathFor(timeline, PATH_ZOOMS(timeline, pitch), anchor, pitch), frame.timeMs);
 }
 
 /* ------------------------------------------------------------------ *
@@ -530,7 +679,7 @@ export function closingAnchor(timeline: Timeline): LngLat | null {
   return anchor;
 }
 
-const outroCache = new WeakMap<Timeline, Map<number, OutroFrame | null>>();
+const outroCache = new WeakMap<Timeline, Map<string, OutroFrame | null>>();
 
 /**
  * The closing composition for `timeline` at `aspect` (width / height).
@@ -542,24 +691,29 @@ const outroCache = new WeakMap<Timeline, Map<number, OutroFrame | null>>();
  * by the zoom the last stop rests at, so the ending only ever pulls back.
  * Cached per timeline and aspect.
  */
-export function outroFrame(timeline: Timeline, aspect: number = REFERENCE_ASPECT): OutroFrame | null {
+export function outroFrame(
+  timeline: Timeline,
+  aspect: number = REFERENCE_ASPECT,
+  pitch: number = PLAIN_GEOMETRY.pitch,
+): OutroFrame | null {
   let byAspect = outroCache.get(timeline);
   if (!byAspect) {
     byAspect = new Map();
     outroCache.set(timeline, byAspect);
   }
-  const hit = byAspect.get(aspect);
+  const key = `${aspect}@${pitch}`;
+  const hit = byAspect.get(key);
   if (hit !== undefined) return hit;
 
   const anchor = closingAnchor(timeline);
   let frame: OutroFrame | null = null;
   if (anchor) {
     const win = outroWindow(timeline, aspect);
-    const start = boundaryZoom(timeline, timeline.stops.length - 1);
+    const start = boundaryZoom(timeline, timeline.stops.length - 1, pitch);
     const zoom = Math.min(start, Math.max(OUTRO_MAX_ZOOM_OUT, fitZoom(timeline, anchor, win)));
     frame = { anchor, zoom, lift: win.lift };
   }
-  byAspect.set(aspect, frame);
+  byAspect.set(key, frame);
   return frame;
 }
 
@@ -657,8 +811,8 @@ function referencePose(
 ): CameraPose {
   const closing = options.endingZoomOut && options.mode !== 'overview' && options.mode !== 'orbit';
   const base: CameraPose = {
-    center: cameraCenter(timeline, frame, closing),
-    zoom: zoomFor(timeline, frame),
+    center: cameraCenter(timeline, frame, closing, options.pitch),
+    zoom: zoomFor(timeline, frame, options.pitch),
     // North-up everywhere but `heading` mode; `orbit` adds its own turn below.
     bearing: options.mode === 'heading' ? headingBearing(timeline, frame) : 0,
     pitch: options.pitch,
@@ -701,7 +855,7 @@ function referencePose(
   // is exactly what FV-05 removes.
   const last = timeline.segments[timeline.segments.length - 1];
   if (closing && frame.segment === last && last.kind === 'dwell' && timeline.segments.length > 1) {
-    const end = outroFrame(timeline, aspectOf(options.viewport));
+    const end = outroFrame(timeline, aspectOf(options.viewport), options.pitch);
     if (end) {
       const t = outroEase(frame.segmentT);
       const zoom = base.zoom + (end.zoom - base.zoom) * t;
