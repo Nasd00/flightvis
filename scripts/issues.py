@@ -681,7 +681,7 @@ account and no backend.
 """),
 
     issue("FV-25", "Intro sequence and country titles",
-          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05"], body="""
+          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05", "FV-31"], body="""
 **Objective** — The reference opens with a globe-to-first-stop descent and
 announces each new country. We have an unstyled zoom and no titles.
 
@@ -843,6 +843,72 @@ was **not signed off**.
 - Preview and export agree by frame hash.
 
 **Touches** — `src/map/layers/arrivalRing.ts`, `src/map/layers/arrivalRing.test.ts`, `src/map/layers/stops.ts`, `src/map/sprites/pill.ts`
+"""),
+    issue("FV-30", "Arrival feel: stronger ring, flagless labels, eased appearance, larger text",
+          "M2 Visual parity", "A", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-29", "FV-11"], body="""
+**Objective** — Product-owner feedback on the merged state, 2026-12-30.
+
+**Changes**
+1. **Arrival ring thicker and brighter.** Today (FV-29) it is 2.5/1080 wide and
+   is nearly gone ~150 ms after arrival (SPEC §4 opacity curve: 13% at 150 ms).
+   Make it visibly thicker and brighter (a soft glow is fine) and retune the
+   curve so it reads as a glowing expanding circle. Validate on all five
+   basemaps with a contact sheet.
+2. **Remove the flags from place labels.** Name only. Drop the emoji/badge
+   flag path from the pill sprite and its tests; recompute pill padding.
+3. **Eased appearance for all location information.** On arrival, the place
+   label (and any other per-stop text) eases in like the distance readout
+   (FV-11): opacity plus a slight rise or scale, ~280 ms ease-out, keyed on
+   `arrivalAgeMs`. No location text may pop in on a single frame.
+4. **Brighter, larger text** for place labels and the distance readout.
+   Record the new sizes (fractions of output height) and colours in
+   `docs/SPEC.md`.
+
+**Invariants** — every effect a pure function of timeline position; sizes
+are fractions of output height; preview and export agree by frame hash.
+
+**Acceptance criteria**
+- Contact sheet, five basemaps, at arrival +80 ms / +250 ms / +500 ms.
+- Scrub backwards through an arrival: identical hashes.
+- Screenshots beside the reference at t≈20.2 s.
+
+**Touches** — `src/map/layers/arrivalRing.ts`, `src/map/layers/arrivalRing.test.ts`, `src/map/layers/stops.ts`, `src/map/sprites/pill.ts`, `src/map/sprites/pill.test.ts`, `src/hud/elements/DistanceReadout.ts`
+"""),
+
+    issue("FV-31", "Flight camera: distance-aware eased zoom, and a short arrival hold",
+          "M1 Motion feel", "B", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-27", "FV-15"], body="""
+**Objective** — Product-owner feedback, 2026-12-30: during a flight the camera
+zooms out too far, even on long legs, and the zoom should be eased and depend
+on how far the next location is.
+
+**Changes**
+1. **Zoom-out depends on leg distance, and is shallower.** Today a leg pulls
+   from `restZoom = cruise + 2.6` out to `cruise = log2(50000/km) − 1.4`. A
+   short hop should barely pull back; a long flight pulls back only enough to
+   keep both ends in a comfortable frame. Calibrate against the reference:
+   measure the reference's apparent zoom at mid-flight for a short leg (~160 km,
+   t≈20 s) and a long one, and fit the curve to that. Record it in
+   `docs/SPEC.md` §4.
+2. **Eased zoom.** The in-flight zoom profile is a smooth ease-out-then-in with
+   zero slope at both ends in **both** pacing modes (FV-27 did this for auto
+   only). Keep FV-27's shared boundary zoom so legs join without a jump, and
+   keep FV-15's aspect-aware framing.
+3. **Arrival hold in auto pacing.** After each arrival, hold
+   `arrivalHoldMs` before departing — the owner asked for **0.02 s**. Make it
+   a named SPEC token so it is one-line tunable; at 60 fps 20 ms is ~1 frame,
+   so confirm the value with the owner in the PR. The hold adds to the auto
+   total; manual mode is unchanged (it already dwells).
+
+**Acceptance criteria**
+- Unit tests: zoom continuous and C1 at every boundary in both modes; peak
+  zoom-out monotone in distance; a ~100 km hop pulls back < 1 zoom level.
+- Side-by-side with the reference at a short and a long leg (mid-flight).
+- Auto total = intro + Σ(T(dᵢ) + hold) + outro, within one frame (ffprobe).
+- Manual mode: same totals as before; only the zoom curve changes.
+
+**Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/timeline.ts`, `src/anim/timeline.test.ts`
 """),
 ]
 
