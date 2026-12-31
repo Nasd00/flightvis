@@ -41,7 +41,9 @@ export const DISTANCE_READOUT = {
 /** Fade in / out, `docs/SPEC.md` § 4. */
 export const DISTANCE_FADE_MS = 280;
 /** Longest the readout stays when no dwell bounds it (auto pacing). */
-export const AUTO_HOLD_MS = 1200;
+export const AUTO_HOLD_MS = 800;
+/** ...and never more than this share of the next flight, so it is gone well before mid-flight (FV-11 pass 2). */
+export const AUTO_HOLD_FRACTION = 0.4;
 
 function easeOutCubic(t: number): number {
   const r = 1 - Math.min(1, Math.max(0, t));
@@ -66,7 +68,7 @@ export function readoutWindowMs(state: HudFrameState, stopIndex: number): number
   const dwell = segments.find((s) => s.kind === 'dwell' && s.stopIndex === stopIndex);
   if (dwell) return dwell.durationMs;
   const next = segments.find((s) => s.kind === 'travel' && s.stopIndex === stopIndex);
-  return next ? Math.min(AUTO_HOLD_MS, next.durationMs) : 0;
+  return next ? Math.min(AUTO_HOLD_MS, next.durationMs * AUTO_HOLD_FRACTION) : 0;
 }
 
 /** What to show at this moment, or `null` for nothing. Exported for tests. */

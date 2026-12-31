@@ -44,9 +44,9 @@ export const LAYER_ARRIVAL_RING_CASING = 'fv-arrival-ring-casing';
 export const LAYER_ARRIVAL_GLOW = 'fv-arrival-ring-glow';
 
 /** How long one ring lives, in timeline milliseconds. `docs/SPEC.md` §4. */
-export const ARRIVAL_RING_MS = 520;
+export const ARRIVAL_RING_MS = 650;
 /** The ring grows from the marker's own size to this multiple of it. */
-export const ARRIVAL_RING_SCALE = 2.2;
+export const ARRIVAL_RING_SCALE = 3.6;
 /**
  * Where the ring starts: the outer edge of the arrived-at stop's dot. Fractions
  * of canvas height (`MARKER`, FV-29), so the ring stays in proportion with the
