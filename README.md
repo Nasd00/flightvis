@@ -104,11 +104,16 @@ segments, exact endpoints).
 - **Ground routes are great-circle arcs, not roads.** A "car" leg draws the
   direct line rather than following the road network. Adding real routing means
   wiring in a directions service (OSRM is the keyless option).
-- **No terrain.** MapTiler's terrain tiles need a key; the keyless Esri raster
-  sources are flat imagery.
+- **3D terrain is opt-in.** Set `VITE_TERRAIN=on` in `.env.local` for real
+  relief under the pitched camera. It needs **no key**: the elevation comes from
+  the keyless Terrarium tiles on AWS Open Data. With `VITE_MAPTILER_KEY` set as
+  well, MapTiler's `terrain-rgb-v2` DEM is used instead. It is off by default
+  because it costs roughly 40–55 % more GPU time per frame on the 50-stop
+  fixture, and arc ends — which meet the ground at sea level — dip under
+  high-altitude terrain at street-level zooms.
 - Photon is a shared public instance. It is rate-limited and occasionally slow.
 
 ## Attribution
 
 Imagery © Esri, Maxar, Earthstar Geographics. Place data © OpenStreetMap
-contributors. Attribution is shown on the map and must be kept.
+contributors. Terrain (when enabled) © Mapzen, AWS Open Data. Attribution is shown on the map and must be kept.
