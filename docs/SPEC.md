@@ -332,6 +332,7 @@ WebGL 1 fallback, chosen exactly as the flat route is.
 | Arrival ring | 650 ms | scale `cubic-bezier(.16,1,.3,1)`; opacity `1 - p^2` (FV-30) | Fires once on arrival; scale 1→3.6 (pass 2: it must read as an expanding circle, not a static ring); stays ~90% bright through the first 150 ms |
 | Distance readout | 280 ms in, hold through dwell, 280 ms out | ease-out / ease-in | Appears **on arrival** |
 | Country title | 400 in / 900 hold / 500 out | ease-out / ease-in | Hold scales with total duration |
+| Region highlight (FV-46) | 250 in / 500 hold / 500 out | ease-out / ease-in (`envelope`) | On entering a new country / state; see below |
 
 Durations are in timeline milliseconds, resolved against timeline position —
 **not** CSS transitions and not wall-clock. See invariant 1 in `CLAUDE.md`.
@@ -513,6 +514,26 @@ a stop while the trip's totals appear. Reference: the last 2.5 s of
 Known limits: a world trip clamps and drops its outliers out of frame; in 9:16
 a long place name's pill can cross the frame edge (pills are sized to height).
 `prefers-reduced-motion` does not yet reach the HUD (same gap as FV-29).
+
+### Region highlight (FV-46)
+
+When the vehicle enters a new country or state/province, that region's outline
+is drawn in the active leg's colour. Values: `REGION_HIGHLIGHT`
+(`src/map/regions.ts`) and `REGION_STROKE` (`src/map/layers/country.ts`).
+
+| Value | Setting | Why |
+|---|---|---|
+| Look | Outline only, leg colour (`legColor(legIndex)`), glow underneath; interior transparent | Product-owner request |
+| Stacking | Beneath every `fv-*` overlay (route, arcs, ring, pills, vehicle), above the basemap | Never competes with the route or labels |
+| Stroke | line **2/1080** of output height; glow **9/1080** wide, blur **6/1080**, at **45 %** of the line's opacity | Invariant 4 |
+| Timing | **250** ms in (ease-out), **500** hold, **500** out (ease-in), timeline ms, the shared `envelope` | |
+| Trigger | Precomputed once per timeline: sample each leg's `LegPath` every **10 km** (24–800 samples per leg), point-in-polygon per tier, entry refined by bisection, mapped back to timeline ms through `sampleFrame`'s easing | Pure; scrub = play |
+| Once per trip | Each region highlights at most once; the start region never | |
+| Brief stay | Ignored when shorter than **40 km** *and* **8 %** of the leg it starts on; a stay that reaches a stop always counts | Corner clips and border-hugging |
+| Water gaps | A trip that starts in no region (a riverside or coastal city Natural Earth cuts out) treats the first region within 40 km as the start's | Montréal, New York |
+| Tier | Reference-frame camera zoom (default choreography) at the crossing: **≥ 6.3** → state/province, below → country. A country entry at regional zoom shows only if no state entry coincides | ≈ a 1,000 km leg under the FV-32 camera; owner's 100 / 1,000 km bands. City tier (< 100 km) not delivered |
+| One at a time | Per tier: a crossing inside the previous highlight's fade-in + hold (**750** ms) is dropped, unless it is an arrival; a later one cuts the earlier's fade-out (fades compress, nothing pops) | No strobing on fast flights over small regions |
+| Data | Natural Earth admin-0 50m (**226 KB**, 75 KB gzip) and admin-1 10m (**1.07 MB**, 299 KB gzip), public domain, mapshaper-simplified (25 % / 2 %, keep-shapes), quantised 5·10⁴, TopoJSON in `public/boundaries/`; fetched on first install, never bundled; validated by content (Topology with ≥ 200 / ≥ 3,000 geometries) | An unknown path on a dev or static host returns the SPA page with HTTP 200 |
 
 ### Output framing (FV-15)
 

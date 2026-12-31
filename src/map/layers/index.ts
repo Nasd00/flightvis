@@ -46,7 +46,7 @@ import {
   supportsElevatedArcs,
   type ArcPayload,
 } from './arc3d';
-import { CountryLayer, type CountryPayload } from './country';
+import { CountryLayer, type CountryMark, type CountryPayload, type RegionClock } from './country';
 import { RouteLayer, type RoutePayload } from './route';
 import { StopLayer, type StopPayload } from './stops';
 import { VehicleLayer, type VehiclePayload } from './vehicle';
@@ -63,7 +63,7 @@ export {
   arrivalEase,
   ringAt,
 } from './arrivalRing';
-export type { CountryMark, CountryPayload } from './country';
+export type { CountryMark, CountryPayload, RegionClock } from './country';
 export type { RoutePayload } from './route';
 export type { StopPayload } from './stops';
 export type { VehiclePayload } from './vehicle';
@@ -86,6 +86,11 @@ export interface SceneState {
    * ring payload clears the ring rather than leaving a stale one on screen.
    */
   ring?: ArrivalRingPayload;
+  /**
+   * Timeline position for the region boundary highlights (FV-46). Omitted, as
+   * the ring is, by anything that is not a point on the timeline.
+   */
+  regions?: RegionClock;
 }
 
 const EMPTY_SCENE: SceneState = {
@@ -107,6 +112,8 @@ export class RouteLayers {
   private vehicle3d: MapLayer<Vehicle3DPayload> | null = null;
   private countries: MapLayer<CountryPayload>;
   private ring: MapLayer<ArrivalRingPayload>;
+  private marks: CountryMark[] = [];
+  private regions: RegionClock | null = null;
 
   constructor(map: MLMap, theme: RouteTheme) {
     this.manager = new LayerManager(theme);
@@ -160,6 +167,8 @@ export class RouteLayers {
         ),
       );
     }
+    this.regions = scene.regions ?? null;
+    this.manager.update(this.countries, { marks: this.marks, regions: this.regions });
     this.manager.update(this.ring, scene.ring ?? NO_ARRIVAL_RING);
     // The pill fade keys on the same arrival age as the ring. Copied here so
     // the player stays untouched; the layer compares the opacity it would draw,
@@ -185,8 +194,9 @@ export class RouteLayers {
   }
 
   /** Map-anchored country annotation. Nothing calls this yet — see country.ts. */
-  setCountries(payload: CountryPayload): void {
-    this.manager.update(this.countries, payload);
+  setCountries(payload: Pick<CountryPayload, 'marks'>): void {
+    this.marks = payload.marks;
+    this.manager.update(this.countries, { marks: this.marks, regions: this.regions });
   }
 
   /** Blank every overlay, for when there is no trip to draw. */
