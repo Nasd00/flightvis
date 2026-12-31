@@ -300,3 +300,41 @@ test('undo stays responsive at fifty stops', () => {
   assert.ok(elapsed < 500, `400 edits and ${depth} undos took ${Math.round(elapsed)}ms`);
   reset();
 });
+
+function seed(ids: string[]) {
+  useTripStore.getState().resetStops(ids.map((id) => stop(id)));
+  useHistoryStore.setState({ ...EMPTY_HISTORY });
+}
+const order = () => useTripStore.getState().stops.map((s) => s.id).join('');
+
+test('a drag reorder is one undoable step, and redo reapplies it', () => {
+  seed(['a', 'b', 'c', 'd', 'e']);
+  useTripStore.getState().moveStopTo(0, 3);
+  assert.equal(order(), 'bcdae');
+  useTripStore.getState().undo();
+  assert.equal(order(), 'abcde');
+  useTripStore.getState().redo();
+  assert.equal(order(), 'bcdae');
+});
+
+test('reorder keeps each stop with its own fields', () => {
+  seed(['a', 'b', 'c']);
+  useTripStore.getState().updateStop(1, { mode: 'train', date: '2024-05-01' });
+  useTripStore.getState().moveStopTo(1, 0);
+  const moved = useTripStore.getState().stops[0];
+  assert.equal(moved.id, 'b');
+  assert.equal(moved.mode, 'train');
+  assert.equal(moved.date, '2024-05-01');
+});
+
+test('rename is one undo step, trims, and ignores blank or unchanged names', () => {
+  seed(['a', 'b']);
+  const { renameStop, undo } = useTripStore.getState();
+  renameStop(0, '  Home base ');
+  assert.equal(useTripStore.getState().stops[0].name, 'Home base');
+  renameStop(0, '   ');
+  renameStop(0, 'Home base');
+  undo();
+  assert.equal(useTripStore.getState().stops[0].name, 'A');
+  assert.equal(useHistoryStore.getState().past?.length ?? 0, 0);
+});
