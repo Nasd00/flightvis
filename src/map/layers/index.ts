@@ -20,7 +20,7 @@
  *   fv-arrival-ring   the ring radiating from the stop just landed on
  *   fv-stop-dot       visited places
  *   fv-stop-label     their names
- * plus the vehicle, which is a DOM marker above the canvas until FV-04.
+ *   fv-vehicle        the travelling sprite, on top of everything
  *
  * The ring sits directly under the dot so it radiates out from behind the
  * marker rather than crossing it.

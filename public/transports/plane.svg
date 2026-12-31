@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- FlightVis original artwork. Top-down airliner, nose pointing north. -->
+  <defs>
+    <linearGradient id="body" x1="0" x2="1" y1="0" y2="0">
+      <stop offset="0" stop-color="#9aa3b0"/>
+      <stop offset="0.35" stop-color="#ffffff"/>
+      <stop offset="0.6" stop-color="#f1f4f8"/>
+      <stop offset="1" stop-color="#7d8794"/>
+    </linearGradient>
+    <linearGradient id="wingL" x1="1" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#f7f9fc"/>
+      <stop offset="1" stop-color="#b9c1cc"/>
+    </linearGradient>
+    <linearGradient id="wingR" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#e9edf2"/>
+      <stop offset="1" stop-color="#98a2af"/>
+    </linearGradient>
+    <linearGradient id="engine" x1="0" x2="1">
+      <stop offset="0" stop-color="#8b95a3"/>
+      <stop offset="0.45" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#7b8592"/>
+    </linearGradient>
+    <linearGradient id="fin" x1="0" x2="1">
+      <stop offset="0" stop-color="#2f6fd6"/>
+      <stop offset="1" stop-color="#7fb2ff"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="2.2"/>
+    </filter>
+  </defs>
+  <g transform="translate(5 7)" opacity="0.35" filter="url(#shadow)" fill="#000">
+    <path d="M64 6c4 0 6 6 6 14v24l50 28v9l-50-14v26l14 10v7l-20-5-20 5v-7l14-10V67L8 81v-9l50-28V20c0-8 2-14 6-14z"/>
+  </g>
+  <path d="M61 46 8 72v9l53-15z" fill="url(#wingL)" stroke="#6e7885" stroke-width="0.6"/>
+  <path d="M67 46l53 26v9L67 66z" fill="url(#wingR)" stroke="#6e7885" stroke-width="0.6"/>
+  <rect x="35" y="56" width="8" height="15" rx="4" fill="url(#engine)" stroke="#5f6976" stroke-width="0.5"/>
+  <rect x="85" y="56" width="8" height="15" rx="4" fill="url(#engine)" stroke="#5f6976" stroke-width="0.5"/>
+  <ellipse cx="39" cy="57.5" rx="3" ry="1.4" fill="#3a414b"/>
+  <ellipse cx="89" cy="57.5" rx="3" ry="1.4" fill="#3a414b"/>
+  <path d="M61 98 45 109v6l17-4z" fill="url(#wingL)" stroke="#6e7885" stroke-width="0.6"/>
+  <path d="M67 98l16 11v6l-17-4z" fill="url(#wingR)" stroke="#6e7885" stroke-width="0.6"/>
+  <path d="M64 6c4 0 6 6 6 14v86c0 6-3 10-6 12-3-2-6-6-6-12V20c0-8 2-14 6-14z" fill="url(#body)" stroke="#6e7885" stroke-width="0.6"/>
+  <path d="M64 92c1.6 0 2.4 2 2.4 5v20c-1 .9-1.6 1.2-2.4 1.6-.8-.4-1.4-.7-2.4-1.6V97c0-3 .8-5 2.4-5z" fill="url(#fin)"/>
+  <path d="M60.6 15.5c1-3 2-4.2 3.4-4.2s2.4 1.2 3.4 4.2c-2.2-.8-4.6-.8-6.8 0z" fill="#26303c"/>
+  <path d="M64 6c1.5 0 2.7.9 3.6 2.4-2.3-.6-4.9-.6-7.2 0C61.3 6.9 62.5 6 64 6z" fill="#4a86e8"/>
+</svg>
