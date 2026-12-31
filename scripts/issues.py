@@ -372,7 +372,7 @@ Required because DOM cannot be captured into the video (see FV-04).
 """),
 
     issue("FV-11", "Distance-travelled readout on arrival",
-          "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-10"], body="""
+          "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-10", "FV-27"], body="""
 **Objective** — Show the distance covered, as the reference does.
 
 **What the product owner asked for** — "after reaching each location a white
