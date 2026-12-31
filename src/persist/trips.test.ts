@@ -110,6 +110,8 @@ test('migration never moves or deletes the old key', () => {
     routeWidth: 8,
     // Likewise before FV-09: a legacy save opens with the look-ahead off.
     showUpcomingRoute: false,
+    // And before FV-28: it stays manual, so the trip keeps its fixed length.
+    pacing: 'manual',
   });
 });
 

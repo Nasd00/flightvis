@@ -10,17 +10,28 @@
 import './settingsPanel.css';
 import '../store/prefs';
 import { CAMERA_MODES, type CameraMode } from '../anim/camera';
+import type { Pacing } from '../anim/timeline';
 import { isExportSupported } from '../anim/export';
 import { MAX_PREVIEW_FPS, MIN_PREVIEW_FPS } from '../anim/player';
 import { ROUTE_WIDTH } from '../map/palette';
 import { BASEMAPS, hasMapTiler } from '../map/basemaps';
 import { totalDistanceKm } from '../trip';
-import { useCanAnimate, useLegs } from '../store/derived';
+import { useCanAnimate, useLegs, useTimeline } from '../store/derived';
 import { EXPORT_FPS_OPTIONS, cancelExport, runExport, selectExporting, useExportStore } from '../store/export';
 import { MAX_DURATION_SEC, MIN_DURATION_SEC, usePlaybackStore } from '../store/playback';
 import { selectShowUpcomingRoute, useStyleStore } from '../store/style';
 import { useTripStore } from '../store/trip';
 import { countRender } from './renderLog';
+
+const PACING_OPTIONS: { id: Pacing; label: string; hint: string }[] = [
+  { id: 'auto', label: 'Auto', hint: 'Each flight sets its own length; the total is their sum' },
+  { id: 'manual', label: 'Manual', hint: 'Fit the whole trip into a fixed length' },
+];
+
+function formatClock(ms: number): string {
+  const total = Math.round(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
 
 export function SettingsPanel() {
   countRender('SettingsPanel');
@@ -41,6 +52,9 @@ export function SettingsPanel() {
 
   const durationSec = usePlaybackStore((s) => s.durationSec);
   const setDurationSec = usePlaybackStore((s) => s.setDurationSec);
+  const pacing = usePlaybackStore((s) => s.pacing);
+  const setPacing = usePlaybackStore((s) => s.setPacing);
+  const timeline = useTimeline();
 
   const stopCount = useTripStore((s) => s.stops.length);
   const sortByDate = useTripStore((s) => s.sortByDate);
@@ -81,22 +95,48 @@ export function SettingsPanel() {
         </label>
       </div>
 
-      {/* Pacing slot: FV-28 swaps this for an Auto/Manual control that owns the length slider. */}
-      <div className="fv-pacing">
-      <label className="fv-field">
-        <span>
-          Length <b>{durationSec}s</b>
-        </span>
-        <input
-          type="range"
-          min={MIN_DURATION_SEC}
-          max={MAX_DURATION_SEC}
-          step={1}
-          value={durationSec}
-          onChange={(e) => setDurationSec(Number(e.target.value))}
-        />
-      </label>
-      </div>
+      <fieldset className="fv-pacing">
+        <legend>Pacing</legend>
+        <div className="fv-segmented">
+          {PACING_OPTIONS.map((o) => (
+            <label key={o.id} title={o.hint}>
+              <input
+                type="radio"
+                name="pacing"
+                value={o.id}
+                checked={pacing === o.id}
+                onChange={() => setPacing(o.id)}
+              />
+              <span>{o.label}</span>
+            </label>
+          ))}
+        </div>
+        {pacing === 'manual' ? (
+          <label className="fv-field">
+            <span>
+              Length <b>{durationSec}s</b>
+            </span>
+            <input
+              type="range"
+              min={MIN_DURATION_SEC}
+              max={MAX_DURATION_SEC}
+              step={1}
+              value={durationSec}
+              onChange={(e) => setDurationSec(Number(e.target.value))}
+            />
+          </label>
+        ) : (
+          <p className="fv-total">
+            {stopCount >= 2 && timeline ? (
+              <>
+                Total <b>{formatClock(timeline.totalMs)}</b> · auto
+              </>
+            ) : (
+              'Add two stops to see the total'
+            )}
+          </p>
+        )}
+      </fieldset>
 
       <details className="fv-more">
         <summary>More settings</summary>

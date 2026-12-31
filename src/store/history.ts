@@ -1,7 +1,8 @@
 /**
  * The undo stack: commands over the itinerary, and nothing else.
  *
- * **What is undoable is the trip document — the stop list.** Playback position,
+ * **What is undoable is the trip document — the stop list, plus the pacing
+ * mode (FV-28), which changes how long the video is.** Playback position,
  * play/pause, speed, the basemap and the camera mode are deliberately outside
  * it. Undoing is an edit to what the video shows, not a rewind of the video:
  * pressing ⌘Z while the animation is playing must not move the playhead, and a
@@ -56,7 +57,9 @@ export type StopCommand =
   /** Fields of one stop changed: rename, date, transport mode. */
   | { kind: 'patch'; index: number; before: StopPatch; after: StopPatch }
   /** A wholesale reordering or replacement: sort by date, import, trip switch. */
-  | { kind: 'replace'; before: Stop[]; after: Stop[] };
+  | { kind: 'replace'; before: Stop[]; after: Stop[] }
+  /** Auto/Manual pacing switched (FV-28). Touches no stops. */
+  | { kind: 'pacing'; before: 'auto' | 'manual'; after: 'auto' | 'manual' };
 
 export interface HistoryState {
   past: StopCommand[];
@@ -136,6 +139,8 @@ export function applyCommand(stops: Stop[], command: StopCommand): Stop[] {
     }
     case 'replace':
       return command.after;
+    case 'pacing':
+      return stops;
   }
 }
 
@@ -151,6 +156,8 @@ export function invertCommand(command: StopCommand): StopCommand {
       return { kind: 'patch', index: command.index, before: command.after, after: command.before };
     case 'replace':
       return { kind: 'replace', before: command.after, after: command.before };
+    case 'pacing':
+      return { kind: 'pacing', before: command.after, after: command.before };
   }
 }
 
@@ -177,6 +184,8 @@ export function commandLabel(command: StopCommand): string {
     }
     case 'replace':
       return 'reorder';
+    case 'pacing':
+      return 'pacing change';
   }
 }
 
@@ -279,6 +288,11 @@ function isCommand(value: unknown): value is StopCommand {
       );
     case 'replace':
       return Array.isArray(c.before) && Array.isArray(c.after);
+    case 'pacing':
+      return (
+        (c.before === 'auto' || c.before === 'manual') &&
+        (c.after === 'auto' || c.after === 'manual')
+      );
     default:
       return false;
   }

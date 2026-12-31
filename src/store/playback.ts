@@ -13,9 +13,11 @@
 
 import type { Map as MLMap } from 'maplibre-gl';
 import { create } from 'zustand';
+import type { Pacing } from '../anim/timeline';
 import { clampPreviewFps, PREVIEW_FPS, type Player } from '../anim/player';
 import type { LngLat } from '../geo/greatCircle';
 import { clearFrame, flushFrame } from './frame';
+import { useHistoryStore } from './history';
 import { loadSavedTrip } from './savedTrip';
 
 export const MIN_DURATION_SEC = 8;
@@ -26,12 +28,19 @@ export interface PlaybackState {
   playing: boolean;
   speed: number;
   durationSec: number;
+  /**
+   * `auto`: each flight sets its own duration and the total is their sum.
+   * `manual`: the Length slider sets a fixed total. Part of the trip document.
+   */
+  pacing: Pacing;
   /** Preview sampling rate. Independent of the export rate. */
   previewFps: number;
   mapReady: boolean;
   setPlaying: (playing: boolean) => void;
   setSpeed: (speed: number) => void;
   setDurationSec: (seconds: number) => void;
+  /** One undo step; see `history.ts`. */
+  setPacing: (pacing: Pacing) => void;
   setPreviewFps: (fps: number) => void;
   setMapReady: (ready: boolean) => void;
 }
@@ -43,16 +52,30 @@ export function clampDuration(seconds: number): number {
   return Math.min(Math.max(Math.round(seconds), MIN_DURATION_SEC), MAX_DURATION_SEC);
 }
 
-export const usePlaybackStore = create<PlaybackState>()((set) => ({
+/** A saved trip with no pacing field predates FV-28 and stays manual; only a
+ *  browser with no saved trip at all starts in auto. */
+function initialPacing(): Pacing {
+  const saved = loadSavedTrip();
+  return saved.pacing ?? (saved.stops === undefined ? 'auto' : 'manual');
+}
+
+export const usePlaybackStore = create<PlaybackState>()((set, get) => ({
   playing: false,
   speed: 1,
   durationSec: clampDuration(loadSavedTrip().durationSec ?? 30),
   previewFps: PREVIEW_FPS,
   mapReady: false,
+  pacing: initialPacing(),
 
   setPlaying: (playing) => set({ playing }),
   setSpeed: (speed) => set({ speed }),
   setDurationSec: (seconds) => set({ durationSec: clampDuration(seconds) }),
+  setPacing: (pacing) => {
+    const before = get().pacing;
+    if (before === pacing) return;
+    set({ pacing });
+    useHistoryStore.getState().record({ kind: 'pacing', before, after: pacing });
+  },
   setPreviewFps: (fps) => set({ previewFps: clampPreviewFps(fps) }),
   setMapReady: (mapReady) => set({ mapReady }),
 }));

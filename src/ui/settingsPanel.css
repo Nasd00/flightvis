@@ -50,3 +50,57 @@
   cursor: pointer;
 }
 .fv-check input { margin: 0; accent-color: var(--accent); }
+
+/* Pacing (FV-28): a two-option radio group drawn as a segmented control. The
+   radios stay in the DOM, so arrow keys and focus behave natively. */
+.fv-pacing {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.fv-pacing > legend {
+  padding: 0 0 var(--sp-1);
+  font-size: var(--fs-caption);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.fv-segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-half);
+  padding: var(--sp-half);
+  background: var(--fill-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.fv-segmented label { position: relative; display: block; cursor: pointer; }
+.fv-segmented input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.fv-segmented span {
+  display: block;
+  padding: var(--sp-1h) var(--sp-2);
+  text-align: center;
+  font-size: var(--fs-button);
+  font-weight: 600;
+  color: var(--muted);
+  border-radius: var(--radius-control);
+}
+.fv-segmented label:hover span { color: var(--text); }
+.fv-segmented input:checked + span { background: var(--accent); color: var(--accent-ink); }
+.fv-segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fv-total {
+  margin: 0;
+  font-size: var(--fs-body);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.fv-total b { color: var(--text); }

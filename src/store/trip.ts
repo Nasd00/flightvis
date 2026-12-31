@@ -17,6 +17,7 @@
 import { create } from 'zustand';
 import { newStopId, sortChronologically, type Stop } from '../trip';
 import type { Place } from '../geo/geocode';
+import { usePlaybackStore } from './playback';
 import { loadSavedTrip } from './savedTrip';
 import {
   applyCommand,
@@ -104,6 +105,10 @@ export const useTripStore = create<TripState>()((set, get) => {
   /** Apply without recording — used by undo and redo, which move the stack
    *  themselves and must not push what they just popped back onto it. */
   function replay(command: StopCommand): void {
+    if (command.kind === 'pacing') {
+      usePlaybackStore.setState({ pacing: command.after });
+      return;
+    }
     set((s) => ({ stops: applyCommand(s.stops, command) }));
   }
 

@@ -62,6 +62,8 @@ export interface SavedTrip {
   routeWidth?: number;
   /** Optional: documents written before FV-09 have none, which reads as off. */
   showUpcomingRoute?: boolean;
+  /** Optional: documents written before FV-28 have none, which reads as manual. */
+  pacing?: 'auto' | 'manual';
 }
 
 /**
@@ -73,7 +75,7 @@ export interface SavedTrip {
  * without a browser.
  */
 export function toSavedTrip(state: SavedTrip): SavedTrip {
-  const { stops, basemapId, durationSec, cameraMode, routeWidth, showUpcomingRoute } = state;
+  const { stops, basemapId, durationSec, cameraMode, routeWidth, showUpcomingRoute, pacing } = state;
   return {
     stops,
     basemapId,
@@ -82,6 +84,7 @@ export function toSavedTrip(state: SavedTrip): SavedTrip {
     routeWidth,
     // Omitted rather than undefined, so a state without it round-trips unchanged.
     ...(showUpcomingRoute === undefined ? {} : { showUpcomingRoute }),
+    ...(pacing === undefined ? {} : { pacing }),
   };
 }
 
@@ -171,6 +174,7 @@ export function coerceSavedTrip(value: unknown): Partial<SavedTrip> {
   if (typeof saved.showUpcomingRoute === 'boolean') {
     out.showUpcomingRoute = saved.showUpcomingRoute;
   }
+  if (saved.pacing === 'auto' || saved.pacing === 'manual') out.pacing = saved.pacing;
   return out;
 }
 

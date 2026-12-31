@@ -91,6 +91,7 @@ export function emptyDoc(doc: Partial<SavedTrip> = {}): SavedTrip {
     // Optional (FV-07): carried through when present, absent in older saves.
     ...(doc.routeWidth === undefined ? {} : { routeWidth: doc.routeWidth }),
     ...(doc.showUpcomingRoute === undefined ? {} : { showUpcomingRoute: doc.showUpcomingRoute }),
+    ...(doc.pacing === undefined ? {} : { pacing: doc.pacing }),
   };
 }
 
@@ -99,7 +100,10 @@ export function makeTripRecord(
   options: { id?: string; name?: string; now?: number; history?: HistoryState } = {},
 ): TripRecord {
   const now = options.now ?? Date.now();
-  const full = emptyDoc(doc);
+  // A brand-new trip (no stops key at all) opens in auto pacing (FV-28); a
+  // document that already has stops keeps whatever it said, and absent means
+  // manual so old trips keep their look.
+  const full = emptyDoc(doc.stops === undefined && doc.pacing === undefined ? { ...doc, pacing: 'auto' } : doc);
   return {
     id: options.id ?? newTripId(),
     name: options.name ?? defaultTripName(full.stops),
