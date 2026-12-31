@@ -47,6 +47,10 @@ export function SettingsPanel() {
   const setRouteWidth = useStyleStore((s) => s.setRouteWidth);
   const showUpcoming = useStyleStore(selectShowUpcomingRoute);
   const setShowUpcoming = useStyleStore((s) => s.setShowUpcomingRoute);
+  const showIntro = useStyleStore((s) => s.showIntro);
+  const setShowIntro = useStyleStore((s) => s.setShowIntro);
+  const showCountryTitles = useStyleStore((s) => s.showCountryTitles);
+  const setShowCountryTitles = useStyleStore((s) => s.setShowCountryTitles);
   const previewFps = usePlaybackStore((s) => s.previewFps);
   const setPreviewFps = usePlaybackStore((s) => s.setPreviewFps);
 
@@ -94,6 +98,18 @@ export function SettingsPanel() {
               </option>
             ))}
           </select>
+        </label>
+        <label className="fv-check" title="Descend from the globe to the first stop, with its country beneath">
+          <input type="checkbox" checked={showIntro} onChange={(e) => setShowIntro(e.target.checked)} />
+          <span>Intro</span>
+        </label>
+        <label className="fv-check" title="Announce each new country with its flag and name">
+          <input
+            type="checkbox"
+            checked={showCountryTitles}
+            onChange={(e) => setShowCountryTitles(e.target.checked)}
+          />
+          <span>Country titles</span>
         </label>
       </div>
 

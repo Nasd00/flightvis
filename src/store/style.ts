@@ -11,12 +11,18 @@ import { CAMERA_MODES, DEFAULT_CAMERA, type CameraMode, type CameraOptions } fro
 import { DEFAULT_BASEMAP_ID } from '../map/basemaps';
 import { ROUTE_WIDTH, clampRouteWidth, publishRouteWidth } from '../map/palette';
 import { publishShowUpcomingRoute } from '../map/layers/route';
+import { publishCountryTitleSettings } from '../hud/elements/CountryTitle';
 import { loadSavedTrip } from './savedTrip';
 
 export { ROUTE_WIDTH } from '../map/palette';
 
 export const CAMERA_OPTIONS = Object.fromEntries(
   CAMERA_MODES.map((m) => [m.id, { ...DEFAULT_CAMERA, mode: m.id }]),
+) as Record<CameraMode, CameraOptions>;
+
+/** The same, with the intro descent switched off (FV-25). */
+const CAMERA_OPTIONS_NO_INTRO = Object.fromEntries(
+  CAMERA_MODES.map((m) => [m.id, { ...DEFAULT_CAMERA, mode: m.id, startingZoomIn: false }]),
 ) as Record<CameraMode, CameraOptions>;
 
 /** A mode written by a future build must not leave the camera undefined. */
@@ -43,10 +49,19 @@ export interface StyleState {
    * `selectShowUpcomingRoute` and write it with `setShowUpcomingRoute`.
    */
   showUpcomingRoute: boolean;
+  /**
+   * The intro (FV-25): the descent from the globe to the first stop and the
+   * country title beneath it. Default on.
+   */
+  showIntro: boolean;
+  /** A title on entering a new country (FV-25). Default on. */
+  showCountryTitles: boolean;
   setBasemap: (id: string) => void;
   setCameraMode: (mode: CameraMode) => void;
   setRouteWidth: (width: number) => void;
   setShowUpcomingRoute: (show: boolean) => void;
+  setShowIntro: (show: boolean) => void;
+  setShowCountryTitles: (show: boolean) => void;
 }
 
 export const useStyleStore = create<StyleState>()((set) => ({
@@ -55,6 +70,8 @@ export const useStyleStore = create<StyleState>()((set) => ({
   routeWidth: clampRouteWidth(loadSavedTrip().routeWidth ?? ROUTE_WIDTH.default),
   // Strictly `true` turns it on, so anything else in a save reads as off.
   showUpcomingRoute: loadSavedTrip().showUpcomingRoute === true,
+  showIntro: true,
+  showCountryTitles: true,
 
   setBasemap: (basemapId) => set({ basemapId }),
   setCameraMode: (cameraMode) => set({ cameraMode }),
@@ -62,11 +79,14 @@ export const useStyleStore = create<StyleState>()((set) => ({
   // a future build's settings document cannot render an invisible route.
   setRouteWidth: (width) => set({ routeWidth: clampRouteWidth(width) }),
   setShowUpcomingRoute: (showUpcomingRoute) => set({ showUpcomingRoute }),
+  setShowIntro: (showIntro) => set({ showIntro }),
+  setShowCountryTitles: (showCountryTitles) => set({ showCountryTitles }),
 }));
 
 export const selectShowUpcomingRoute = (s: StyleState): boolean => s.showUpcomingRoute;
 
-export const selectCameraOptions = (s: StyleState): CameraOptions => CAMERA_OPTIONS[s.cameraMode];
+export const selectCameraOptions = (s: StyleState): CameraOptions =>
+  (s.showIntro ? CAMERA_OPTIONS : CAMERA_OPTIONS_NO_INTRO)[s.cameraMode];
 
 /**
  * Publish the route's weight to the renderer.
@@ -84,3 +104,8 @@ useStyleStore.subscribe((s) => publishRouteWidth(s.routeWidth));
 /** The same push for the look-ahead flag (see `route.ts`). */
 publishShowUpcomingRoute(useStyleStore.getState().showUpcomingRoute);
 useStyleStore.subscribe((s) => publishShowUpcomingRoute(s.showUpcomingRoute));
+
+/** The same push for the intro and country-title toggles (FV-25; see `CountryTitle.ts`). */
+const titleSettings = (s: StyleState) => ({ intro: s.showIntro, changes: s.showCountryTitles });
+publishCountryTitleSettings(titleSettings(useStyleStore.getState()));
+useStyleStore.subscribe((s) => publishCountryTitleSettings(titleSettings(s)));

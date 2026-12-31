@@ -52,7 +52,7 @@ multicoloured. Not one colour for the whole trip.
 - The aircraft is a shaded 3D sprite, not a flat glyph.
 - Distance appears as `+229 km` / `+161 km` — light-weight white numerals with
   a small `km` suffix.
-- Intro: a large 🇺🇸 with "United States" below it, centre-low.
+- Intro: 🇺🇸 United States — flag at cap height left of the name, centre-low (FV-25).
 - A `MULT` watermark sits in the corner throughout.
 - Outro reads `9 PLACES · 14 FLIGHTS · 1 COUNTRY · 5 540 KM` with
   space-grouped thousands, counting up. **We are not building this** — the
@@ -96,7 +96,7 @@ on every keyless basemap layer, 10 of 10 were bit-identical. Every raster layer
 | Role | Treatment | Used by |
 |---|---|---|
 | Place name | Bold 700, white, 1 px dark shadow at 35%, 0.030–0.041 of height with zoom (FV-38) | FV-12 |
-| Country title | Medium 500, ~2× place-name size, flag at cap height | FV-25 |
+| Country title | Medium 500, **0.054** of height (reference), centred, baseline **0.863**; colour flag emoji at cap height, 0.35 em gap; narrowed to ≤ 0.84 of width (9:16); shadow `rgba(0,0,0,.4)` 0.25 em (§4 "Intro and country titles") | FV-25 |
 | Distance readout | Medium 500, 100% white (FV-30), unit suffix at 45% of numeral size | FV-11 |
 | Trip statistics | Medium 500 numerals over Semibold 600 tracked caps labels, white (§4 "Closing screen") | FV-35 |
 | Panel / editor | Existing `styles.css` scale | FV-14, FV-19 |
@@ -374,7 +374,7 @@ WebGL 1 fallback, chosen exactly as the flat route is.
 | Distance readout | 280 ms in, hold through dwell, 280 ms out | ease-out / ease-in | Appears **on arrival**; between auto flights gone by **15 %** of the next flight (FV-41) |
 | Destination pill reveal (FV-41) | Starts **12 %** of the inbound flight before touchdown (`LABEL_LEAD_FRACTION`), then the 280 ms label fade | ease-out cubic (as above) | Registers before the landing beat; see "Arrival choreography" |
 | Vehicle heading turn (FV-41) | The fade-in window: 5 % → 13 % of the flight | smoothstep (same as the fade-in) | From the inbound leg's arrival heading to the new leg's, the short way round, about the local vertical. First leg: none |
-| Country title | 400 in / 900 hold / 500 out | ease-out / ease-in | Hold scales with total duration |
+| Country title | 400 in / 900 hold / 500 out | ease-out / ease-in | Hold = 900 × total / 30 s, clamped ×0.6–1.6; a left-to-right wipe (soft edge 0.25 of width) both ways, as the reference |
 | Region highlight (FV-46, FV-49) | 250 in / 500 hold / 500 out | ease-out / ease-in (`envelope`) | On entering a new state/province, else country; outline and fill together; see below |
 
 Durations are in timeline milliseconds, resolved against timeline position —
@@ -612,6 +612,18 @@ a stop while the trip's totals appear. Reference: the last 2.5 s of
 Known limits: a world trip clamps and drops its outliers out of frame; in 9:16
 a long place name's pill can cross the frame edge (pills are sized to height).
 `prefers-reduced-motion` does not yet reach the HUD (same gap as FV-29).
+
+### Intro and country titles (FV-25)
+
+| Value | Setting | Why |
+|---|---|---|
+| Descent | The first dwell (`introWindow`, `camera.ts`), `smootherstep`, zoom from the globe to the stop's rest zoom, pitch 0 → configured | Eased at both ends: no abrupt start, jerk-free hand-over to the first flight. `timeline.ts` is frozen, so the descent cannot outgrow the 900 ms dwell; the *sequence* scales with the trip through the title's hold |
+| Opening globe | Visible disc **0.69** of the short side (`INTRO_GLOBE_DIAMETER`), solved per first-stop latitude through MapLibre's perspective (camera 1.5 heights away) — `introGlobeZoom`, 1.70 at 40° N | Reference frame 0: a 748 px disc in 1080. Was a fixed zoom 1.4: a 0.57 disc at 40° N, larger toward the poles |
+| Intro title | Starts **0.3** of the way into the descent (`INTRO_TITLE_LEAD`), then the §4 envelope; rides into the first flight | Reference: starts ~0.6 s into a 2.25 s descent, gone as the aircraft leaves |
+| Change title | Arriving at a stop whose country differs from the last stop that had a code, **after that stop's distance readout** (`readoutWindowMs`) | Same-country legs never fire; a stop with no code neither fires nor resets. Readout and title share the centre-low spot |
+| Cut short | At the next title, the next touchdown (its readout) and the closing statistics' reveal; fades shrink in proportion | Never two lines stacked, never under the statistics |
+| Settings | "Intro" (descent + intro title; `CameraOptions.startingZoomIn`) and "Country titles" (changes), both default on; session only (not yet persisted) | Issue: both suppressible |
+| No colour-flag font (Windows) | Name only | Detected once by pixels, as FV-12's pill did |
 
 ### Region highlight (FV-46)
 
