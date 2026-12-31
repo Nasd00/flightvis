@@ -12,6 +12,9 @@ import {
   plural,
   statsArrangement,
   statsBandTop,
+  statsColumnCount,
+  statsGrid,
+  STATS_LAYOUT,
   tripStats,
 } from './stats';
 
@@ -154,7 +157,7 @@ test('closing anchor: no revisits means no favourite — the centroid', () => {
   assert.ok(Math.abs(Math.abs(b[0]) - 180) < 1e-9, `${b[0]}`);
 });
 
-test('statistics band: one row when wide, two rows when tall; stacked modes raise it', () => {
+test('statistics band: one row when wide, two rows when tall; extra modes widen the row, never raise it', () => {
   assert.equal(statsArrangement(16 / 9), 'row');
   assert.equal(statsArrangement(1), 'row');
   assert.equal(statsArrangement(4 / 5), 'grid');
@@ -165,6 +168,20 @@ test('statistics band: one row when wide, two rows when tall; stacked modes rais
     const a = statsBandTop(one, aspect);
     const b = statsBandTop(three, aspect);
     assert.ok(a > 0.4 && a < 0.8, `${aspect}: ${a}`);
-    assert.ok(b < a, `${aspect}: three modes stack higher than one`);
+    assert.equal(b, a, `${aspect}: per-mode counts sit in the row (FV-40), not stacked above it`);
   }
+  assert.ok(statsBandTop(one, 9 / 16) < statsBandTop(one, 16 / 9), 'tall wraps onto two rows');
+});
+
+test('statistics grid: wide frames keep one row and narrow the pitch; tall frames wrap past two columns', () => {
+  assert.deepEqual(statsGrid(4, 16 / 9), { arrangement: 'row', rows: [4], pitchW: 0.23 });
+  const six = statsGrid(6, 16 / 9);
+  assert.deepEqual(six.rows, [6]);
+  assert.ok(Math.abs(six.pitchW * 6 - STATS_LAYOUT.row.spanW) < 1e-12, 'row spans at most spanW');
+  assert.deepEqual(statsGrid(2, 9 / 16).rows, [2]);
+  assert.deepEqual(statsGrid(4, 9 / 16).rows, [2, 2]);
+  assert.deepEqual(statsGrid(5, 9 / 16).rows, [3, 2]);
+  // places, 3 modes, countries, distance; no countries column without codes.
+  assert.equal(statsColumnCount(statsOf(MULTI)), 6);
+  assert.equal(statsColumnCount(statsOf(MULTI.map((s) => ({ ...s, countryCode: undefined })))), 5);
 });

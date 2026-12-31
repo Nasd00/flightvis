@@ -68,11 +68,21 @@ export interface TimelineOptions {
 }
 
 /**
- * Closing window appended to the final dwell (FV-35): long enough for the
- * camera to pull back and slow to a stop while the trip statistics fade in
- * and then hold. `docs/SPEC.md` §4 "Closing screen (FV-35)".
+ * The four phases of the closing window (FV-40), in order: the destination
+ * settles, the camera pulls back to reveal the completed journey, the trip
+ * statistics fade in and count up, and the finished composition holds still.
+ * `docs/SPEC.md` §4 "Closing screen (FV-35, FV-40)".
  */
-export const OUTRO_MS = 2800;
+export const OUTRO_ARRIVAL_MS = 500;
+export const OUTRO_PULLBACK_MS = 1800;
+export const OUTRO_REVEAL_MS = 700;
+export const OUTRO_HOLD_MS = 1500;
+
+/**
+ * Closing window appended to the final dwell (FV-35): the sum of the four
+ * phases (FV-40), in both pacing modes.
+ */
+export const OUTRO_MS = OUTRO_ARRIVAL_MS + OUTRO_PULLBACK_MS + OUTRO_REVEAL_MS + OUTRO_HOLD_MS;
 
 export const DEFAULT_TIMELINE: TimelineOptions = {
   totalMs: 30_000,
@@ -494,4 +504,48 @@ export function sampleFrame(timeline: Timeline, timeMsRaw: number): FrameState |
       leg.distanceKm * t,
     arrivalAgeMs,
   };
+}
+
+/**
+ * Where the closing window's phases fall, timeline ms (FV-40). The window is
+ * the last `outroMs` of the final dwell; it is split in the proportions of the
+ * `OUTRO_*_MS` phases, so a timeline built with a different `outroMs` keeps
+ * the same shape. `null` when the timeline has no closing window.
+ */
+export interface OutroPhases {
+  /** Start of the closing window: the destination settles from here. */
+  startMs: number;
+  /** The camera starts pulling back. */
+  pullbackMs: number;
+  /** The camera is at rest; the statistics start to appear. */
+  revealMs: number;
+  /** Every counter has finished; the composition holds still. */
+  holdMs: number;
+  /** The final frame. */
+  endMs: number;
+}
+
+export function outroPhases(timeline: Timeline): OutroPhases | null {
+  if (timeline.outroMs <= 0 || timeline.legs.length === 0) return null;
+  const last = timeline.segments[timeline.segments.length - 1];
+  if (!last || last.kind !== 'dwell' || timeline.segments.length < 2) return null;
+  const endMs = last.startMs + last.durationMs;
+  const k = timeline.outroMs / OUTRO_MS;
+  const holdMs = endMs - OUTRO_HOLD_MS * k;
+  const revealMs = holdMs - OUTRO_REVEAL_MS * k;
+  const pullbackMs = revealMs - OUTRO_PULLBACK_MS * k;
+  return { startMs: endMs - timeline.outroMs, pullbackMs, revealMs, holdMs, endMs };
+}
+
+/**
+ * Linear progress through the pull-back phase at `timeMs`: 0 before it, 1
+ * from the reveal on. `null` when the timeline has no closing window, so a
+ * caller can fall back to the whole final dwell.
+ */
+export function outroPullbackT(timeline: Timeline, timeMs: number): number | null {
+  const p = outroPhases(timeline);
+  if (!p) return null;
+  const span = p.revealMs - p.pullbackMs;
+  if (!(span > 0)) return timeMs >= p.revealMs ? 1 : 0;
+  return Math.min(1, Math.max(0, (timeMs - p.pullbackMs) / span));
 }

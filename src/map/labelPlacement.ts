@@ -21,6 +21,8 @@
  * Values: `docs/SPEC.md` §2 "Label placement (FV-39)".
  */
 
+import { PILL, PILL_MIN_SCALE } from './sprites/pill';
+
 /* ───────────────────────────── geometry ───────────────────────────── */
 
 export interface Rect {
@@ -114,6 +116,18 @@ export const OBSTACLE_WEIGHT = {
  * departure) are opaque, each older one `step` dimmer, down to `min`.
  */
 export const RECENCY_FADE = { step: 0.15, min: 0.45 } as const;
+
+/* ───────────────────────────── closing (FV-40) ───────────────────────────── */
+
+/**
+ * Room above the closing frame's highest dot, fraction of output height: the
+ * safe margin plus a pill standing above its dot (height and dot gap) at the
+ * globe-view zoom scale it has reached by the end of the pull-back. At 16:9,
+ * where pills are largest (`pillAspectScale`); narrower frames need less. The
+ * closing camera fits the visited places below this line (`camera.ts`
+ * `OUTRO_FRAME`), and above the statistics band (`hudObstacles`).
+ */
+export const OUTRO_PILL_HEADROOM = LABEL_SAFE_MARGIN + (PILL.height + PILL.dotGap) * PILL_MIN_SCALE;
 
 /* ───────────────────────────── recency ───────────────────────────── */
 
