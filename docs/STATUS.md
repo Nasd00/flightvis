@@ -1,21 +1,20 @@
 # Where this project stands
 
-**Last updated:** 2026-12-30, second session (orchestrated).
+**Last updated:** 2026-12-31, second session (orchestrated).
 **Picking this up cold? Read `CLAUDE.md` first, then this file, then the board.**
 
 ```bash
-gh issue list --state open                  # 21 open
-gh issue list --state closed                # 4 done
+gh issue list --state open                  # 3 feature issues open + #32 handoff
 gh pr list                                  # anything mid-flight
 python3 scripts/issues.py                   # validates the board; must print "definitions valid"
 npm run build && npm test && npm run lint   # must be green before you start
 ```
 
-`main` is green: **306 tests passing**, CI green, deployable.
+`main` is green: **406 tests passing**, CI green, deployable.
 
 ---
 
-## Done (24 of 31) · tags `m0-foundations`, `m1-motion-feel`, `m3-output`
+## Done (33 of 36) · tags `m0-foundations` `m1-motion-feel` `m2-visual-parity` `m3-output` `m4-editor`
 
 | Issue | What landed | PR |
 |---|---|---|
@@ -23,42 +22,45 @@ npm run build && npm test && npm run lint   # must be green before you start
 | FV-06 | Preview 24 / export 60 fps | #43 |
 | FV-07 / 08 / 09 / 12 | Route colour+weight, arrival ring, upcoming line, place pills | #34 #33 #41 #36 |
 | FV-10 / 11 | HUD registry; distance readout (keys on `arrivalAgeMs`) | #42 #50 |
-| FV-13 | Vehicle as in-canvas symbol layer | #48 |
+| FV-13 | Vehicle symbol layer (now WebGL1 fallback only) | #48 |
 | FV-14 / 28 | Settings panel; Auto/Manual pacing control | #45 #51 |
 | FV-15 / 16 / 17 | Aspect + resolution presets; MP4/H.264 + quality; progress/ETA/cancel | #53 #56 #57 |
-| FV-18 / 19 | Trips, undo, autosave; reorder + inline rename | #35 #37 |
+| FV-18 / 19 / 20 / 21 | Trips, undo, autosave; reorder + rename; GPX/KML/GeoJSON import; search upgrade | #35 #37 #64 #63 |
+| FV-26 | Elevated 3D arcs (raw WebGL custom layer) | #62 |
 | FV-27 | Auto pacing engine | #49 |
-| FV-29 / 30 | Ring contrast + height-relative markers + label fade; owner feedback (thicker ring, no flags, eased labels, larger text) | #52 #58 |
-| FV-31 | Distance-aware eased flight zoom calibrated to reference; 20 ms arrival hold | #59 |
+| FV-29 / 30 / 33 | Ring + markers + label fade; owner feedback round 1; ring outline-only (no fill, no casing) | #52 #58 #67 |
+| FV-31 | Distance-aware eased flight zoom; 20 ms arrival hold (owner-confirmed) | #59 |
+| FV-32 | Cinematic camera: decoupled spline centre path, stateless critically-damped smoothing, home zoom 7.2 | #70 |
+| FV-34 | Vehicle as an original 3D model on the arc head, slight tilt, arrival fade-out / 5 % delayed fade-in | #73 |
+| FV-35 | Closing screen: settle toward most-visited place + trip statistics (reversed earlier decline) | #72 |
+| FV-36 | Subtler camera (pitch 30°, amplitude 0.85), soft-capped anticipatory zoom-out | #74 |
 | UI pass 2 | Editor (#44), map (#46), on-video (#60), controls (#61) | |
 
-## In flight
+## Open issues
 
-| Issue | Branch / worktree |
-|---|---|
-| FV-26 elevated 3D arcs | `feat/fv-26-elevated-arcs`, `../fv-26` |
+FV-23 3D terrain · FV-24 shareable trip links · FV-25 intro sequence and country
+titles (all deps merged; it writes `camera.ts`, so build on FV-32/35/36's model).
 
-Unblocked and waiting: FV-20, FV-21, FV-23, FV-24, FV-25.
+## Owner decisions pending
 
-## Open owner questions
+- **Ground modes ride arcs.** FV-34 draws train/car/boat/walk on their arcs as tilted
+  flat cards, because `arc3d` arcs every leg. Alternative: flatten non-flight arcs.
+- **FV-36 tightness.** Mid-flight on very long legs both endpoints no longer fit at
+  16:9; `ZOOM_AMPLITUDE` in `camera.ts` is the one knob.
 
-- **Rest zoom at stops.** Reference rests at ≈ distance-zoom + 0.9; we rest at + 2.6. Matching it reframes every stop, intro and outro (FV-31 notes, SPEC §4).
-- **Arrival hold 20 ms** is ~1 frame at 60 fps — confirm or bump (`ARRIVAL_HOLD_MS`).
+## Known loose ends
 
-## UI follow-ups not yet on the board
-
-- Distance readout overlaps the place pill early in the next flight (readout is screen-fixed; reference anchors near the stop).
-- Vehicle lies flat; standing it up broke scrub/play hash equality — needs a deterministic approach.
-- Full-route overview is crowded since FV-30's larger pills.
-- Quality preset not persisted; stop list cramped at 700 px tall with "More settings" open.
-- On-video pass (#60) skipped the five-basemap sweep, 9:16 export framing, 390 px and 3-point reference diff — owed.
-- Cold vs settled render differs in basemap tile detail (not our layers); tile pre-warming would close it.
-
-## Board changes this session
-
-- **FV-22 spike done** → recommendation on #22: custom WebGL arc layer (4 KB, globe-correct, depth-occluded) over deck.gl (347 KB gz, wrong arc shape). Spike branch `spike/fv-22-elevated-arcs`. Follow-up is **FV-26**.
-- **FV-27 / FV-28 · Auto pacing**, requested by the product owner: per-flight `T(d)=1+2√(d/20000)` s clamped [1,3], eased `f(t)=0.5t+0.5(1−cos πt)/2`, no pauses between flights, total = sum. This is a sanctioned change to `timeline.ts` and `camera.ts` (recorded in `CLAUDE.md`).
-- New edges: FV-26 after FV-09 and FV-27; FV-15 after FV-27 (both write `camera.ts`).
+- **Manual-mode outro hash mismatch (unconfirmed).** FV-34's agent saw one scrub vs
+  play mismatch inside the closing screen in manual pacing; FV-36 could not reproduce
+  in 65 probes. Diff was ~500 px under a place label at the globe's horizon —
+  likely MapLibre symbol placement history (`stops.ts`, lane A), not the camera.
+- In 9:16, long place pills can overflow the frame edge (sized to height).
+- `prefers-reduced-motion` does not reach HUD elements.
+- Distance readout overlaps the place pill early in the next flight.
+- Full-route overview crowded since larger pills; quality preset not persisted;
+  stop list cramped at 700 px.
+- Owed pass-2 checks: five-basemap sweep, 9:16 framing, 3-point reference diff.
+- Cold vs settled render differs in basemap tile detail; tile pre-warming would close it.
 
 ## Agent tooling
 
@@ -89,11 +91,3 @@ When it fires, fix it by adding a `blocked_by` edge, or by splitting one issue o
 - **North-up by default**, proven from the reference footage, not assumed.
 - Preview 24 fps, export 60 fps. No account, no server render. Music out of scope.
 - `src/geo/greatCircle.ts` and `src/anim/timeline.ts` are the verified pure core — do not modify.
-
-## Known loose ends
-
-- `#5` is merged but its **UI pass was never done** — the camera is proven correct numerically, never frame-diffed against `multidevsample.mp4`. Every `needs-ui-pass` issue carries the same debt.
-- `multidevsample.mp4` (the reference footage, 57 MB) is **gitignored and not on GitHub**. Ask the product owner for it; several UI passes need it.
-- Three pre-existing `react(set-state-in-effect)` lint warnings, plus one added by FV-02 in `MapStage.tsx`. Warnings only, lint exits 0.
-- FV-02 created `src/ui/SettingsPanel.tsx`, which FV-14 was originally scoped to create. FV-14 should extend it.
-- FV-02 reported seeing a saved `durationSec` of 85 instead of 60 once, unreproducible. FV-18's owner was asked to look while rewriting persistence.
