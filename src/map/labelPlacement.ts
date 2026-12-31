@@ -663,3 +663,86 @@ export function hudObstacles(frame: Frame, hud: HudRegionInput): Obstacle[] {
   }
   return out;
 }
+
+/* ───────────────────────── arrival choreography (FV-41) ───────────────────────── */
+
+/**
+ * The destination's pill is revealed this share of the inbound flight *before*
+ * touchdown (`docs/SPEC.md` §4, FV-41), so the place has registered by the
+ * time the aircraft lands rather than popping in with it.
+ */
+export const LABEL_LEAD_FRACTION = 0.12;
+
+/** The part of a timeline segment the reveal needs. Structural: `Segment` satisfies it. */
+export interface RevealSegment {
+  kind: string;
+  /** Dwell: the stop rested at. Travel: the stop departed from (= the leg). */
+  stopIndex: number;
+  startMs: number;
+  durationMs: number;
+  /** Auto pacing: standing time at the head of a travel segment. */
+  holdMs?: number;
+}
+
+/** What the pills are drawn from: how many stops show, and the newest pill's fade age. */
+export interface LabelReveal {
+  visibleCount: number;
+  /**
+   * Age of the newest pill, timeline ms since it *began* to appear: the lead
+   * plus `arrivalAgeMs` once landed. `null`: every pill is opaque (nothing has
+   * been revealed by a flight yet).
+   */
+  ageMs: number | null;
+}
+
+/** The lead, ms, of a travel segment: `LABEL_LEAD_FRACTION` of its flight (hold excluded). */
+export function labelLeadMs(seg: RevealSegment): number {
+  const flight = Math.max(0, seg.durationMs - Math.max(0, seg.holdMs ?? 0));
+  return LABEL_LEAD_FRACTION * flight;
+}
+
+/** When the destination's pill of travel segment `seg` starts to appear, timeline ms. */
+export function labelRevealStartMs(seg: RevealSegment): number {
+  return seg.startMs + seg.durationMs - labelLeadMs(seg);
+}
+
+/**
+ * The pill reveal at `timeMs`, from the timeline's own segments (pure, so a
+ * scrub equals playback). Inside the last `LABEL_LEAD_FRACTION` of a flight
+ * the destination is already counted and its age runs from the reveal; after
+ * touchdown the age is `arrivalAgeMs` plus that same lead, so it is
+ * continuous across the landing whatever follows it (a dwell, a hold, or the
+ * next flight). Read via `segments`, never a duration constant, so a longer
+ * arrival dwell (FV-51) changes nothing here.
+ */
+export function labelRevealAt(
+  segments: readonly RevealSegment[],
+  timeMs: number,
+  reachedStops: number,
+  arrivalAgeMs: number | null,
+): LabelReveal {
+  let i = -1;
+  for (let k = 0; k < segments.length; k++) {
+    if (segments[k].startMs <= timeMs) i = k;
+    else break;
+  }
+  const seg = segments[i];
+  if (!seg) return { visibleCount: reachedStops, ageMs: arrivalAgeMs };
+  const end = seg.startMs + seg.durationMs;
+  if (seg.kind === 'travel' && timeMs < end) {
+    const lead = labelLeadMs(seg);
+    const remaining = end - timeMs;
+    if (lead > 0 && remaining <= lead) {
+      return { visibleCount: Math.max(reachedStops, seg.stopIndex + 2), ageMs: lead - remaining };
+    }
+  }
+  if (arrivalAgeMs === null) return { visibleCount: reachedStops, ageMs: null };
+  // The flight that landed on the newest stop: the last travel segment ending at or before now.
+  for (let k = i; k >= 0; k--) {
+    const s = segments[k];
+    if (s.kind === 'travel' && s.startMs + s.durationMs <= timeMs + 1e-9) {
+      return { visibleCount: reachedStops, ageMs: arrivalAgeMs + labelLeadMs(s) };
+    }
+  }
+  return { visibleCount: reachedStops, ageMs: arrivalAgeMs };
+}
