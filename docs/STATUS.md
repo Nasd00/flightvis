@@ -1,6 +1,6 @@
 # Where this project stands
 
-**Last updated:** 2026-12-31, second session (orchestrated).
+**Last updated:** 2026-12-31, third session (orchestrated; stopped by owner — out of usage).
 **Picking this up cold? Read `CLAUDE.md` first, then this file, then the board.**
 
 ```bash
@@ -10,7 +10,7 @@ python3 scripts/issues.py                   # validates the board; must print "d
 npm run build && npm test && npm run lint   # must be green before you start
 ```
 
-`main` is green: **406 tests passing**, CI green, deployable.
+`main` is green: **553 tests passing**, CI green, deployable.
 
 ---
 
@@ -36,37 +36,66 @@ npm run build && npm test && npm run lint   # must be green before you start
 | FV-36 | Subtler camera (pitch 30°, amplitude 0.85), soft-capped anticipatory zoom-out | #74 |
 | UI pass 2 | Editor (#44), map (#46), on-video (#60), controls (#61) | |
 
-## Open issues
+## Third session (2026-12-31) — merged to main
 
-FV-23 3D terrain · FV-24 shareable trip links · FV-25 intro sequence and country
-titles (all deps merged; it writes `camera.ts`, so build on FV-32/35/36's model).
+| Issue | What landed | PR |
+|---|---|---|
+| FV-37 | Distance bands (<100 / 100–1000 / ≥1000 km), short-leg street framing, anticipatory zoom-in | #90 |
+| FV-38 | Pill scaling with zoom, short names, aspect-scaled type (smaller at 9:16) | #88 |
+| FV-39 | Deterministic label placement; fixed manual-outro hash mismatch; duplicate-label fix (swap, not crossfade) | #95 #102 |
+| FV-40 | Outro phases (4.5 s), one-row per-mode stats, tabular digits; outro label shrink/fade | #103 #105 |
+| FV-41 | Arrival/departure choreography (early label reveal, shared arrival clock, heading turn) | #107 |
+| FV-43 | LegPath abstraction + keyless OSRM car routing (no render change yet) | #87 |
+| FV-46 / 49 | Region highlights: admin-1 else country, no city tier, thick rounded border + fading fill | #93 #99 |
+| FV-47 | User-editable short names (+ carried in share links) | #98 #101 |
+| FV-48 | arc3d/vehicle3d correct above zoom 11 (globe→mercator blend) | #92 |
+| FV-50 | Longer flights on band-crossing legs, slower zoom | #100 |
+| FV-23 | 3D terrain, opt-in `VITE_TERRAIN=on` (off by default) | #106 |
+| FV-24 | Shareable trip links | #94 |
+
+## In flight when stopped — resume here
+
+1. **PR #108 FV-51** (adaptive arrival dwell, zoom accel cap, departure framing) — **done, CI to check, not merged.**
+   Review its owner questions in the PR (3 levels/s rate, 1.5 s cap, 30 levels/s² accel cap,
+   Pittsburgh→CMU departs closer). Merge first; FV-25 and FV-44 wait on it.
+2. **FV-42 #80** offset reciprocal arcs — agent stopped before any change; worktree `../fv-42`
+   is clean. Restart from scratch.
+3. **Stable arrival label** (follow-up to FV-41/39, `Refs #77`) — agent stopped mid-work;
+   uncommitted WIP in `../fv-41` (`src/map/labelPlacement.ts`, branch
+   `fix/fv-41b-stable-arrival-label`). Goal: pick the destination pill's anchor once at reveal,
+   hold it through touchdown and early departure. Inspect or discard the WIP.
+
+**Next after those:** FV-44 → FV-45 (car rendering on roads), FV-25 (intro). #85 (globe colours)
+and #86 (controls revamp) have no body — need the owner's direction before an agent can run.
 
 ## Owner decisions pending
 
-- **Ground modes ride arcs** — resolved for cars: FV-43..45 put car legs on real roads at the surface. Train/boat/walk still ride arcs pending their own issues.
-- **FV-36 tightness.** Mid-flight on very long legs both endpoints no longer fit at
-  16:9; `ZOOM_AMPLITUDE` in `camera.ts` is the one knob.
+- **Terrain (FV-23):** keep off by default? UI toggle (store/UI files)? Make arcs + vehicle
+  follow terrain height (they dip under high ground at z≥10)?
+- **FV-41 timing:** readout shows only ~170 ms on 1 s flights (reference ~0.8 s) — add a
+  minimum? Destination label reveal at 12 % of the inbound flight vs reference ~50 %.
+- **FV-49:** long flights still highlight countries (zoom split kept); states everywhere is a
+  small change in `src/map/regions.ts`.
+- **FV-50:** long legs beside a street-level stop still peak ~11 levels/s; 2.4 s cap is the knob.
+- **FV-40:** Light basemap has the weakest contrast behind the stats band.
+- **FV-36 tightness** (older): `ZOOM_AMPLITUDE` in `camera.ts`.
 
 ## Known loose ends
 
-- **Manual-mode outro hash mismatch (unconfirmed).** FV-34's agent saw one scrub vs
-  play mismatch inside the closing screen in manual pacing; FV-36 could not reproduce
-  in 65 probes. Diff was ~500 px under a place label at the globe's horizon —
-  likely MapLibre symbol placement history (`stops.ts`, lane A), not the camera.
-- In 9:16, long place pills can overflow the frame edge (sized to height).
-- `prefers-reduced-motion` does not reach HUD elements.
-- Distance readout overlaps the place pill early in the next flight.
-- Full-route overview crowded since larger pills; quality preset not persisted;
-  stop list cramped at 700 px.
-- Owed pass-2 checks: five-basemap sweep, 9:16 framing, 3-point reference diff.
-- Cold vs settled render differs in basemap tile detail; tile pre-warming would close it.
+- Intro frame 30 scrub mismatch on long-haul trips depends on tile loading (seen by FV-50/51).
+- Car trip with routing: 5/6 preview=export with and without terrain (pre-existing, FV-23).
+- Mapbox routing tier and MapTiler terrain untested (no keys).
+- `prefers-reduced-motion` does not reach HUD elements; quality preset not persisted;
+  stop list cramped at 700 px. Owed pass-2 checks: five-basemap sweep, 3-point reference diff.
+- Many stale worktrees (`../fv-*`, `.claude/worktrees/*`) can be pruned once their PRs are merged.
 
 ## Agent tooling
 
 **CPU budget (owner, 2026-12-31 — M4 MacBook Air throttles).** One Vite per agent at most, one
 headless Chrome across agents, launched with `--use-angle=metal` — **never SwiftShader**
 (one instance hit ~800 % CPU). No watchers, no redundant builds, ≤2 agents doing browser work
-at once. Agents kill their own Vite/Chrome before reporting. Leftovers from agents lost across
+at once. Agents kill their own Vite/Chrome before reporting. Agents kill only PIDs they started (never `pkill -f` by pattern — it killed another agent's
+Vite). Leftovers from agents lost across
 session or account switches: `scripts/cleanup-agents.sh` (dry run) / `--kill` / `--stale`
 (>3 h old). A local SessionStart + Stop hook runs `--stale` automatically; it never touches the
 main checkout's Vite (:5173) or non-headless Chrome.
