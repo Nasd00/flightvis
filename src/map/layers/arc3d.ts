@@ -116,18 +116,39 @@ export interface ArcGeometry {
  * extrude the ribbon in screen space, which is what keeps it a constant width
  * however the arc is foreshortened.
  */
+/**
+ * The centreline samples of one leg's arc: `[lng, lat, heightMetres, s]` at
+ * `s = i / n` along the great circle, from the flat line's own `arcPoints`.
+ *
+ * Exported because the 3D vehicle (FV-34) rides exactly these samples: the
+ * ribbon between two samples is a straight chord once projected, so a vehicle
+ * placed on the same chord sits on the arc's drawn head, not near it.
+ */
+export function legSamples(
+  a: LngLat,
+  b: LngLat,
+): { km: number; samples: Array<readonly [number, number, number, number]> } {
+  const km = distanceKm(a, b);
+  const pts = arcPoints(a, b);
+  const n = pts.length - 1;
+  return {
+    km,
+    samples: pts.map((p, i) => {
+      const s = n > 0 ? i / n : 1;
+      return [p[0], p[1], arcHeight(s, km), s] as const;
+    }),
+  };
+}
+
 export function buildArcGeometry(legs: ReadonlyArray<readonly [LngLat, LngLat]>): ArcGeometry {
   const ranges: ArcGeometry['ranges'] = [];
   const perLeg = legs.map(([a, b]) => {
-    const km = distanceKm(a, b);
-    const pts = arcPoints(a, b);
-    const n = pts.length - 1;
+    const { km, samples } = legSamples(a, b);
     return {
       km,
-      samples: pts.map((p, i) => {
-        const [x, y] = mercator(p);
-        const s = n > 0 ? i / n : 1;
-        return [x, y, arcHeight(s, km), s] as const;
+      samples: samples.map(([lng, lat, h, s]) => {
+        const [x, y] = mercator([lng, lat]);
+        return [x, y, h, s] as const;
       }),
     };
   });
@@ -323,7 +344,7 @@ void main() {
 }`;
 
 /** MapLibre's projection data fields, by the uniform name its prelude declares. */
-const PROJECTION_UNIFORMS: Record<string, string> = {
+export const PROJECTION_UNIFORMS: Record<string, string> = {
   mainMatrix: 'u_projection_matrix',
   tileMercatorCoords: 'u_projection_tile_mercator_coords',
   clippingPlane: 'u_projection_clipping_plane',
@@ -333,6 +354,32 @@ const PROJECTION_UNIFORMS: Record<string, string> = {
   tileOriginPosition: 'u_projection_tile_origin_position',
   clipAntimeridian: 'u_projection_clip_antimeridian',
 };
+
+/**
+ * Hand MapLibre's per-frame projection to a program compiled against its
+ * vertex prelude. Shared with the 3D vehicle (FV-34), which projects through
+ * the same `projectTileFor3D`.
+ */
+export function setProjectionUniforms(
+  gl: WebGL2RenderingContext,
+  loc: Record<string, WebGLUniformLocation | null>,
+  options: CustomRenderMethodInput,
+): void {
+  const pd = options.defaultProjectionData as unknown as Record<string, unknown>;
+  for (const [field, name] of Object.entries(PROJECTION_UNIFORMS)) {
+    const l = loc[name];
+    const v = pd[field];
+    if (!l || v === undefined) continue;
+    if (typeof v === 'number') gl.uniform1f(l, v);
+    else if (typeof v === 'boolean') gl.uniform1i(l, v ? 1 : 0);
+    else {
+      const a = v as ArrayLike<number>;
+      if (a.length === 16) gl.uniformMatrix4fv(l, false, a as Float32List);
+      else if (a.length === 4) gl.uniform4fv(l, a as Float32List);
+      else if (a.length === 2) gl.uniform2fv(l, a as Float32List);
+    }
+  }
+}
 
 const UNIFORMS = [
   'u_viewport', 'u_half', 'u_progress', 'u_core', 'u_blur',
@@ -440,7 +487,16 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
   }
 
   install(): void {
-    if (!this.map.getLayer(LAYER_ARCS)) this.map.addLayer(this.custom);
+    if (!this.map.getLayer(LAYER_ARCS)) {
+      this.map.addLayer(this.custom);
+      return;
+    }
+    // A basemap switch (`setStyle`, diffed) keeps a custom layer but not its
+    // place: the new basemap's raster layers land above it and paint over it,
+    // which hid the elevated route and the vehicle on the globe after any
+    // switch. Move it to the top of the stack instead of trusting where it is.
+    // Every overlay installed after it lands above it again, so this restores the registry's draw order.
+    this.map.moveLayer?.(LAYER_ARCS);
   }
 
   setTheme(theme: RouteTheme): void {
@@ -563,20 +619,7 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
     const { program, loc } = this.program(gpu, options.shaderData);
     gl.useProgram(program);
 
-    const pd = options.defaultProjectionData as unknown as Record<string, unknown>;
-    for (const [field, name] of Object.entries(PROJECTION_UNIFORMS)) {
-      const l = loc[name];
-      const v = pd[field];
-      if (!l || v === undefined) continue;
-      if (typeof v === 'number') gl.uniform1f(l, v);
-      else if (typeof v === 'boolean') gl.uniform1i(l, v ? 1 : 0);
-      else {
-        const a = v as ArrayLike<number>;
-        if (a.length === 16) gl.uniformMatrix4fv(l, false, a as Float32List);
-        else if (a.length === 4) gl.uniform4fv(l, a as Float32List);
-        else if (a.length === 2) gl.uniform2fv(l, a as Float32List);
-      }
-    }
+    setProjectionUniforms(gl, loc, options);
 
     // Output-height scaling (CLAUDE.md invariant 4): the setting is pixels at a
     // 1080-high frame, and the drawing buffer is the output frame.

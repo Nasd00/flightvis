@@ -612,6 +612,7 @@ test('every layer module owns at least one source and exports one layer class', 
     'stops.ts',
     'theme.ts',
     'vehicle.ts',
+    'vehicle3d.ts',
   ]);
 });
 

@@ -24,6 +24,9 @@
  *   fv-arrival-ring   the ring radiating from the stop just landed on
  *   fv-stop-dot       visited places
  *   fv-stop-label     their names
+ *   fv-vehicle-3d     the travelling vehicle as a 3D object at arc height
+ *                     (FV-34), on top of everything — on a WebGL 2 context.
+ *                     Otherwise FV-13's ground symbol stands in:
  *   fv-vehicle        the travelling sprite, on top of everything
  *
  * The ring sits directly under the dot so it radiates out from behind the
@@ -47,6 +50,7 @@ import { CountryLayer, type CountryPayload } from './country';
 import { RouteLayer, type RoutePayload } from './route';
 import { StopLayer, type StopPayload } from './stops';
 import { VehicleLayer, type VehiclePayload } from './vehicle';
+import { Vehicle3DLayer, type Vehicle3DPayload } from './vehicle3d';
 import type { RouteTheme } from './theme';
 
 export type { RouteTheme } from './theme';
@@ -69,6 +73,7 @@ export { CountryLayer } from './country';
 export { RouteLayer } from './route';
 export { StopLayer } from './stops';
 export { VehicleLayer } from './vehicle';
+export { Vehicle3DLayer, LAYER_VEHICLE_3D } from './vehicle3d';
 
 /** Everything the map shows at one instant on the timeline. */
 export interface SceneState {
@@ -97,7 +102,9 @@ export class RouteLayers {
   private route: MapLayer<RoutePayload> | null = null;
   private arcs: MapLayer<ArcPayload> | null = null;
   private stops: MapLayer<StopPayload>;
-  private vehicle: MapLayer<VehiclePayload>;
+  /** Exactly one of these two draws the vehicle, chosen as the route is. */
+  private vehicle: MapLayer<VehiclePayload> | null = null;
+  private vehicle3d: MapLayer<Vehicle3DPayload> | null = null;
   private countries: MapLayer<CountryPayload>;
   private ring: MapLayer<ArrivalRingPayload>;
 
@@ -116,7 +123,13 @@ export class RouteLayers {
     this.countries = this.manager.register(new CountryLayer(map, theme));
     this.ring = this.manager.register(new ArrivalRingLayer(map, theme));
     this.stops = this.manager.register(new StopLayer(map, theme));
-    this.vehicle = this.manager.register(new VehicleLayer(map, theme));
+    // The 3D vehicle rides the elevated arcs, so it has the same requirement
+    // and the same fallback: FV-13's ground symbol on a WebGL 1 context.
+    if (this.arcs) {
+      this.vehicle3d = this.manager.register(new Vehicle3DLayer(map, theme));
+    } else {
+      this.vehicle = this.manager.register(new VehicleLayer(map, theme));
+    }
   }
 
   /** Create sources and layers, then replay whatever was last on screen. */
@@ -155,7 +168,20 @@ export class RouteLayers {
       ...scene.stops,
       arrivalAgeMs: scene.ring?.arrivalAgeMs ?? null,
     });
-    this.manager.update(this.vehicle, scene.vehicle);
+    if (this.vehicle) this.manager.update(this.vehicle, scene.vehicle);
+    if (this.vehicle3d) {
+      // Its fades key on the same timeline fields as the ring, so it is handed
+      // those rather than a trigger. The layer compares what it would draw, so
+      // this allocation never causes a write on its own.
+      this.manager.update(this.vehicle3d, {
+        stops: scene.stops.stops,
+        coord: scene.vehicle.coord,
+        transport: scene.vehicle.transport,
+        segment: scene.ring?.segment ?? null,
+        segmentT: scene.ring?.segmentT ?? 0,
+        arrivalAgeMs: scene.ring?.arrivalAgeMs,
+      });
+    }
   }
 
   /** Map-anchored country annotation. Nothing calls this yet — see country.ts. */

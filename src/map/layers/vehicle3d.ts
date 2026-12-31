@@ -1,0 +1,1019 @@
+/**
+ * The travelling vehicle as a 3D object at arc height (FV-34).
+ *
+ * FV-13's vehicle is a symbol layer, and symbols lie on the ground, so it sat
+ * visibly under FV-26's elevated arcs. This is a raw-WebGL MapLibre custom
+ * layer instead, drawn through the same `projectTileFor3D` as the arcs:
+ *
+ *   - **Where.** On the arc's drawn head. The arc ribbon is a strip of chords
+ *     between `legSamples()`; the head is the point at fraction `s` along the
+ *     chord that contains `s`. The vehicle's anchor is that same point (a lerp
+ *     of the two neighbouring samples in Earth-centred metres), and `s` comes
+ *     from the same `headProgress()` the arc layer uses. Both layers therefore
+ *     read one number from the timeline's eased path fraction, in both pacings.
+ *   - **Which way.** Nose along the great circle, pitched along the arc's
+ *     tangent (up climbing, level at the apex, down descending), scaled down by
+ *     `VEHICLE_TILT_FACTOR` and capped so it reads as a slight tilt.
+ *   - **What.** A plane is an original low-poly mesh built in code below (no
+ *     asset, no licence). Ground modes are their existing FV-13 artwork on a
+ *     textured card, oriented and tilted the same way. Every leg is an arc in
+ *     `arc3d.ts` whatever its mode, so every vehicle rides its arc: a car on the
+ *     ground under a bowed route would be the very gap this issue closes.
+ *   - **How big.** The mesh is `VEHICLE_MODEL_LENGTH` of FV-13's sprite box,
+ *     which is a fraction of output height (CLAUDE.md invariant 4). The box is
+ *     converted to metres with the globe's scale at the camera centre, so the
+ *     model is the same share of the frame at 720p, 4K and 9:16.
+ *   - **When.** Visibility is a pure function of the timeline (invariant 1):
+ *     `vehicleDraws()` reads the segment, `segmentT` and `arrivalAgeMs`, never
+ *     a clock. On landing the vehicle stays parked at the stop and fades out
+ *     over `VEHICLE_FADE_OUT_MS`; the next leg's vehicle is invisible for its
+ *     first `VEHICLE_FADE_IN_DELAY` of flight time, then fades in over a further
+ *     `VEHICLE_FADE_IN`.
+ *
+ * Occlusion is MapLibre's own: the globe writes depth and this layer tests
+ * against it, so a vehicle past the horizon is hidden by the planet, partly at
+ * the limb. To keep that test from also burying the model's nose in the ground
+ * at take-off and landing, the model is lifted just enough that its lowest
+ * point clears the surface (`VEHICLE_GROUND_CLEARANCE`). Mid-flight the lift is
+ * zero and the anchor is exactly the arc head.
+ *
+ * GPU state is disposable, as in `arc3d.ts`: geometry is rebuilt on the CPU
+ * every render (a few hundred vertices), textures are re-uploaded from cached
+ * pixels, and a lost context or a style reload rebuilds everything.
+ */
+
+import type {
+  CustomLayerInterface,
+  CustomRenderMethodInput,
+  Map as MLMap,
+} from 'maplibre-gl';
+import type { LngLat } from '../../geo/greatCircle';
+import type { Transport, TransportMode } from '../../trip';
+import type { MapLayer } from '../layerManager';
+import {
+  PROJECTION_UNIFORMS,
+  apexMeters,
+  headProgress,
+  legSamples,
+  mercator,
+  setProjectionUniforms,
+} from './arc3d';
+import type { RouteTheme } from './theme';
+import { TRANSPORT_MODES, spriteUrl, vehicleSizePx } from './vehicle';
+
+export const LAYER_VEHICLE_3D = 'fv-vehicle-3d';
+
+/* ─────────────────────────── tokens (docs/SPEC.md §3, §4) ─────────────────────────── */
+
+/** Arrival: the parked vehicle fades out over this many timeline ms, capped so it ends before the next fade-in starts. */
+export const VEHICLE_FADE_OUT_MS = 180;
+/** Departure: invisible for this fraction of the leg's flight time. */
+export const VEHICLE_FADE_IN_DELAY = 0.05;
+/** ...then fades in over this further fraction of it. */
+export const VEHICLE_FADE_IN = 0.08;
+/** Shown pitch = this × the arc's true climb angle... */
+export const VEHICLE_TILT_FACTOR = 0.6;
+/** ...capped at this many degrees either way. */
+export const VEHICLE_TILT_MAX_DEG = 12;
+/** Nose-to-tail of the mesh as a fraction of FV-13's sprite box (the airliner fills 0.85 of it). */
+export const VEHICLE_MODEL_LENGTH = 0.85;
+/** The model's lowest point stays at least this fraction of its length above the ground. */
+export const VEHICLE_GROUND_CLEARANCE = 0.02;
+/** Light direction in the local east/north/up frame: high, from the north-west, as the FV-13 artwork is shaded. */
+export const VEHICLE_LIGHT: Vec3 = [-0.35, 0.45, 1];
+/** Lambert term: `ambient + diffuse·max(0, n·l)`. */
+export const VEHICLE_AMBIENT = 0.52;
+export const VEHICLE_DIFFUSE = 0.48;
+/**
+ * Drop shadow under the plane, as FV-13's `plane.svg` draws one: the model's
+ * silhouette offset 0.04 east and 0.055 south (fractions of its length), black
+ * at 35 %. Without it a white airliner vanishes on the Light basemap.
+ */
+export const VEHICLE_SHADOW_OFFSET: readonly [east: number, north: number] = [0.04, -0.055];
+export const VEHICLE_SHADOW_ALPHA = 0.35;
+
+/** MapLibre's sphere radius (`GLOBE_RADIUS` in its globe prelude), metres. */
+export const GLOBE_RADIUS_M = 6371008.8;
+/** MapLibre's tile size: `worldSize = 512 · 2^zoom`. */
+const TILE_SIZE = 512;
+
+/* ─────────────────────────────── timing (pure) ─────────────────────────────── */
+
+/**
+ * The part of a timeline segment the vehicle needs. Structural, as in
+ * `arrivalRing.ts`: `sampleFrame`'s `Segment` satisfies it, and the map does
+ * not import the animation module to say so. For a travel segment `stopIndex`
+ * is the stop departed from, which is also the leg's index.
+ */
+export interface VehicleSegment {
+  kind: string;
+  stopIndex: number;
+  durationMs: number;
+  /** Auto pacing: ms at the head of a travel segment standing at the stop. */
+  holdMs?: number;
+}
+
+export interface Vehicle3DPayload {
+  stops: ReadonlyArray<{ coord: LngLat; mode: TransportMode }>;
+  /** The timeline's vehicle position mid-flight; `null` at rest. */
+  coord: LngLat | null;
+  transport: Transport | null;
+  segment: VehicleSegment | null;
+  segmentT: number;
+  /** `FrameState.arrivalAgeMs`; omitted, a dwell's own elapsed time stands in. */
+  arrivalAgeMs?: number | null;
+}
+
+export const NO_VEHICLE_3D: Vehicle3DPayload = {
+  stops: [],
+  coord: null,
+  transport: null,
+  segment: null,
+  segmentT: 0,
+};
+
+/** One vehicle to draw: on leg `leg` at arc fraction `s`. */
+export interface VehicleDraw {
+  leg: number;
+  s: number;
+  alpha: number;
+  mode: TransportMode;
+}
+
+function clamp01(x: number): number {
+  return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+/** Smoothstep on [0, 1]: zero slope at both ends, so a fade never starts or stops with a jolt. */
+export function smooth01(x: number): number {
+  const t = clamp01(x);
+  return t * t * (3 - 2 * t);
+}
+
+/** Flight time fraction of a travel segment: 0 through its hold, then 0 → 1. Mirrors `timeline.flightT`. */
+export function flightFraction(segment: VehicleSegment, segmentT: number): number {
+  const hold = segment.kind === 'travel' ? (segment.holdMs ?? 0) : 0;
+  if (hold <= 0) return clamp01(segmentT);
+  const flight = segment.durationMs - hold;
+  if (flight <= 0) return 1;
+  return clamp01((segmentT * segment.durationMs - hold) / flight);
+}
+
+/** Opacity of a departing vehicle at flight fraction `ft`. */
+export function fadeInAlpha(ft: number): number {
+  return smooth01((ft - VEHICLE_FADE_IN_DELAY) / VEHICLE_FADE_IN);
+}
+
+/**
+ * How long the arrival fade lasts. `VEHICLE_FADE_OUT_MS`, except when the next
+ * leg would start fading in sooner (auto pacing: a 20 ms hold plus 5 % of a
+ * 1 s flight is 70 ms), in which case it ends exactly as the fade-in begins.
+ * The two never overlap, so only one vehicle is ever visible.
+ */
+export function fadeOutMs(segment: VehicleSegment, segmentT: number, ageMs: number): number {
+  if (segment.kind !== 'travel') return VEHICLE_FADE_OUT_MS;
+  const hold = Math.max(0, segment.holdMs ?? 0);
+  const flight = Math.max(0, segment.durationMs - hold);
+  const ageAtDeparture = ageMs - clamp01(segmentT) * segment.durationMs;
+  const fadeInStarts = ageAtDeparture + hold + VEHICLE_FADE_IN_DELAY * flight;
+  return Math.max(0, Math.min(VEHICLE_FADE_OUT_MS, fadeInStarts));
+}
+
+/** Opacity of the vehicle parked at the stop it landed on `ageMs` ago. */
+export function fadeOutAlpha(ageMs: number, durationMs: number): number {
+  if (!(durationMs > 0)) return 0;
+  return 1 - smooth01(ageMs / durationMs);
+}
+
+/**
+ * What to draw at this timeline position: at most the landed vehicle fading at
+ * its stop and the departing one fading in on its leg, never both at once.
+ * Pure and total; `samePayload` and the renderer both read only this.
+ */
+export function vehicleDraws(p: Vehicle3DPayload): VehicleDraw[] {
+  const out: VehicleDraw[] = [];
+  const seg = p.segment;
+  const stops = p.stops;
+
+  // The landed vehicle: parked at the end of the leg it arrived by.
+  if (seg) {
+    const age =
+      p.arrivalAgeMs !== undefined
+        ? p.arrivalAgeMs
+        : seg.kind === 'dwell' && seg.stopIndex > 0
+          ? clamp01(p.segmentT) * seg.durationMs
+          : null;
+    const k = seg.stopIndex;
+    if (age !== null && age >= 0 && k > 0 && k < stops.length) {
+      const alpha = fadeOutAlpha(age, fadeOutMs(seg, p.segmentT, age));
+      if (alpha > 0) out.push({ leg: k - 1, s: 1, alpha, mode: stops[k].mode });
+    }
+  }
+
+  // The departing vehicle, on its leg at the timeline's eased fraction.
+  if (p.coord && p.transport) {
+    const leg = seg && seg.kind === 'travel' ? seg.stopIndex : -1;
+    if (leg >= 0 && leg + 1 < stops.length) {
+      const alpha = seg ? fadeInAlpha(flightFraction(seg, p.segmentT)) : 1;
+      if (alpha > 0) {
+        const s = headProgress(stops[leg].coord, stops[leg + 1].coord, p.coord);
+        out.push({ leg, s, alpha, mode: p.transport.mode });
+      }
+    }
+  }
+  return out;
+}
+
+export function sameDraws(a: VehicleDraw[], b: VehicleDraw[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.leg !== y.leg || x.s !== y.s || x.alpha !== y.alpha || x.mode !== y.mode) return false;
+  }
+  return true;
+}
+
+/* ─────────────────────────────── 3D maths (pure) ─────────────────────────────── */
+
+export type Vec3 = [number, number, number];
+
+const D2R = Math.PI / 180;
+
+const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: Vec3, b: Vec3): Vec3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const len = (a: Vec3): number => Math.hypot(a[0], a[1], a[2]);
+const norm = (a: Vec3): Vec3 => {
+  const l = len(a);
+  return l > 0 ? scale(a, 1 / l) : [0, 0, 0];
+};
+
+/** Earth-centred position in metres of `lng, lat` at `h` metres above MapLibre's sphere. */
+export function toEcef(lng: number, lat: number, h: number): Vec3 {
+  const r = GLOBE_RADIUS_M + h;
+  const la = lat * D2R;
+  const lo = lng * D2R;
+  return [r * Math.cos(la) * Math.cos(lo), r * Math.cos(la) * Math.sin(lo), r * Math.sin(la)];
+}
+
+/** Inverse of `toEcef`: `[lng, lat, h]`. */
+export function fromEcef(p: Vec3): Vec3 {
+  const r = len(p);
+  return [Math.atan2(p[1], p[0]) / D2R, Math.asin(p[2] / r) / D2R, r - GLOBE_RADIUS_M];
+}
+
+/** Local east, north and up unit vectors at a point. */
+export function enuFrame(lng: number, lat: number): { east: Vec3; north: Vec3; up: Vec3 } {
+  const la = lat * D2R;
+  const lo = lng * D2R;
+  return {
+    east: [-Math.sin(lo), Math.cos(lo), 0],
+    north: [-Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la)],
+    up: [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)],
+  };
+}
+
+export interface LegArc {
+  km: number;
+  /** Centreline samples in Earth-centred metres, `s = i / (n - 1)`. */
+  ecef: Vec3[];
+  /** Unit vectors of the endpoints, for the great-circle heading. */
+  a: Vec3;
+  b: Vec3;
+}
+
+export function legArc(from: LngLat, to: LngLat): LegArc {
+  const { km, samples } = legSamples(from, to);
+  return {
+    km,
+    ecef: samples.map(([lng, lat, h]) => toEcef(lng, lat, h)),
+    a: norm(toEcef(from[0], from[1], 0)),
+    b: norm(toEcef(to[0], to[1], 0)),
+  };
+}
+
+/** The arc's drawn point at fraction `s`: on the chord between the two samples either side, as the ribbon is. */
+export function arcPointAt(arc: LegArc, s: number): Vec3 {
+  const n = arc.ecef.length - 1;
+  if (n <= 0) return arc.ecef[0] ?? [GLOBE_RADIUS_M, 0, 0];
+  const x = clamp01(s) * n;
+  const i = Math.min(n - 1, Math.floor(x));
+  const f = x - i;
+  const p = arc.ecef[i];
+  const q = arc.ecef[i + 1];
+  return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f];
+}
+
+/** The arc's true climb angle at `s`, radians: up on the way out, zero at the apex, down on the way in. */
+export function arcClimb(km: number, s: number): number {
+  const theta = (km * 1000) / GLOBE_RADIUS_M;
+  if (!(theta > 0)) return 0;
+  const x = clamp01(s);
+  const h = apexMeters(km) * Math.sin(Math.PI * x);
+  const dhds = apexMeters(km) * Math.PI * Math.cos(Math.PI * x);
+  return Math.atan2(dhds, theta * (GLOBE_RADIUS_M + h));
+}
+
+/** The pitch actually shown: the climb, scaled and capped (`docs/SPEC.md` §3). */
+export function shownPitch(km: number, s: number): number {
+  const cap = VEHICLE_TILT_MAX_DEG * D2R;
+  return Math.max(-cap, Math.min(cap, VEHICLE_TILT_FACTOR * arcClimb(km, s)));
+}
+
+export interface Pose {
+  anchor: Vec3;
+  /** Model axes in Earth-centred space: right (+x), forward (+y, the nose), up (+z). */
+  right: Vec3;
+  forward: Vec3;
+  up: Vec3;
+  /** Pitch shown, radians, nose-up positive. */
+  pitch: number;
+}
+
+/** Position and orientation of a vehicle at `s` along `arc`. */
+export function poseAt(arc: LegArc, s: number): Pose {
+  const anchor = arcPointAt(arc, s);
+  const radial = norm(anchor);
+  // Great-circle heading: the tangent of the circle through A and B, here.
+  let horizontal = norm(cross(cross(arc.a, arc.b), radial));
+  if (len(horizontal) < 0.5) {
+    // Zero-length or antipodal leg: no defined circle, so face north.
+    const [lng, lat] = fromEcef(anchor);
+    horizontal = enuFrame(lng, lat).north;
+  }
+  const pitch = shownPitch(arc.km, s);
+  const c = Math.cos(pitch);
+  const sn = Math.sin(pitch);
+  const forward = add(scale(horizontal, c), scale(radial, sn));
+  const up = add(scale(horizontal, -sn), scale(radial, c));
+  return { anchor, right: cross(forward, up), forward, up, pitch };
+}
+
+/** Metres per CSS pixel at the camera centre: MapLibre scales its globe so the centre matches mercator. */
+export function metresPerPixel(zoom: number, centreLat: number): number {
+  return (2 * Math.PI * GLOBE_RADIUS_M * Math.cos(centreLat * D2R)) / (TILE_SIZE * 2 ** zoom);
+}
+
+/* ─────────────────────────────── the mesh (pure) ─────────────────────────────── */
+
+/**
+ * Flat-shaded triangles in model space: length 1 nose (+y) to tail, +x right,
+ * +z up. Nine floats per vertex: position, outward face normal, colour.
+ */
+export interface Mesh {
+  data: Float32Array;
+  count: number;
+}
+
+type Rgb = Vec3;
+const hex = (h: string): Rgb => [0, 2, 4].map((i) => parseInt(h.slice(1 + i, 3 + i), 16) / 255) as Rgb;
+
+/** Plane palette, sampled from FV-13's `plane.svg` so the two read as one aircraft. */
+export const PLANE_COLORS = {
+  body: hex('#f4f6f9'),
+  wing: hex('#dde3ea'),
+  engine: hex('#9aa3b0'),
+  fin: hex('#2f6fd6'),
+} as const;
+
+class MeshBuilder {
+  private out: number[] = [];
+
+  /** A triangle, its normal turned away from `inside`. */
+  tri(a: Vec3, b: Vec3, c: Vec3, inside: Vec3, color: Rgb): void {
+    let n = norm(cross(add(b, scale(a, -1)), add(c, scale(a, -1))));
+    const centroid = scale(add(add(a, b), c), 1 / 3);
+    if (dot(n, add(centroid, scale(inside, -1))) < 0) n = scale(n, -1);
+    for (const v of [a, b, c]) this.out.push(v[0], v[1], v[2], n[0], n[1], n[2], color[0], color[1], color[2]);
+  }
+
+  /** A convex outline extruded by `offset`, with both caps. */
+  prism(outline: Vec3[], offset: Vec3, color: Rgb): void {
+    const other = outline.map((p) => add(p, offset));
+    const all = [...outline, ...other];
+    const inside = scale(all.reduce((s, p) => add(s, p), [0, 0, 0] as Vec3), 1 / all.length);
+    for (let i = 1; i + 1 < outline.length; i++) {
+      this.tri(outline[0], outline[i], outline[i + 1], inside, color);
+      this.tri(other[0], other[i], other[i + 1], inside, color);
+    }
+    for (let i = 0; i < outline.length; i++) {
+      const j = (i + 1) % outline.length;
+      this.tri(outline[i], outline[j], other[j], inside, color);
+      this.tri(outline[i], other[j], other[i], inside, color);
+    }
+  }
+
+  /**
+   * A tube along y through rings of `[y, radius, zCentre]`, `sides` facets
+   * round, capped where a ring has radius 0 or at the ends.
+   */
+  tube(x: number, rings: ReadonlyArray<readonly [number, number, number]>, sides: number, color: Rgb, capColor = color): void {
+    const ring = (y: number, r: number, zc: number): Vec3[] =>
+      Array.from({ length: sides }, (_, k) => {
+        const a = (2 * Math.PI * (k + 0.5)) / sides;
+        return [x + r * Math.cos(a), y, zc + r * Math.sin(a)] as Vec3;
+      });
+    for (let i = 0; i + 1 < rings.length; i++) {
+      const [y0, r0, z0] = rings[i];
+      const [y1, r1, z1] = rings[i + 1];
+      const inside: Vec3 = [x, (y0 + y1) / 2, (z0 + z1) / 2];
+      const p = ring(y0, r0, z0);
+      const q = ring(y1, r1, z1);
+      for (let k = 0; k < sides; k++) {
+        const m = (k + 1) % sides;
+        if (r0 > 0) this.tri(p[k], p[m], q[m], inside, color);
+        if (r1 > 0) this.tri(p[k], q[m], q[k], inside, color);
+      }
+    }
+    const cap = (y: number, r: number, zc: number, inward: number): void => {
+      if (r <= 0) return;
+      const pts = ring(y, r, zc);
+      const centre: Vec3 = [x, y, zc];
+      const inside: Vec3 = [x, y + inward, zc];
+      for (let k = 0; k < sides; k++) this.tri(centre, pts[k], pts[(k + 1) % sides], inside, capColor);
+    };
+    const first = rings[0];
+    const last = rings[rings.length - 1];
+    cap(first[0], first[1], first[2], last[0] - first[0]);
+    cap(last[0], last[1], last[2], first[0] - last[0]);
+  }
+
+  build(): Mesh {
+    return { data: new Float32Array(this.out), count: this.out.length / 9 };
+  }
+}
+
+/**
+ * An original low-poly airliner: octagonal fuselage, swept low wings with a
+ * little dihedral, two underslung engines, tailplane and a blue fin. About 280
+ * triangles. Proportions follow FV-13's top-down `plane.svg` (span ≈ length).
+ */
+export function buildPlaneMesh(): Mesh {
+  const m = new MeshBuilder();
+  const C = PLANE_COLORS;
+  // Fuselage: [y, radius, z of axis]. Nose cone, constant barrel, upswept tail cone.
+  m.tube(
+    0,
+    [
+      [0.5, 0, 0],
+      [0.465, 0.026, -0.004],
+      [0.41, 0.046, 0],
+      [0.33, 0.052, 0],
+      [-0.26, 0.052, 0],
+      [-0.4, 0.034, 0.014],
+      [-0.5, 0.012, 0.03],
+    ],
+    8,
+    C.body,
+  );
+  // Wings: swept, low-set, tips raised for dihedral; 0.012 thick.
+  for (const sx of [1, -1]) {
+    const w = (x: number, y: number, z: number): Vec3 => [sx * x, y, z];
+    m.prism([w(0.03, 0.1, -0.026), w(0.47, -0.17, 0.004), w(0.47, -0.235, 0.004), w(0.03, -0.1, -0.026)], [0, 0, 0.012], C.wing);
+    m.prism([w(0.02, -0.36, 0.012), w(0.17, -0.45, 0.022), w(0.17, -0.485, 0.022), w(0.02, -0.47, 0.012)], [0, 0, 0.008], C.wing);
+    m.tube(sx * 0.175, [[0.045, 0.018, -0.052], [0.035, 0.024, -0.052], [-0.06, 0.022, -0.052], [-0.075, 0.014, -0.052]], 8, C.engine, hex('#3a414b'));
+  }
+  // Fin: a swept slab in the y–z plane.
+  m.prism([[-0.005, -0.32, 0.035], [-0.005, -0.455, 0.2], [-0.005, -0.495, 0.2], [-0.005, -0.49, 0.03]], [0.01, 0, 0], C.fin);
+  return m.build();
+}
+
+/* ─────────────────────── per-frame vertices (pure, CPU) ─────────────────────── */
+
+/** Floats per vertex in the mesh's GPU buffer: mercX, mercY, elev, r, g, b. */
+export const MESH_STRIDE = 6;
+/** Floats per vertex in the card's GPU buffer: mercX, mercY, elev, u, v. */
+export const CARD_STRIDE = 5;
+
+/** Two triangles, `[x, y, u, v]`, nose at +y; the sprite's top edge (v = 0) is the nose. */
+const CARD: ReadonlyArray<readonly [number, number, number, number]> = [
+  [-0.5, 0.5, 0, 0], [0.5, 0.5, 1, 0], [0.5, -0.5, 1, 1],
+  [-0.5, 0.5, 0, 0], [0.5, -0.5, 1, 1], [-0.5, -0.5, 0, 1],
+];
+
+/**
+ * Model space → Earth-centred metres for `pose` at `size` metres per model
+ * unit, then lifted along the anchor's up so the lowest vertex clears the
+ * ground by `VEHICLE_GROUND_CLEARANCE`. Returns the world positions.
+ */
+export function placeVertices(local: ArrayLike<number>, stride: number, count: number, pose: Pose, size: number): Vec3[] {
+  const world: Vec3[] = new Array(count);
+  let lowest = Infinity;
+  for (let i = 0; i < count; i++) {
+    const o = i * stride;
+    const x = local[o] * size;
+    const y = local[o + 1] * size;
+    const z = local[o + 2] * size;
+    const p: Vec3 = [
+      pose.anchor[0] + pose.right[0] * x + pose.forward[0] * y + pose.up[0] * z,
+      pose.anchor[1] + pose.right[1] * x + pose.forward[1] * y + pose.up[1] * z,
+      pose.anchor[2] + pose.right[2] * x + pose.forward[2] * y + pose.up[2] * z,
+    ];
+    world[i] = p;
+    lowest = Math.min(lowest, len(p) - GLOBE_RADIUS_M);
+  }
+  const lift = Math.max(0, VEHICLE_GROUND_CLEARANCE * size - lowest);
+  if (lift > 0) {
+    const r = norm(pose.anchor);
+    for (let i = 0; i < count; i++) world[i] = add(world[i], scale(r, lift));
+  }
+  return world;
+}
+
+/** Write one world point as `mercX, mercY, elev`, longitude unwrapped to within 180° of `refLng`. */
+function writeMercator(out: Float32Array, o: number, p: Vec3, refLng: number): void {
+  let [lng, lat, h] = fromEcef(p);
+  while (lng - refLng > 180) lng -= 360;
+  while (lng - refLng < -180) lng += 360;
+  const [mx, my] = mercator([lng, lat]);
+  out[o] = mx;
+  out[o + 1] = my;
+  out[o + 2] = h;
+}
+
+/** Shade a face normal (model space) under `VEHICLE_LIGHT`, both expressed in the pose's frame. */
+export function shade(n: Vec3, pose: Pose, light: Vec3): number {
+  const w: Vec3 = [
+    pose.right[0] * n[0] + pose.forward[0] * n[1] + pose.up[0] * n[2],
+    pose.right[1] * n[0] + pose.forward[1] * n[1] + pose.up[1] * n[2],
+    pose.right[2] * n[0] + pose.forward[2] * n[1] + pose.up[2] * n[2],
+  ];
+  return VEHICLE_AMBIENT + VEHICLE_DIFFUSE * Math.max(0, dot(w, light));
+}
+
+/** The light as an Earth-centred unit vector at `anchor`. */
+export function lightAt(anchor: Vec3): Vec3 {
+  const [lng, lat] = fromEcef(anchor);
+  const { east, north, up } = enuFrame(lng, lat);
+  const l = norm(VEHICLE_LIGHT);
+  return norm(add(add(scale(east, l[0]), scale(north, l[1])), scale(up, l[2])));
+}
+
+/**
+ * The mesh at `pose`, ready for the GPU; and, when `shadow` is given, its drop
+ * shadow: every vertex flattened onto the model's lowest plane and pushed
+ * `VEHICLE_SHADOW_OFFSET` along the local east/north.
+ */
+export function meshVertices(
+  mesh: Mesh,
+  pose: Pose,
+  size: number,
+  out: Float32Array,
+  shadow?: Float32Array,
+): number {
+  const world = placeVertices(mesh.data, 9, mesh.count, pose, size);
+  const light = lightAt(pose.anchor);
+  const [refLng, refLat] = fromEcef(pose.anchor);
+  let zMin = Infinity;
+  for (let i = 0; i < mesh.count; i++) zMin = Math.min(zMin, mesh.data[i * 9 + 2]);
+  const { east, north } = enuFrame(refLng, refLat);
+  const offset = add(scale(east, VEHICLE_SHADOW_OFFSET[0] * size), scale(north, VEHICLE_SHADOW_OFFSET[1] * size));
+  for (let i = 0; i < mesh.count; i++) {
+    const o = i * 9;
+    const k = shade([mesh.data[o + 3], mesh.data[o + 4], mesh.data[o + 5]], pose, light);
+    const w = i * MESH_STRIDE;
+    writeMercator(out, w, world[i], refLng);
+    out[w + 3] = Math.min(1, mesh.data[o + 6] * k);
+    out[w + 4] = Math.min(1, mesh.data[o + 7] * k);
+    out[w + 5] = Math.min(1, mesh.data[o + 8] * k);
+    if (shadow) {
+      const flat = add(add(world[i], scale(pose.up, -(mesh.data[o + 2] - zMin) * size)), offset);
+      writeMercator(shadow, w, flat, refLng);
+      shadow[w + 3] = 0;
+      shadow[w + 4] = 0;
+      shadow[w + 5] = 0;
+    }
+  }
+  return mesh.count;
+}
+
+/** A ground mode's sprite card at `pose`, ready for the GPU. */
+export function cardVertices(pose: Pose, size: number, out: Float32Array): number {
+  const local = CARD.flatMap(([x, y]) => [x, y, 0]);
+  const world = placeVertices(local, 3, CARD.length, pose, size);
+  const refLng = fromEcef(pose.anchor)[0];
+  CARD.forEach(([, , u, v], i) => {
+    const w = i * CARD_STRIDE;
+    writeMercator(out, w, world[i], refLng);
+    out[w + 3] = u;
+    out[w + 4] = v;
+  });
+  return CARD.length;
+}
+
+/* ──────────────────────────────────── WebGL ──────────────────────────────────── */
+
+/** True when the vehicle can be drawn in 3D: the same WebGL 2 requirement as the arcs. */
+export { supportsElevatedArcs as supportsVehicle3D } from './arc3d';
+
+const MESH_VS = (prelude: string, define: string): string => `#version 300 es
+${prelude}
+${define}
+in vec2 a_pos; in float a_elev; in vec3 a_color;
+out vec3 v_color;
+void main() {
+  gl_Position = projectTileFor3D(a_pos, a_elev);
+  v_color = a_color;
+}`;
+
+const MESH_FS = `#version 300 es
+precision highp float;
+uniform float u_alpha;
+in vec3 v_color; out vec4 o;
+void main() { o = vec4(v_color * u_alpha, u_alpha); }`;
+
+const CARD_VS = (prelude: string, define: string): string => `#version 300 es
+${prelude}
+${define}
+in vec2 a_pos; in float a_elev; in vec2 a_uv;
+out vec2 v_uv;
+void main() {
+  gl_Position = projectTileFor3D(a_pos, a_elev);
+  v_uv = a_uv;
+}`;
+
+const CARD_FS = `#version 300 es
+precision highp float;
+uniform float u_alpha;
+uniform sampler2D u_tex;
+in vec2 v_uv; out vec4 o;
+void main() {
+  vec4 c = texture(u_tex, v_uv); // premultiplied on upload
+  if (c.a < 0.01) discard;
+  o = c * u_alpha;
+}`;
+
+type Attr = readonly [name: string, size: number, offset: number];
+const MESH_ATTRS: readonly Attr[] = [['a_pos', 2, 0], ['a_elev', 1, 2], ['a_color', 3, 3]];
+const CARD_ATTRS: readonly Attr[] = [['a_pos', 2, 0], ['a_elev', 1, 2], ['a_uv', 2, 3]];
+const UNIFORMS = ['u_alpha', 'u_tex', ...Object.values(PROJECTION_UNIFORMS)];
+
+interface Program {
+  program: WebGLProgram;
+  loc: Record<string, WebGLUniformLocation | null>;
+}
+
+interface Batch {
+  vao: WebGLVertexArrayObject;
+  vbo: WebGLBuffer;
+}
+
+interface GpuState {
+  gl: WebGL2RenderingContext;
+  programs: Map<string, Program>;
+  mesh: Batch;
+  card: Batch;
+  textures: Map<TransportMode, WebGLTexture>;
+}
+
+/** Side of the square raster each ground-mode sprite is drawn into: fixed, so every device uploads the same pixels. */
+const CARD_RASTER_PX = 256;
+
+export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
+  readonly id = 'vehicle3d';
+
+  private map: MLMap;
+  private payload: Vehicle3DPayload = NO_VEHICLE_3D;
+  private draws: VehicleDraw[] = [];
+  private arcs = new Map<string, LegArc>();
+  private readonly mesh = buildPlaneMesh();
+  private readonly meshOut = new Float32Array(this.mesh.count * MESH_STRIDE);
+  private readonly shadowOut = new Float32Array(this.mesh.count * MESH_STRIDE);
+  private readonly cardOut = new Float32Array(CARD.length * CARD_STRIDE);
+  private rasters = new Map<TransportMode, ImageData>();
+  private gpu: GpuState | null = null;
+  private destroyed = false;
+  /** True between an update and the settling redraw that follows it. */
+  private unsettled = false;
+  private listening = false;
+  /** Vehicles drawn since install; a cheap probe for diagnostics. */
+  drawn = 0;
+
+  private readonly onContextLost = (): void => {
+    this.gpu = null;
+  };
+
+  /** As in `arc3d.ts`: a restored context rebuilds the style without custom layers. */
+  private readonly onContextRestored = (): void => {
+    if (this.map.isStyleLoaded()) this.addAfterRestore();
+    else this.map.once('style.load', this.addAfterRestore);
+  };
+
+  private readonly addAfterRestore = (): void => {
+    if (this.map.getLayer(LAYER_VEHICLE_3D)) return;
+    this.map.addLayer(this.custom);
+    this.map.triggerRepaint();
+  };
+
+  private readonly custom: CustomLayerInterface = {
+    id: LAYER_VEHICLE_3D,
+    type: 'custom',
+    renderingMode: '3d',
+    onAdd: () => {
+      this.gpu = null;
+    },
+    onRemove: (_map, gl) => {
+      this.release(gl as WebGL2RenderingContext);
+    },
+    render: (gl, options) => {
+      this.render(gl as WebGL2RenderingContext, options);
+    },
+  };
+
+  constructor(map: MLMap, _theme: RouteTheme) {
+    this.map = map;
+    map.on?.('webglcontextlost', this.onContextLost);
+    map.on?.('webglcontextrestored', this.onContextRestored);
+    this.loadSprites();
+  }
+
+  /** Added last, so it draws over the stop pills like FV-13's symbol did. */
+  install(): void {
+    if (!this.map.getLayer(LAYER_VEHICLE_3D)) {
+      this.map.addLayer(this.custom);
+      return;
+    }
+    // A basemap switch (`setStyle`, diffed) keeps a custom layer but not its
+    // place: the new basemap's raster layers land above it and paint over it,
+    // which hid the elevated route and the vehicle on the globe after any
+    // switch. Move it to the top of the stack instead of trusting where it is.
+    // It is installed last, so this puts it back on top.
+    this.map.moveLayer?.(LAYER_VEHICLE_3D);
+  }
+
+  /** Lit, not themed: the model carries its own colours, as the sprites do. */
+  setTheme(_theme: RouteTheme): void {}
+
+  samePayload(prev: Vehicle3DPayload, next: Vehicle3DPayload): boolean {
+    return prev.stops === next.stops && sameDraws(vehicleDraws(prev), vehicleDraws(next));
+  }
+
+  update(payload: Vehicle3DPayload): void {
+    this.payload = payload;
+    this.draws = vehicleDraws(payload);
+    this.watchIdle();
+    this.unsettled = true;
+    this.map.triggerRepaint?.();
+  }
+
+  /**
+   * Redraw once more when the map first goes idle after a frame changed.
+   *
+   * Inherited from FV-13's symbol vehicle, whose `onIdle` did this for the
+   * whole map: for the one render after a camera jump MapLibre still places
+   * symbols (the stop pills) from the previous view's tiles, so a pill could
+   * land a fraction of a pixel off depending on where the timeline came from —
+   * measured again here as 841 px at ≤ 2 LSB around a pill when this layer
+   * replaced the symbol and the redraw went with it. One synchronous redraw
+   * inside `idle`, which the scrub path and the exporter both wait for, gives
+   * the frame any history would have given.
+   */
+  private readonly onIdle = (): void => {
+    if (!this.unsettled || this.destroyed) return;
+    this.unsettled = false;
+    this.map.redraw?.();
+  };
+
+  /** Lazily, so a map that never shows a vehicle carries no listener. */
+  private watchIdle(): void {
+    if (this.listening || typeof this.map.on !== 'function') return;
+    this.listening = true;
+    this.map.on('idle', this.onIdle);
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    if (this.listening) this.map.off?.('idle', this.onIdle);
+    this.listening = false;
+    this.map.off?.('webglcontextlost', this.onContextLost);
+    this.map.off?.('webglcontextrestored', this.onContextRestored);
+    this.map.off?.('style.load', this.addAfterRestore);
+    if (this.map.getLayer(LAYER_VEHICLE_3D)) this.map.removeLayer(LAYER_VEHICLE_3D);
+    this.gpu = null;
+  }
+
+  /* ─── CPU ─── */
+
+  private arcFor(leg: number): LegArc | null {
+    const a = this.payload.stops[leg]?.coord;
+    const b = this.payload.stops[leg + 1]?.coord;
+    if (!a || !b) return null;
+    const key = `${a[0]},${a[1]};${b[0]},${b[1]}`;
+    let arc = this.arcs.get(key);
+    if (!arc) {
+      if (this.arcs.size > 512) this.arcs.clear();
+      arc = legArc(a, b);
+      this.arcs.set(key, arc);
+    }
+    return arc;
+  }
+
+  /** The sprite box in metres for this camera: `VEHICLE_SIZE` of the viewport, as FV-13 sizes it. */
+  private boxMetres(): number {
+    const h = this.map.getContainer?.()?.clientHeight ?? 0;
+    const zoom = this.map.getZoom();
+    return vehicleSizePx(h, zoom) * metresPerPixel(zoom, this.map.getCenter().lat);
+  }
+
+  private loadSprites(): void {
+    if (typeof Image === 'undefined' || typeof document === 'undefined') return;
+    for (const mode of TRANSPORT_MODES) {
+      if (mode === 'plane') continue;
+      const img = new Image(CARD_RASTER_PX, CARD_RASTER_PX);
+      img.src = spriteUrl(mode);
+      img
+        .decode()
+        .then(() => {
+          if (this.destroyed) return;
+          const canvas = document.createElement('canvas');
+          canvas.width = CARD_RASTER_PX;
+          canvas.height = CARD_RASTER_PX;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+          ctx.drawImage(img, 0, 0, CARD_RASTER_PX, CARD_RASTER_PX);
+          this.rasters.set(mode, ctx.getImageData(0, 0, CARD_RASTER_PX, CARD_RASTER_PX));
+          this.map.triggerRepaint?.();
+        })
+        .catch((err: unknown) => {
+          console.warn(`[vehicle3d] could not load ${spriteUrl(mode)}`, err);
+        });
+    }
+  }
+
+  /* ─── GPU ─── */
+
+  private release(gl: WebGL2RenderingContext): void {
+    const gpu = this.gpu;
+    this.gpu = null;
+    if (!gpu || gpu.gl !== gl || gl.isContextLost()) return;
+    for (const p of gpu.programs.values()) gl.deleteProgram(p.program);
+    for (const b of [gpu.mesh, gpu.card]) {
+      gl.deleteVertexArray(b.vao);
+      gl.deleteBuffer(b.vbo);
+    }
+    for (const t of gpu.textures.values()) gl.deleteTexture(t);
+  }
+
+  private batch(gl: WebGL2RenderingContext, attrs: readonly Attr[], stride: number): Batch | null {
+    const vao = gl.createVertexArray();
+    const vbo = gl.createBuffer();
+    if (!vao || !vbo) return null;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    attrs.forEach(([, size, offset], index) => {
+      gl.enableVertexAttribArray(index);
+      gl.vertexAttribPointer(index, size, gl.FLOAT, false, stride * 4, offset * 4);
+    });
+    gl.bindVertexArray(null);
+    return { vao, vbo };
+  }
+
+  private ensureGpu(gl: WebGL2RenderingContext): GpuState | null {
+    if (this.gpu && this.gpu.gl === gl) return this.gpu;
+    const mesh = this.batch(gl, MESH_ATTRS, MESH_STRIDE);
+    const card = this.batch(gl, CARD_ATTRS, CARD_STRIDE);
+    if (!mesh || !card) return null;
+    this.gpu = { gl, programs: new Map(), mesh, card, textures: new Map() };
+    return this.gpu;
+  }
+
+  private program(
+    gpu: GpuState,
+    kind: 'mesh' | 'card',
+    shaderData: CustomRenderMethodInput['shaderData'],
+  ): Program {
+    const key = `${kind}:${shaderData.variantName}`;
+    const cached = gpu.programs.get(key);
+    if (cached) return cached;
+    const gl = gpu.gl;
+    const compile = (type: number, src: string): WebGLShader => {
+      const s = gl.createShader(type)!;
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        throw new Error(`vehicle3d shader: ${gl.getShaderInfoLog(s) ?? 'compile failed'}`);
+      }
+      return s;
+    };
+    const vsrc = kind === 'mesh' ? MESH_VS : CARD_VS;
+    const vs = compile(gl.VERTEX_SHADER, vsrc(shaderData.vertexShaderPrelude, shaderData.define));
+    const fs = compile(gl.FRAGMENT_SHADER, kind === 'mesh' ? MESH_FS : CARD_FS);
+    const program = gl.createProgram()!;
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    (kind === 'mesh' ? MESH_ATTRS : CARD_ATTRS).forEach(([name], i) => gl.bindAttribLocation(program, i, name));
+    gl.linkProgram(program);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(`vehicle3d link: ${gl.getProgramInfoLog(program) ?? 'link failed'}`);
+    }
+    const loc: Program['loc'] = {};
+    for (const name of UNIFORMS) loc[name] = gl.getUniformLocation(program, name);
+    const entry = { program, loc };
+    gpu.programs.set(key, entry);
+    return entry;
+  }
+
+  private texture(gpu: GpuState, mode: TransportMode): WebGLTexture | null {
+    const have = gpu.textures.get(mode);
+    if (have) return have;
+    const raster = this.rasters.get(mode);
+    if (!raster) return null;
+    const gl = gpu.gl;
+    const tex = gl.createTexture();
+    if (!tex) return null;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, raster);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gpu.textures.set(mode, tex);
+    return tex;
+  }
+
+  private render(gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
+    if (this.draws.length === 0) return;
+    const gpu = this.ensureGpu(gl);
+    if (!gpu) return;
+    const box = this.boxMetres();
+    if (!(box > 0)) return;
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.disable(gl.CULL_FACE);
+
+    for (const d of this.draws) {
+      const arc = this.arcFor(d.leg);
+      if (!arc) continue;
+      const pose = poseAt(arc, d.s);
+      if (d.mode === 'plane') {
+        const n = meshVertices(this.mesh, pose, box * VEHICLE_MODEL_LENGTH, this.meshOut, this.shadowOut);
+        const { program, loc } = this.program(gpu, 'mesh', options.shaderData);
+        gl.useProgram(program);
+        setProjectionUniforms(gl, loc, options);
+        gl.bindVertexArray(gpu.mesh.vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, gpu.mesh.vbo);
+        // Shadow: the flattened silhouette overlaps itself (both faces of every
+        // slab, wing over fuselage), so the stencil lets each pixel take it
+        // once and the tone stays even. This layer draws last in the frame;
+        // MapLibre re-clears the stencil for its own clipping before it reuses
+        // it, and `setDirty()` after a custom layer resets its cached state.
+        gl.bufferData(gl.ARRAY_BUFFER, this.shadowOut, gl.DYNAMIC_DRAW);
+        gl.uniform1f(loc.u_alpha, d.alpha * VEHICLE_SHADOW_ALPHA);
+        gl.depthMask(false);
+        gl.enable(gl.STENCIL_TEST);
+        gl.stencilMask(0xff);
+        gl.clearStencil(0);
+        gl.clear(gl.STENCIL_BUFFER_BIT);
+        gl.stencilFunc(gl.EQUAL, 0, 0xff);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+        gl.drawArrays(gl.TRIANGLES, 0, n);
+        gl.disable(gl.STENCIL_TEST);
+
+        gl.bufferData(gl.ARRAY_BUFFER, this.meshOut, gl.DYNAMIC_DRAW);
+        gl.uniform1f(loc.u_alpha, d.alpha);
+        // Depth first, colour second: only the nearest surface is coloured, so
+        // a fading model shows no inner faces through its skin.
+        gl.colorMask(false, false, false, false);
+        gl.depthMask(true);
+        gl.drawArrays(gl.TRIANGLES, 0, n);
+        gl.colorMask(true, true, true, true);
+        gl.depthMask(false);
+        gl.drawArrays(gl.TRIANGLES, 0, n);
+      } else {
+        const tex = this.texture(gpu, d.mode);
+        if (!tex) continue;
+        const n = cardVertices(pose, box, this.cardOut);
+        const { program, loc } = this.program(gpu, 'card', options.shaderData);
+        gl.useProgram(program);
+        setProjectionUniforms(gl, loc, options);
+        gl.uniform1f(loc.u_alpha, d.alpha);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.uniform1i(loc.u_tex, 0);
+        gl.bindVertexArray(gpu.card.vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, gpu.card.vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, this.cardOut, gl.DYNAMIC_DRAW);
+        gl.depthMask(false);
+        gl.drawArrays(gl.TRIANGLES, 0, n);
+      }
+      this.drawn += 1;
+    }
+    gl.bindVertexArray(null);
+  }
+}
