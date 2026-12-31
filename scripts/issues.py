@@ -1294,7 +1294,7 @@ pacing modes)
 
     issue("FV-41", "Arrival and departure choreography",
           "M2 Visual parity", "B", "P2", extra_labels=["from-user-feedback"],
-          blocked_by=["FV-39", "FV-40", "FV-29", "FV-30", "FV-33"], body="""
+          blocked_by=["FV-39", "FV-40", "FV-29", "FV-30", "FV-33", "FV-48"], body="""
 **Objective** — Product-owner comparison, 2026-12-31: mult.dev gives each
 destination a little more time to register; ours can feel rushed, especially
 on consecutive short flights. Keep camera motion continuous.
@@ -1537,6 +1537,33 @@ else text before the first comma, else the full name). Let the user override it.
 - Pill shows the override at globe zoom; preview = export by hash.
 
 **Touches** — `src/trip.ts`, `src/ui/StopList.tsx`, `src/map/labelText.ts`, `src/map/labelText.test.ts`
+"""),
+    issue("FV-48", "3D arc and vehicle layers render correctly above zoom 11 (globe→mercator transition)",
+          "M2 Visual parity", "A", "P0", ui_pass=False,
+          blocked_by=["FV-26", "FV-34"], body="""
+**Objective** — Found by FV-37 (PR #90), 2026-12-31: at map zoom ≥ 11.05 the
+custom WebGL layers break. The aircraft and the current leg's arc vanish and
+the incoming leg's arc shoots vertically off-screen; at 10.98 all is correct.
+MapLibre's globe projection blends toward mercator between zoom 11 and 12
+(`globe` → `mercator` transition), and `arc3d.ts` / `vehicle3d.ts` appear to
+assume pure-globe matrices. Street-level short-leg framing (FV-37, max zoom 12)
+needs these to be correct; FV-37 merges after this.
+
+**Changes**
+- Make both custom layers correct across the whole transition: use the
+  projection data MapLibre passes to custom layers each frame (the matrix /
+  `transition` values in the render args, or the shader prelude helpers), not
+  a globe-only matrix, so positions agree with the map at every zoom 0–14.
+- Arc elevation must stay anchored to the map surface through the blend.
+
+**Acceptance criteria**
+- Frame grid at map zoom 10, 10.98, 11.05, 11.5, 12, 13 for a short hop
+  (Pittsburgh → Carnegie Mellon): aircraft and arc visible and on the route.
+- No change below zoom 11: frame hash equal to `main` at zoom 3, 7, 10.
+- Unit tests for any new pure projection helper; scrub = play; preview =
+  export by hash; WebGL1 fallback (`vehicle.ts`) unaffected.
+
+**Touches** — `src/map/layers/arc3d.ts`, `src/map/layers/arc3d.test.ts`, `src/map/layers/vehicle3d.ts`, `src/map/layers/vehicle3d.test.ts`
 """),
 ]
 
