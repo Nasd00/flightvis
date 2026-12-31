@@ -421,3 +421,120 @@ test('FV-44: road heading is smooth over dense vertices and the FV-41 turn start
   const dot = (horiz[0] * e[0] + horiz[1] * e[1] + horiz[2] * e[2]) / Math.cos(pose.pitch);
   assert.ok(dot > 0.99, `${dot}`);
 });
+
+/* ─────────────── FV-45: heading with look-ahead, and the car mesh ─────────────── */
+
+import {
+  buildCarMesh,
+  meshLength,
+  ROAD_LOOKAHEAD_KM,
+  VEHICLE_CAR_LENGTH,
+  VEHICLE_MODEL_LENGTH,
+} from './vehicle3d';
+
+/** Compass bearing, degrees, of a horizontal heading vector at `lng, lat`. */
+function compassOf(h: number[], lng: number, lat: number): number {
+  const { east, north } = enuFrame(lng, lat);
+  const e = h[0] * east[0] + h[1] * east[1] + h[2] * east[2];
+  const n = h[0] * north[0] + h[1] * north[1] + h[2] * north[2];
+  return ((Math.atan2(e, n) * 180) / Math.PI + 360) % 360;
+}
+const turnDeg = (a: number, b: number) => {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+};
+
+test('FV-45: road heading has no jitter at dense vertices and turns monotonically through a bend', () => {
+  // 20 km east, a quarter-circle bend of radius 5 km, then 20 km north; vertices every ~20 m with ±3 m noise.
+  const pts: LngLat[] = [];
+  const kmLng = 111.32 * Math.cos((45 * Math.PI) / 180);
+  const at = (eKm: number, nKm: number): LngLat => [10 + eKm / kmLng, 45 + nKm / 110.57];
+  let k = 0;
+  const jitter = () => ((k++ % 2 ? 1 : -1) * 0.003);
+  for (let e = 0; e < 20; e += 0.02) pts.push(at(e, jitter()));
+  for (let a = 0; a < 90; a += 0.25) {
+    const r = (a * Math.PI) / 180;
+    pts.push(at(20 + 5 * Math.sin(r), 5 - 5 * Math.cos(r) + jitter()));
+  }
+  for (let n = 5; n <= 25; n += 0.02) pts.push(at(25 + jitter(), n));
+  const road = polylinePath(pts, 'surface');
+  const N = 2000;
+  const hs: number[] = [];
+  for (let i = 0; i <= N; i++) {
+    const s = i / N;
+    const [lng, lat] = road.pointAt(s);
+    hs.push(compassOf(roadHeadingAt(road, s), lng, lat));
+  }
+  // Straight stretches: due east, then due north, to within a degree despite the noise.
+  for (let i = 0; i <= N; i++) {
+    const km = (i / N) * road.lengthKm;
+    if (km > 3 && km < 14) assert.ok(turnDeg(hs[i], 90) < 1, `east stretch at ${km.toFixed(1)} km: ${hs[i].toFixed(2)}°`);
+    if (km > 34 && km < road.lengthKm - 3) assert.ok(turnDeg(hs[i], 0) < 1, `north stretch at ${km.toFixed(1)} km: ${hs[i].toFixed(2)}°`);
+  }
+  // Through the bend the heading only ever turns left (no oscillation), in small steps.
+  for (let i = 1; i <= N; i++) {
+    const d = ((hs[i - 1] - hs[i] + 540) % 360) - 180; // positive = turning left (anticlockwise)
+    assert.ok(d > -0.5, `turned right by ${(-d).toFixed(2)}° at s=${(i / N).toFixed(4)}`);
+    assert.ok(d < 1.5, `jumped ${d.toFixed(2)}° at s=${(i / N).toFixed(4)}`);
+  }
+  // Look-ahead: the nose starts turning before the car reaches the bend.
+  // The first sample whose position is half a look-ahead short of the bend (20 km east).
+  const before = hs.findIndex((_, i) => (road.pointAt(i / N)[0] - 10) * kmLng >= 20 - ROAD_LOOKAHEAD_KM / 2);
+  assert.ok(turnDeg(hs[before], 90) > 1, `already turning ${ROAD_LOOKAHEAD_KM / 2} km before the bend: ${hs[before].toFixed(2)}°`);
+  // Pure: the same s gives the same heading.
+  assert.deepEqual(roadHeadingAt(road, 0.37), roadHeadingAt(road, 0.37));
+});
+
+test('FV-45: a short drive caps the look-ahead to its own length', () => {
+  const road = polylinePath([[10, 45], [10.01, 45], [10.01, 45.01]], 'surface'); // ~0.8 km then ~1.1 km
+  for (const s of [0, 0.25, 0.5, 0.75, 1]) {
+    const h = roadHeadingAt(road, s);
+    assert.ok(Number.isFinite(h[0]) && Math.abs(Math.hypot(h[0], h[1], h[2]) - 1) < 1e-9);
+  }
+  const [lng, lat] = road.pointAt(1);
+  assert.ok(turnDeg(compassOf(roadHeadingAt(road, 1), lng, lat), 0) < 1, 'arrives facing north');
+});
+
+test('FV-45: the car is a lit mesh, one unit long, the sprite\'s width, wheels on the ground', () => {
+  const mesh = buildCarMesh();
+  assert.ok(mesh.count > 100 && mesh.count % 3 === 0);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < mesh.count; i++) {
+    const [x, y, z] = [mesh.data[i * 9], mesh.data[i * 9 + 1], mesh.data[i * 9 + 2]];
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    const n = Math.hypot(mesh.data[i * 9 + 3], mesh.data[i * 9 + 4], mesh.data[i * 9 + 5]);
+    assert.ok(Math.abs(n - 1) < 1e-6, 'unit normals');
+  }
+  assert.ok(Math.abs(maxY - minY - 1) < 0.02, `length ${maxY - minY}`);
+  assert.ok(maxX - minX > 0.45 && maxX - minX < 0.55, `width ${maxX - minX}`);
+  assert.ok(Math.abs(minZ) < 1e-9 && maxZ < 0.3, `height ${minZ}..${maxZ}`);
+  assert.equal(meshLength('car'), VEHICLE_CAR_LENGTH);
+  assert.equal(meshLength('plane'), VEHICLE_MODEL_LENGTH);
+  assert.equal(meshLength('train'), null);
+});
+
+test('FV-45: zoomed out, the look-ahead grows with the car, so a long car does not swing through every bend', () => {
+  // Switchbacks every 3 km, ±30° off due east, over 120 km.
+  const pts: LngLat[] = [[10, 45]];
+  const kmLng = 111.32 * Math.cos((45 * Math.PI) / 180);
+  for (let i = 1; i <= 40; i++) {
+    const [lng, lat] = pts[i - 1];
+    const a = ((i % 2 ? 30 : -30) * Math.PI) / 180;
+    pts.push([lng + (3 * Math.cos(a)) / kmLng, lat + (3 * Math.sin(a)) / 110.57]);
+  }
+  const road = polylinePath(pts, 'surface');
+  const spread = (carKm: number) => {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 100; i <= 900; i++) {
+      const s = i / 1000;
+      const [lng, lat] = road.pointAt(s);
+      const b = compassOf(roadHeadingAt(road, s, carKm), lng, lat);
+      lo = Math.min(lo, b); hi = Math.max(hi, b);
+    }
+    return hi - lo;
+  };
+  assert.ok(spread(0) > 20, `a small car follows the switchbacks (${spread(0).toFixed(1)}°)`);
+  assert.ok(spread(15) < 6, `a 15 km car holds the general course (${spread(15).toFixed(1)}°)`);
+});

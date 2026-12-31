@@ -47,7 +47,11 @@ export interface TripStats {
   modes: ModeCount[];
   /** Unique ISO country codes; stops without one are not counted. */
   countries: number;
-  /** Great-circle km over every leg. */
+  /**
+   * Ground km over every leg: `legKm[i]` when given (the timeline's
+   * `LegPath.lengthKm`, so a drive counts its driving distance — FV-45),
+   * otherwise each leg's great-circle km.
+   */
   distanceKm: number;
 }
 
@@ -73,7 +77,11 @@ export function placesOf(stops: readonly Stop[]): Place[] {
 export const plural = (n: number, [one, many]: readonly [string, string]): string =>
   n === 1 ? one : many;
 
-export function tripStats(stops: readonly Stop[], legs: readonly Leg[]): TripStats {
+export function tripStats(
+  stops: readonly Stop[],
+  legs: readonly Leg[],
+  legKm?: readonly number[],
+): TripStats {
   const order = Object.keys(TRANSPORTS) as TransportMode[];
   const counts = new Map<TransportMode, number>();
   for (const leg of legs) counts.set(leg.transport.mode, (counts.get(leg.transport.mode) ?? 0) + 1);
@@ -94,7 +102,7 @@ export function tripStats(stops: readonly Stop[], legs: readonly Leg[]): TripSta
     places: placesOf(stops).length,
     modes,
     countries: codes.size,
-    distanceKm: legs.reduce((sum, leg) => sum + leg.distanceKm, 0),
+    distanceKm: legs.reduce((sum, leg, i) => sum + (legKm?.[i] ?? leg.distanceKm), 0),
   };
 }
 

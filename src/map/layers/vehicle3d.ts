@@ -32,8 +32,8 @@
  *
  * **On the road (FV-44).** On a leg whose `LegPath` is `kind: 'surface'` — a
  * routed drive — the vehicle sits on the path itself, on the ground, at the
- * timeline's distance fraction (`pathS`), nose along the road's local
- * direction (`roadHeadingAt`), level. The arc layer reveals that leg's line to
+ * timeline's distance fraction (`pathS`), nose along the road's direction
+ * a little ahead (`roadHeadingAt`, FV-45), level. The arc layer reveals that leg's line to
  * the same `s`, so the line ends under the car. Flights are untouched.
  *
  * Occlusion is MapLibre's own: the globe writes depth and this layer tests
@@ -86,13 +86,33 @@ export const VEHICLE_TILT_FACTOR = 0.6;
 /** ...capped at this many degrees either way. */
 export const VEHICLE_TILT_MAX_DEG = 12;
 /**
- * On a road, the nose points from `s − span` to `s + span` along the path
- * (fractions of its distance): the same look-around the timeline's heading
- * uses, so a car follows the road's course without twitching at every vertex.
+ * FV-45: on a road the nose points along the chord from the car to the point
+ * a fixed distance further along the road (look-ahead), so it turns into a
+ * bend as it reaches it rather than after. The distance is this many km...
  */
-export const ROAD_HEADING_SPAN = 0.01;
+export const ROAD_LOOKAHEAD_KM = 2;
+/**
+ * ...or this many of the car's own lengths on the ground, if that is more: zoomed
+ * out, the drawn car can be tens of km long, and a nose that followed every
+ * 2 km bend would swing back and forth faster than the car covers its length.
+ */
+export const ROAD_LOOKAHEAD_CAR_LENGTHS = 1;
+/**
+ * The chords are averaged over a window this many look-aheads long, centred
+ * on the car, so a dense or jagged stretch of vertices cannot make it twitch.
+ */
+export const ROAD_HEADING_WINDOW = 1;
+/** Look-ahead and window never exceed this fraction of the drive each. */
+export const ROAD_HEADING_MAX_FRACTION = 0.15;
+/** Chords averaged across the window. */
+export const ROAD_HEADING_SAMPLES = 9;
 /** Nose-to-tail of the mesh as a fraction of FV-13's sprite box (the airliner fills 0.85 of it). */
 export const VEHICLE_MODEL_LENGTH = 0.85;
+/**
+ * FV-45: nose-to-tail of the car mesh as a fraction of the sprite box — the
+ * share FV-13's `car.svg` drew it at, so the car keeps its on-screen size.
+ */
+export const VEHICLE_CAR_LENGTH = 0.74;
 /** The model's lowest point stays at least this fraction of its length above the ground. */
 export const VEHICLE_GROUND_CLEARANCE = 0.02;
 /** Light direction in the local east/north/up frame: high, from the north-west, as the FV-13 artwork is shaded. */
@@ -432,14 +452,42 @@ export function headingVector(lng: number, lat: number, deg: number): Vec3 {
   return norm(add(scale(north, Math.cos(b)), scale(east, Math.sin(b))));
 }
 
-/** FV-44: the road's direction of travel at `s`, horizontal and unit, at the vehicle's point. */
-export function roadHeadingAt(path: LegPath, s: number): Vec3 {
+/**
+ * The road's direction of travel at `s`, horizontal and unit, at the vehicle's
+ * point (FV-45). A pure function of `s` (and of the car's drawn length,
+ * `carKm`, itself a function of the camera at this timeline position): the
+ * mean direction of `ROAD_HEADING_SAMPLES` chords, each from a point in the
+ * window around the car to the point one look-ahead beyond it. Near either
+ * end the window and the chords are cut at the road's ends rather than run
+ * off them, so the nose keeps following the road to the stop and arrives along
+ * its last stretch (FV-41's turn starts from there).
+ */
+export function roadHeadingAt(path: LegPath, s: number, carKm = 0): Vec3 {
   const x = clamp01(s);
   const [lng, lat] = path.pointAt(x);
-  const a = path.pointAt(Math.max(0, x - ROAD_HEADING_SPAN));
-  const b = path.pointAt(Math.min(1, x + ROAD_HEADING_SPAN));
-  if (a[0] === b[0] && a[1] === b[1]) return enuFrame(lng, lat).north;
-  return headingVector(lng, lat, bearing(a, b));
+  const frame = enuFrame(lng, lat);
+  const L = path.lengthKm;
+  if (!(L > 0)) return frame.north;
+  const reach = Math.max(ROAD_LOOKAHEAD_KM, ROAD_LOOKAHEAD_CAR_LENGTHS * carKm);
+  const ahead = Math.min(reach, ROAD_HEADING_MAX_FRACTION * L);
+  const window = Math.min(ROAD_HEADING_WINDOW * reach, ROAD_HEADING_MAX_FRACTION * L);
+  let e = 0;
+  let n = 0;
+  for (let k = 0; k < ROAD_HEADING_SAMPLES; k++) {
+    const a = Math.min(Math.max(x * L + window * (k / (ROAD_HEADING_SAMPLES - 1) - 0.5), 0), L);
+    const p = path.pointAt(a / L);
+    const b = Math.min(a + ahead, L);
+    const q = path.pointAt(b / L);
+    if (p[0] === q[0] && p[1] === q[1]) continue;
+    // Chord direction in the car's own east/north frame, weighted by the road
+    // it spans: a chord cut short at the end counts for less, so the last few
+    // metres of a noisy road cannot flick the nose.
+    const brg = bearing(p, q) * D2R;
+    e += (b - a) * Math.sin(brg);
+    n += (b - a) * Math.cos(brg);
+  }
+  if (Math.hypot(e, n) < 1e-12) return frame.north;
+  return norm(add(scale(frame.east, e), scale(frame.north, n)));
 }
 
 /**
@@ -447,11 +495,11 @@ export function roadHeadingAt(path: LegPath, s: number): Vec3 {
  * road. With `turn`, the heading is blended from the inbound leg's arrival
  * heading exactly as `poseAt` does it (FV-41).
  */
-export function roadPoseAt(path: LegPath, s: number, turn?: { from: LegArc | Vec3; w: number }): Pose {
+export function roadPoseAt(path: LegPath, s: number, turn?: { from: LegArc | Vec3; w: number }, carKm = 0): Pose {
   const [lng, lat] = path.pointAt(clamp01(s));
   const anchor = toEcef(lng, lat, 0);
   const radial = norm(anchor);
-  let horizontal = roadHeadingAt(path, s);
+  let horizontal = roadHeadingAt(path, s, carKm);
   if (turn && turn.w < 1) {
     horizontal = blendHeading(arrivalHeadingOf(turn.from), horizontal, radial, turn.w);
   }
@@ -517,6 +565,25 @@ class MeshBuilder {
       const j = (i + 1) % outline.length;
       this.tri(outline[i], outline[j], other[j], inside, color);
       this.tri(outline[i], other[j], other[i], inside, color);
+    }
+  }
+
+  /**
+   * A convex solid lofted from `bottom` to `top` (two outlines of the same
+   * length, corresponding points joined): sides in `color`, the top cap in
+   * `topColor`, the bottom cap in `color`.
+   */
+  loft(bottom: Vec3[], top: Vec3[], color: Rgb, topColor = color): void {
+    const all = [...bottom, ...top];
+    const inside = scale(all.reduce((s, p) => add(s, p), [0, 0, 0] as Vec3), 1 / all.length);
+    for (let i = 1; i + 1 < bottom.length; i++) {
+      this.tri(bottom[0], bottom[i], bottom[i + 1], inside, color);
+      this.tri(top[0], top[i], top[i + 1], inside, topColor);
+    }
+    for (let i = 0; i < bottom.length; i++) {
+      const j = (i + 1) % bottom.length;
+      this.tri(bottom[i], bottom[j], top[j], inside, color);
+      this.tri(bottom[i], top[j], top[i], inside, color);
     }
   }
 
@@ -593,6 +660,65 @@ export function buildPlaneMesh(): Mesh {
   // Fin: a swept slab in the y–z plane.
   m.prism([[-0.005, -0.32, 0.035], [-0.005, -0.455, 0.2], [-0.005, -0.495, 0.2], [-0.005, -0.49, 0.03]], [0.01, 0, 0], C.fin);
   return m.build();
+}
+
+/** Car palette, sampled from FV-13's `car.svg` so the mesh reads as the same car. */
+export const CAR_COLORS = {
+  paint: hex('#4a88ef'),
+  sill: hex('#1a4ea3'),
+  roof: hex('#5c9bff'),
+  glass: hex('#222a35'),
+  tyre: hex('#1b1f25'),
+  headlight: hex('#fff6c8'),
+  taillight: hex('#ff4d4d'),
+} as const;
+
+/**
+ * An original low-poly car (FV-45), nose at +y, one unit long, wheels on the
+ * ground at z = 0: a chamfered body on a darker sill, a tapered glasshouse
+ * with a lighter roof, four wheels, headlights and tail lights. Proportions
+ * follow FV-13's top-down `car.svg` (width ≈ 0.49 of length). About 240
+ * triangles; lit and shadowed exactly as the plane is.
+ */
+export function buildCarMesh(): Mesh {
+  const m = new MeshBuilder();
+  const C = CAR_COLORS;
+  const W = 0.245; // half-width
+  // Chamfered plan outline (counter-clockwise from the front right).
+  const plan = (w: number, front: number, rear: number, c: number): [number, number][] => [
+    [w - c, front], [-(w - c), front], [-w, front - c], [-w, rear + c],
+    [-(w - c), rear], [w - c, rear], [w, rear + c], [w, front - c],
+  ];
+  const at = (pts: [number, number][], z: number): Vec3[] => pts.map(([x, y]) => [x, y, z] as Vec3);
+  // Sill, then the body over it, slightly inset at the bottom so it reads as one shape.
+  m.prism(at(plan(W - 0.01, 0.49, -0.49, 0.07), 0.045), [0, 0, 0.035], C.sill);
+  m.loft(at(plan(W, 0.5, -0.5, 0.08), 0.08), at(plan(W - 0.015, 0.48, -0.48, 0.09), 0.15), C.paint);
+  // Glasshouse: tapered, windscreen raked forward, lighter roof.
+  m.loft(at(plan(W - 0.035, 0.14, -0.27, 0.05), 0.15), at(plan(W - 0.07, 0.03, -0.2, 0.04), 0.245), C.glass, C.roof);
+  // Wheels: octagons in the y–z plane, a flat face on the ground, just proud of the flanks.
+  const r = 0.07;
+  const disc: [number, number][] = Array.from({ length: 8 }, (_, k) => {
+    const a = (2 * Math.PI * (k + 0.5)) / 8;
+    return [r * Math.cos(a), r * Math.sin(a)];
+  });
+  for (const y of [0.3, -0.3]) {
+    for (const sx of [1, -1]) {
+      const x0 = sx > 0 ? W - 0.045 : -(W + 0.005);
+      m.prism(disc.map(([dy, dz]) => [x0, y + dy, r * Math.cos(Math.PI / 8) + dz] as Vec3), [0.05, 0, 0], C.tyre);
+    }
+  }
+  // Lamps: thin slabs on the front and rear faces.
+  for (const sx of [1, -1]) {
+    const x = (a: number) => sx * a;
+    m.prism([[x(0.11), 0.5, 0.105], [x(0.2), 0.48, 0.105], [x(0.2), 0.48, 0.135], [x(0.11), 0.5, 0.135]], [0, 0.006, 0], C.headlight);
+    m.prism([[x(0.12), -0.5, 0.1], [x(0.2), -0.48, 0.1], [x(0.2), -0.48, 0.128], [x(0.12), -0.5, 0.128]], [0, -0.006, 0], C.taillight);
+  }
+  return m.build();
+}
+
+/** Nose-to-tail of `mode`'s mesh as a fraction of the sprite box, or `null` for a mode drawn as a sprite card. */
+export function meshLength(mode: TransportMode): number | null {
+  return mode === 'plane' ? VEHICLE_MODEL_LENGTH : mode === 'car' ? VEHICLE_CAR_LENGTH : null;
 }
 
 /* ─────────────────────── per-frame vertices (pure, CPU) ─────────────────────── */
@@ -795,9 +921,11 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
   private payload: Vehicle3DPayload = NO_VEHICLE_3D;
   private draws: VehicleDraw[] = [];
   private arcs = new Map<string, LegArc>();
-  private readonly mesh = buildPlaneMesh();
-  private readonly meshOut = new Float32Array(this.mesh.count * MESH_STRIDE);
-  private readonly shadowOut = new Float32Array(this.mesh.count * MESH_STRIDE);
+  /** FV-45: the plane and the car are meshes; the other ground modes stay sprite cards. */
+  private readonly meshes: Partial<Record<TransportMode, Mesh>> = { plane: buildPlaneMesh(), car: buildCarMesh() };
+  private readonly maxMesh = Math.max(...Object.values(this.meshes).map((m) => m.count));
+  private readonly meshOut = new Float32Array(this.maxMesh * MESH_STRIDE);
+  private readonly shadowOut = new Float32Array(this.maxMesh * MESH_STRIDE);
   private readonly cardOut = new Float32Array(CARD.length * CARD_STRIDE);
   private rasters = new Map<TransportMode, ImageData>();
   private gpu: GpuState | null = null;
@@ -933,16 +1061,18 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
   }
 
   /** Where leg `leg` ends, facing which way: the FV-41 turn starts from here. */
-  private arrivalFor(leg: number): LegArc | Vec3 | null {
+  private arrivalFor(leg: number, carKm: number): LegArc | Vec3 | null {
     const road = this.roadFor(leg);
-    return road ? roadHeadingAt(road, 1) : this.arcFor(leg);
+    return road ? roadHeadingAt(road, 1, carKm) : this.arcFor(leg);
   }
 
-  private poseFor(d: VehicleDraw): Pose | null {
-    const from = d.turn !== undefined ? this.arrivalFor(d.leg - 1) : null;
+  /** `box`: the sprite box in metres, which sets the car's ground length for its look-ahead. */
+  private poseFor(d: VehicleDraw, box: number): Pose | null {
+    const carKm = (box * VEHICLE_CAR_LENGTH) / 1000;
+    const from = d.turn !== undefined ? this.arrivalFor(d.leg - 1, carKm) : null;
     const turn = from && d.turn !== undefined ? { from, w: d.turn } : undefined;
     const road = this.roadFor(d.leg);
-    if (road) return roadPoseAt(road, d.s, turn);
+    if (road) return roadPoseAt(road, d.s, turn, carKm);
     const arc = this.arcFor(d.leg);
     return arc ? poseAt(arc, d.s, turn) : null;
   }
@@ -957,7 +1087,7 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
   private loadSprites(): void {
     if (typeof Image === 'undefined' || typeof document === 'undefined') return;
     for (const mode of TRANSPORT_MODES) {
-      if (mode === 'plane') continue;
+      if (mode === 'plane' || mode === 'car') continue;
       const img = new Image(CARD_RASTER_PX, CARD_RASTER_PX);
       img.src = spriteUrl(mode);
       img
@@ -1091,10 +1221,12 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     gl.disable(gl.CULL_FACE);
 
     for (const d of this.draws) {
-      const pose = this.poseFor(d);
+      const pose = this.poseFor(d, box);
       if (!pose) continue;
-      if (d.mode === 'plane') {
-        const n = meshVertices(this.mesh, pose, box * VEHICLE_MODEL_LENGTH, this.meshOut, this.shadowOut);
+      const mesh = this.meshes[d.mode];
+      const length = meshLength(d.mode);
+      if (mesh && length !== null) {
+        const n = meshVertices(mesh, pose, box * length, this.meshOut, this.shadowOut);
         const { program, loc } = this.program(gpu, 'mesh', options.shaderData);
         gl.useProgram(program);
         setProjectionUniforms(gl, loc, options);
@@ -1105,7 +1237,7 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
         // once and the tone stays even. This layer draws last in the frame;
         // MapLibre re-clears the stencil for its own clipping before it reuses
         // it, and `setDirty()` after a custom layer resets its cached state.
-        gl.bufferData(gl.ARRAY_BUFFER, this.shadowOut, gl.DYNAMIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, this.shadowOut.subarray(0, n * MESH_STRIDE), gl.DYNAMIC_DRAW);
         gl.uniform1f(loc.u_alpha, d.alpha * VEHICLE_SHADOW_ALPHA);
         gl.depthMask(false);
         gl.enable(gl.STENCIL_TEST);
@@ -1117,7 +1249,7 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
         gl.drawArrays(gl.TRIANGLES, 0, n);
         gl.disable(gl.STENCIL_TEST);
 
-        gl.bufferData(gl.ARRAY_BUFFER, this.meshOut, gl.DYNAMIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, this.meshOut.subarray(0, n * MESH_STRIDE), gl.DYNAMIC_DRAW);
         gl.uniform1f(loc.u_alpha, d.alpha);
         // Depth first, colour second: only the nearest surface is coloured, so
         // a fading model shows no inner faces through its skin.

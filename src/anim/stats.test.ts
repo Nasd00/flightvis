@@ -185,3 +185,22 @@ test('statistics grid: wide frames keep one row and narrow the pitch; tall frame
   assert.equal(statsColumnCount(statsOf(MULTI)), 6);
   assert.equal(statsColumnCount(statsOf(MULTI.map((s) => ({ ...s, countryCode: undefined })))), 5);
 });
+
+test('FV-45: total distance counts a drive by its road length (LegPath.lengthKm)', async () => {
+  const { buildTimeline, DEFAULT_TIMELINE } = await import('./timeline');
+  const { polylinePath } = await import('../geo/legPath');
+  const a = stop('Denver', [-104.9903, 39.7392], 'plane', 'US');
+  const b = stop('Aspen', [-106.8175, 39.1911], 'car', 'US');
+  const c = stop('LA', [-118.2437, 34.0522], 'plane', 'US');
+  const stops = [a, b, c];
+  const legs = buildLegs(stops);
+  // A detour through a point well north of the straight line.
+  const road = polylinePath([a.coord, [-105.9, 40.2], b.coord], 'surface');
+  const timeline = buildTimeline(stops, legs, { ...DEFAULT_TIMELINE, pacing: 'auto' }, [road]);
+  assert.ok(road.lengthKm > legs[0].distanceKm + 30, 'the road is longer than the straight line');
+  const s = tripStats(stops, legs, timeline.legKm);
+  assert.ok(Math.abs(s.distanceKm - (road.lengthKm + legs[1].distanceKm)) < 1e-6);
+  // Without lengths: great-circle km, as before.
+  assert.ok(Math.abs(tripStats(stops, legs).distanceKm - (legs[0].distanceKm + legs[1].distanceKm)) < 1e-9);
+  assert.deepEqual(s.modes.map((m) => m.label), ['FLIGHT', 'DRIVE']);
+});
