@@ -25,6 +25,14 @@
  * with each other). The step is a pure function of camera zoom, itself pure in
  * timeline position, and is re-chosen on `move` because the player applies
  * layers before it moves the camera.
+ *
+ * FV-39: MapLibre no longer decides which pills survive. Its symbol placement
+ * depends on earlier frames, so a scrub and a playback could disagree; every
+ * pill now overlaps freely (`icon-allow-overlap`, `icon-ignore-placement`) and
+ * `labelPlacement.ts` chooses each pill's anchor, offset and fade from this
+ * frame's geometry alone — the dots and the vehicle as projected under the
+ * current camera, the HUD's regions and the frame's safe margin. That runs on
+ * every `move` too, for the same reason as the name crossfade.
  */
 
 import type { GeoJSONSource, Map as MLMap } from 'maplibre-gl';
@@ -47,13 +55,48 @@ import {
   labelOpacity,
   labelScale,
   markerPx,
+  PILL_FONT,
+  pillMetrics,
+  pillZoomScale,
 } from '../sprites';
-import { fullNameBlend, quantizeBlend, shortName } from '../labelText';
+import { fitLabel, fullNameBlend, quantizeBlend, shortName } from '../labelText';
 import { framingFor } from '../../anim/camera';
+import { statsBandTop, type TripStats } from '../../anim/stats';
+import { DISTANCE_READOUT } from '../../hud/elements/DistanceReadout';
+import {
+  LABEL_ANCHORS,
+  OBSTACLE_WEIGHT,
+  hudObstacles,
+  spriteAnchor,
+  projectGlobe,
+  recencyOpacity,
+  rectAround,
+  PLACEMENT_GRID_MS,
+  VEHICLE_SAMPLES,
+  DECISION_WINDOW,
+  capsuleRect,
+  clipGuard,
+  drawnBetween,
+  knotEase,
+  placeLabelsOver,
+  type CameraPose,
+  type PlacementView,
+  knotsAround,
+  type DrawnLabel,
+  type VehicleSample,
+  type LabelInput,
+  type Obstacle,
+  type KnotScene,
+  type LabelPlacement,
+  type PlacementClock,
+  type Viewport,
+} from '../labelPlacement';
 
 export const SRC_STOPS = 'fv-stops';
 export const LAYER_DOT = 'fv-stop-dot';
 export const LAYER_LABEL = 'fv-stop-label';
+/** FV-39: the second anchor of a pill crossfading between two; drawn only while it does. */
+export const LAYER_LABEL_ALT = 'fv-stop-label-alt';
 
 // Fallbacks only: the real sizes are `MARKER` fractions of canvas height,
 // carried per feature (FV-29, invariant 4).
@@ -71,7 +114,33 @@ export interface StopPayload {
    * this (`docs/SPEC.md` §4); omitted means every pill is opaque.
    */
   arrivalAgeMs?: number | null;
+  /**
+   * FV-39: timeline access for label placement, which decides at fixed knots
+   * and crossfades between them. Built by the registry, which knows the
+   * vehicle layer; this one does not. Omitted (the static full-route
+   * preview), pills are placed for the camera as it stands.
+   */
+  clock?: PlacementClock;
 }
+
+let measuringCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null | undefined;
+/** A 2D context to measure pill text with; null without a canvas (node tests). */
+function measuringContext() {
+  if (measuringCtx !== undefined) return measuringCtx;
+  measuringCtx =
+    typeof OffscreenCanvas !== 'undefined'
+      ? new OffscreenCanvas(4, 4).getContext('2d')
+      : typeof document !== 'undefined'
+        ? document.createElement('canvas').getContext('2d')
+        : null;
+  return measuringCtx;
+}
+
+/** Keep-out square for the vehicle, as a share of its sprite box (the model is 0.85 of it, nose to tail). */
+const VEHICLE_KEEP_OUT = 0.7;
+
+/** MapLibre's default vertical field of view, for a map without the getter (tests). */
+const DEFAULT_FOV_DEG = 36.87;
 
 /** What is drawn of the pill fade: only the newest stop's opacity varies. */
 function fadeOf(p: StopPayload): number {
@@ -92,6 +161,55 @@ function zoomOffset(map: MLMap): number {
 function referenceZoom(map: MLMap): number {
   const z = (map as Partial<MLMap>).getZoom?.call(map);
   return typeof z === 'number' && Number.isFinite(z) ? z - zoomOffset(map) : Infinity;
+}
+
+function canvasWidth(map: MLMap): number {
+  return map.getCanvas?.()?.clientWidth ?? 0;
+}
+
+/** The two pill layers: id, the anchor property it reads, the opacity property it reads. */
+const LABEL_LAYERS: ReadonlyArray<readonly [string, string, string]> = [
+  [LAYER_LABEL, 'anchor', 'labelOpacity'],
+  [LAYER_LABEL_ALT, 'anchor2', 'labelOpacity2'],
+];
+
+/** `icon-anchor` for a layer reading its candidate anchor name from `prop`. */
+export function iconAnchorExpression(prop: string): unknown[] {
+  const m = { shadowPad: 0, dotGap: 0 };
+  const cases: unknown[] = [];
+  for (const a of LABEL_ANCHORS) cases.push(a.name, spriteAnchor(a.name, m).iconAnchor);
+  return ['match', ['coalesce', ['get', prop], 'top'], ...cases, 'bottom'];
+}
+
+/** `icon-offset` for a layer reading its anchor from `prop`: one constant per candidate anchor. */
+export function anchorOffsetExpression(prop: string, m: { shadowPad: number; dotGap: number }): unknown[] {
+  const cases: unknown[] = [];
+  for (const a of LABEL_ANCHORS) cases.push(a.name, ['literal', spriteAnchor(a.name, m).offset]);
+  return ['match', ['coalesce', ['get', prop], 'top'], ...cases, ['literal', [0, 0]]];
+}
+
+/** Unscaled capsule width from a sprite's CSS width: the shadow pad is on both sides. */
+function capsuleWidth(spriteCssW: number, height: number, map: MLMap): number {
+  const w = map.getCanvas?.()?.clientWidth ?? 0;
+  return Math.max(0, spriteCssW - 2 * pillMetrics(height, w).shadowPad);
+}
+
+/** Same, for a sprite registered before this layer existed (a style reload keeps none, but be total). */
+function imageCapsuleWidth(map: MLMap, id: string | undefined, height: number): number {
+  const img = id ? (map as Partial<MLMap>).getImage?.call(map, id) : undefined;
+  if (!img) return 0;
+  return capsuleWidth(img.data.width / (img.pixelRatio || 1), height, map);
+}
+
+/** Every stop reached: the closing statistics are on their way in. */
+function outroReached(stops: readonly Stop[], visibleCount: number): boolean {
+  return stops.length > 1 && visibleCount >= stops.length;
+}
+
+/** Just enough of `TripStats` for `statsBandTop`: the transport modes used. */
+function modesOf(stops: readonly Stop[]): TripStats {
+  const modes = [...new Set(stops.slice(1).map((s) => s.mode))].map((mode) => ({ mode }));
+  return { modes } as unknown as TripStats;
 }
 
 /**
@@ -121,6 +239,22 @@ export class StopLayer implements MapLayer<StopPayload> {
   private last: StopPayload | undefined;
   /** Crossfade step the current stop collection was built at. */
   private blend = 1;
+  /** The stops drawn and their pill ids, as of the last `update`. */
+  private shown: Stop[] = [];
+  private ids: string[] = [];
+  /** Capsule width of each registered pill sprite, unscaled CSS px (sprite minus shadow pad). */
+  private widths = new Map<string, number>();
+  /** What the source was last given, so an unchanged placement writes nothing. */
+  private written = '';
+  /** Knot decisions, valid for one clock epoch, stop list and canvas size. */
+  private memo: { epoch: object | null; stops: Stop[] | undefined; key: string; at: Map<number, Map<number, LabelPlacement>> } = {
+    epoch: null,
+    stops: undefined,
+    key: '',
+    at: new Map(),
+  };
+  /** Text widths per (canvas size, name), for widths at other knots' zooms. */
+  private measured = new Map<string, { full: string; short: string; fullW: number; shortW: number; padX: number } | null>();
   private onResize = () => {
     // Pill size is a fraction of map height, so a resize or a dpr change
     // invalidates every sprite. Ids encode both, so a re-sync swaps them.
@@ -128,7 +262,11 @@ export class StopLayer implements MapLayer<StopPayload> {
     if (this.last) this.update(this.last);
   };
   private onMove = () => {
-    if (this.last && this.currentBlend() !== this.blend) this.update(this.last);
+    if (!this.last) return;
+    // A new crossfade step needs new sprites. Otherwise re-place: knot
+    // decisions are memoised, but the edge guard reads the frame as drawn.
+    if (this.currentBlend() !== this.blend) this.update(this.last);
+    else this.place();
   };
 
   constructor(map: MLMap, theme: RouteTheme) {
@@ -136,8 +274,14 @@ export class StopLayer implements MapLayer<StopPayload> {
     this.theme = theme;
     this.sprites = new SpriteSet({
       hasImage: (id) => this.map.hasImage(id),
-      addImage: (id, img, opts) => this.map.addImage(id, img, opts),
-      removeImage: (id) => this.map.removeImage(id),
+      addImage: (id, img, opts) => {
+        this.widths.set(id, capsuleWidth(img.width / img.pixelRatio, canvasHeight(this.map), this.map));
+        this.map.addImage(id, img, opts);
+      },
+      removeImage: (id) => {
+        this.widths.delete(id);
+        this.map.removeImage(id);
+      },
     });
     map.on('resize', this.onResize);
     map.on('move', this.onMove);
@@ -149,8 +293,13 @@ export class StopLayer implements MapLayer<StopPayload> {
 
   private applySizeExpression(): void {
     const map = this.map as Partial<MLMap>;
-    if (!map.getLayer?.call(this.map, LAYER_LABEL) || !map.setLayoutProperty) return;
-    map.setLayoutProperty.call(this.map, LAYER_LABEL, 'icon-size', pillSizeExpression(zoomOffset(this.map)) as never);
+    if (!map.setLayoutProperty) return;
+    const metrics = pillMetrics(canvasHeight(this.map), canvasWidth(this.map));
+    for (const [id, prop] of LABEL_LAYERS) {
+      if (!map.getLayer?.call(this.map, id)) continue;
+      map.setLayoutProperty.call(this.map, id, 'icon-size', pillSizeExpression(zoomOffset(this.map)) as never);
+      map.setLayoutProperty.call(this.map, id, 'icon-offset', anchorOffsetExpression(prop, metrics) as never);
+    }
   }
 
   install(): void {
@@ -158,6 +307,8 @@ export class StopLayer implements MapLayer<StopPayload> {
     const t = this.theme;
 
     if (!map.getSource(SRC_STOPS)) {
+      // A fresh (empty) source: the next placement must write, whatever it was.
+      this.written = '';
       map.addSource(SRC_STOPS, {
         type: 'geojson',
         data: emptyCollection<Point>(),
@@ -178,25 +329,35 @@ export class StopLayer implements MapLayer<StopPayload> {
       });
     }
 
-    if (!map.getLayer(LAYER_LABEL)) {
+    const metrics = pillMetrics(canvasHeight(map), canvasWidth(map));
+    // The alternate anchor first, so a crossfading pill's main anchor draws over it.
+    for (const [id, anchorProp, opacityProp] of [...LABEL_LAYERS].reverse()) {
+      if (map.getLayer(id)) continue;
       map.addLayer({
-        id: LAYER_LABEL,
+        id,
         type: 'symbol',
         source: SRC_STOPS,
+        ...(id === LAYER_LABEL_ALT ? { filter: ['>', ['coalesce', ['get', opacityProp], 0], 0] as never } : {}),
         paint: {
           // Driven by timeline position, never by MapLibre's wall-clock fade.
-          'icon-opacity': numberFrom('labelOpacity', 1),
+          'icon-opacity': numberFrom(opacityProp, id === LAYER_LABEL ? 1 : 0),
         },
         layout: {
           'icon-image': ['get', 'pill'],
-          'icon-anchor': 'bottom',
+          // FV-39: the anchor `labelPlacement.ts` chose, per stop. The offset
+          // is a constant per anchor, in sprite px (MapLibre multiplies it by
+          // `icon-size`), rebuilt on resize with the sprite metrics.
+          'icon-anchor': iconAnchorExpression(anchorProp) as never,
+          'icon-offset': anchorOffsetExpression(anchorProp, metrics) as never,
           // Eased grow-in from the dot (FV-30), per feature, from timeline
           // age, times the zoom scale (FV-38).
           'icon-size': pillSizeExpression(zoomOffset(map)) as never,
-          'icon-allow-overlap': false,
-          'icon-ignore-placement': false,
-          // Lower keys are placed first, so the newest stop wins a collision.
-          'symbol-sort-key': ['*', -1, ['get', 'stopIndex']],
+          // FV-39: collisions are ours (`labelPlacement.ts`), a pure function of
+          // this frame. MapLibre's own depend on the frames before it.
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          // Lower keys draw first: the newest stop draws on top.
+          'symbol-sort-key': ['get', 'stopIndex'],
         },
       });
     }
@@ -212,27 +373,22 @@ export class StopLayer implements MapLayer<StopPayload> {
       prev.visibleCount === next.visibleCount &&
       prev.activeIndex === next.activeIndex &&
       fadeOf(prev) === fadeOf(next) &&
-      labelScale(prev.arrivalAgeMs) === labelScale(next.arrivalAgeMs)
+      labelScale(prev.arrivalAgeMs) === labelScale(next.arrivalAgeMs) &&
+      prev.clock?.timeMs === next.clock?.timeMs &&
+      prev.clock?.epoch === next.clock?.epoch
     );
   }
 
   update(payload: StopPayload): void {
-    const t = this.theme;
-    const { stops, visibleCount, activeIndex } = payload;
+    const { stops, visibleCount } = payload;
     this.last = payload;
 
-    const height = canvasHeight(this.map);
-    const dot = markerPx(MARKER.dot, height);
-    const dotActive = markerPx(MARKER.dotActive, height);
-    const stroke = markerPx(MARKER.stroke, height);
-    const fade = fadeOf(payload);
-    const scale = labelScale(payload.arrivalAgeMs);
     const shown = stops.slice(0, Math.max(0, visibleCount));
     const canvas = this.map.getCanvas();
     const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
     const blend = this.currentBlend();
     this.blend = blend;
-    const ids = this.sprites.sync(
+    this.ids = this.sprites.sync(
       shown.map((s) => ({
         name: s.name,
         mapHeight: canvas.clientHeight,
@@ -242,23 +398,53 @@ export class StopLayer implements MapLayer<StopPayload> {
         blend: shortName(s.name) === s.name.trim() ? 1 : blend,
       })),
     );
+    this.shown = shown;
+    this.place();
+  }
 
-    const features: Array<Feature<Point>> = shown
-      .map((stop, i) =>
-        pointFeature(stop.coord, {
-          stopIndex: i,
-          label: stop.name,
-          pill: ids[i],
-          active: i === activeIndex,
-          radius: i === activeIndex ? dotActive : dot,
-          strokeWidth: stroke,
-          labelOpacity: i === shown.length - 1 ? fade : 1,
-          labelScale: i === shown.length - 1 ? scale : 1,
-          color: t.dot,
-          halo: t.dotHalo,
-        }),
-      );
+  /**
+   * Lay the pills out for the camera as it stands and write the collection if
+   * anything drawn changed. Pure in (payload, camera, canvas size): nothing
+   * from an earlier frame is read.
+   */
+  private place(): void {
+    const payload = this.last;
+    if (!payload) return;
+    const t = this.theme;
+    const { activeIndex } = payload;
+    const shown = this.shown;
 
+    const height = canvasHeight(this.map);
+    const dot = markerPx(MARKER.dot, height);
+    const dotActive = markerPx(MARKER.dotActive, height);
+    const stroke = markerPx(MARKER.stroke, height);
+    const fade = fadeOf(payload);
+    const scale = labelScale(payload.arrivalAgeMs);
+    const layout = this.layout(payload);
+
+    const features: Array<Feature<Point>> = shown.map((stop, i) => {
+      const newest = i === shown.length - 1;
+      const at = layout[i];
+      return pointFeature(stop.coord, {
+        stopIndex: i,
+        label: stop.name,
+        pill: this.ids[i],
+        active: i === activeIndex,
+        radius: i === activeIndex ? dotActive : dot,
+        strokeWidth: stroke,
+        labelOpacity: (newest ? fade : 1) * at.opacity * at.anchors[0].share,
+        labelOpacity2: at.anchors[1] ? (newest ? fade : 1) * at.opacity * at.anchors[1].share : 0,
+        anchor: at.anchors[0].anchor,
+        anchor2: (at.anchors[1] ?? at.anchors[0]).anchor,
+        labelScale: newest ? scale : 1,
+        color: t.dot,
+        halo: t.dotHalo,
+      });
+    });
+
+    const key = features.map((f) => JSON.stringify(f.properties)).join('|') + `#${features.length}`;
+    if (key === this.written) return;
+    this.written = key;
     const data: FeatureCollection<Point> = {
       type: 'FeatureCollection',
       features,
@@ -267,11 +453,198 @@ export class StopLayer implements MapLayer<StopPayload> {
     src?.setData(data);
   }
 
+  /** Each shown stop's anchor(s) and placement × recency opacity. */
+  private layout(payload: StopPayload): DrawnLabel[] {
+    const shown = this.shown;
+    const map = this.map as Partial<MLMap> & MLMap;
+    const W = canvasWidth(this.map);
+    const H = canvasHeight(this.map);
+    const fallback = shown.map(() => ({ anchors: [{ anchor: 'top' as const, share: 1 }], opacity: 1 }));
+    if (!(W > 0) || !(H > 0) || typeof map.getCenter !== 'function') return fallback;
+    const arrival = labelOpacity(payload.arrivalAgeMs);
+    const withRecency = (d: DrawnLabel, i: number): DrawnLabel => ({
+      anchors: d.anchors,
+      opacity: d.opacity * recencyOpacity(shown.length - 1 - i, arrival),
+    });
+
+    const clock = payload.clock;
+    if (!clock) {
+      // Not a point on the timeline: place once for the camera as it stands.
+      const c = map.getCenter();
+      const scene: KnotScene = {
+        pose: { center: [c.lng, c.lat], zoom: map.getZoom(), bearing: map.getBearing?.() ?? 0, pitch: map.getPitch?.() ?? 0 },
+        visibleCount: payload.visibleCount,
+        arrivalAgeMs: payload.arrivalAgeMs ?? null,
+        vehicle: null,
+      };
+      const d = this.decide(scene, W, H);
+      return shown.map((_, i) => withRecency(drawnBetween(d.get(i), d.get(i), 0), i));
+    }
+
+    const [k0, k1] = knotsAround(clock.timeMs, clock.boundaries);
+    const d0 = this.decisionAt(clock, k0, W, H);
+    const d1 = this.decisionAt(clock, k1, W, H);
+    const u = knotEase(clock.timeMs, k0, k1);
+    // The frame as actually drawn: whatever the knots decided, no pill may be
+    // cut by the frame edge, so each anchor fades as it nears it.
+    const c = map.getCenter();
+    const pose: CameraPose = { center: [c.lng, c.lat], zoom: map.getZoom(), bearing: map.getBearing?.() ?? 0, pitch: map.getPitch?.() ?? 0 };
+    const vp: Viewport = { width: W, height: H, fovDeg: this.fovDeg() };
+    const grow = labelScale(payload.arrivalAgeMs);
+    return shown.map((_, i) => {
+      const d = withRecency(drawnBetween(d0.get(i), d1.get(i), u), i);
+      const g = this.pillGeometry(i, pose, vp, i === shown.length - 1 ? grow : 1);
+      return {
+        opacity: d.opacity,
+        anchors: d.anchors.map((a) => ({ anchor: a.anchor, share: a.share * clipGuard(capsuleRect(g, a.anchor), { width: W, height: H }) })),
+      };
+    });
+  }
+
+  /** The decision at knot `k`, memoised: a pure function of (clock epoch, stops, canvas, k). */
+  private decisionAt(clock: PlacementClock, k: number, W: number, H: number): Map<number, LabelPlacement> {
+    const key = `${W}x${H}`;
+    if (this.memo.epoch !== clock.epoch || this.memo.stops !== this.last?.stops || this.memo.key !== key) {
+      this.memo = { epoch: clock.epoch, stops: this.last?.stops, key, at: new Map() };
+    }
+    const hit = this.memo.at.get(k);
+    if (hit) return hit;
+    const scenes = new Map<number, KnotScene | null>();
+    const sceneAt = (t: number) => {
+      if (!scenes.has(t)) scenes.set(t, clock.sceneAt(t));
+      return scenes.get(t) ?? null;
+    };
+    const d = new Map<number, LabelPlacement>();
+    const knot = sceneAt(k);
+    if (knot) {
+      // The decision is drawn from one step before its knot to one after, so
+      // it is weighed against every framing in that window (the knot first:
+      // which stops exist and their ranks come from it).
+      const views: PlacementView[] = [];
+      for (const step of DECISION_WINDOW) {
+        const t = k + step * PLACEMENT_GRID_MS;
+        const scene = step === 0 ? knot : sceneAt(t);
+        if (!scene) continue;
+        // Only the knot's own view is weighed for collisions.
+        const vehicle: Array<[VehicleSample, number]> = [];
+        for (const [ahead, weight] of step === 0 ? VEHICLE_SAMPLES : []) {
+          const v = sceneAt(t + ahead * PLACEMENT_GRID_MS)?.vehicle;
+          if (v) vehicle.push([v, weight]);
+        }
+        views.push(this.viewOf({ ...scene, visibleCount: knot.visibleCount, arrivalAgeMs: scene.arrivalAgeMs }, vehicle, W, H, clock));
+      }
+      for (const pl of placeLabelsOver(views, { width: W, height: H })) d.set(pl.id, pl);
+    }
+    if (this.memo.at.size > 256) this.memo.at.clear();
+    this.memo.at.set(k, d);
+    return d;
+  }
+
+  /** Place every pill visible in `scene`, as framed by `scene.pose` (the static preview). */
+  private decide(scene: KnotScene, W: number, H: number): Map<number, LabelPlacement> {
+    const out = new Map<number, LabelPlacement>();
+    for (const pl of placeLabelsOver([this.viewOf(scene, [], W, H, null)], { width: W, height: H })) out.set(pl.id, pl);
+    return out;
+  }
+
+  /** The pills and obstacles of `scene` in screen space under `scene.pose`. */
+  private viewOf(
+    scene: KnotScene,
+    vehicle: ReadonlyArray<readonly [VehicleSample, number]>,
+    W: number,
+    H: number,
+    clock: PlacementClock | null,
+  ): PlacementView {
+    const stops = this.last?.stops ?? [];
+    const count = Math.min(stops.length, Math.max(0, scene.visibleCount));
+    const pose = scene.pose;
+    const vp: Viewport = { width: W, height: H, fovDeg: this.fovDeg() };
+    const grow = labelScale(scene.arrivalAgeMs);
+    const labels: LabelInput[] = [];
+    for (let i = 0; i < count; i++) {
+      const rank = count - 1 - i;
+      labels.push({ ...this.pillGeometry(i, pose, vp, rank === 0 ? grow : 1), id: i, rank, primary: rank <= 1 });
+    }
+
+    const obstacles: Obstacle[] = [];
+    if (clock) {
+      const side = clock.vehicleSizePx(H, pose.zoom) * VEHICLE_KEEP_OUT;
+      for (const [v, weight] of vehicle) {
+        const p = projectGlobe(pose, vp, v.lng, v.lat, v.altM);
+        if (!p.visible) continue;
+        obstacles.push({ rect: rectAround(p.x, p.y, side, side), weight: OBSTACLE_WEIGHT.vehicle * weight * v.weight, vehicle: true });
+      }
+    }
+    const outro = outroReached(stops, count);
+    obstacles.push(
+      ...hudObstacles({ width: W, height: H }, {
+        readout: DISTANCE_READOUT,
+        statsTop: outro ? statsBandTop(modesOf(stops), W / H) : null,
+        statsWeight: outro ? labelOpacity(scene.arrivalAgeMs) : 0,
+      }),
+    );
+    return { labels, obstacles };
+  }
+
+  /** Stop `i`'s dot and capsule on screen under `pose`, its pill grown by `grow`. */
+  private pillGeometry(i: number, pose: CameraPose, vp: Viewport, grow: number) {
+    const stop = (this.last?.stops ?? [])[i];
+    const m = pillMetrics(vp.height, vp.width);
+    const refZoom = pose.zoom - zoomOffset(this.map);
+    const S = pillZoomScale(refZoom) * grow;
+    const blend = quantizeBlend(fullNameBlend(refZoom));
+    const p = projectGlobe(pose, vp, stop.coord[0], stop.coord[1]);
+    return {
+      x: p.x,
+      y: p.y,
+      visible: p.visible,
+      w: this.capsuleWidthAt(stop.name, blend, i, vp.height, vp.width) * S,
+      h: m.height * S,
+      gap: m.dotGap * S,
+    };
+  }
+
+  private fovDeg(): number {
+    const f = (this.map as Partial<MLMap>).getVerticalFieldOfView?.call(this.map);
+    return typeof f === 'number' && f > 0 ? f : DEFAULT_FOV_DEG;
+  }
+
+  /**
+   * Unscaled capsule width of `name`'s pill at crossfade step `blend`, as
+   * `renderPill` would draw it — measured, so a knot ahead of the current
+   * zoom gets its own width. Falls back to the registered sprite's width
+   * where there is no canvas to measure with.
+   */
+  private capsuleWidthAt(name: string, blend: number, i: number, H: number, W: number): number {
+    const t = this.textWidths(name, H, W);
+    if (!t) return this.widths.get(this.ids[i]) ?? imageCapsuleWidth(this.map, this.ids[i], H);
+    const b = t.full === t.short || shortName(name) === name.trim() ? 1 : blend;
+    return Math.ceil(2 * t.padX + t.shortW + (t.fullW - t.shortW) * b);
+  }
+
+  private textWidths(name: string, H: number, W: number) {
+    const key = `${H}:${W}:${name}`;
+    const known = this.measured.get(key);
+    if (known !== undefined) return known;
+    const m = pillMetrics(H, W);
+    const ctx = measuringContext();
+    let out: { full: string; short: string; fullW: number; shortW: number; padX: number } | null = null;
+    if (ctx) {
+      ctx.font = PILL_FONT.replace('{px}', String(m.fontSize));
+      const measure = (s: string) => ctx.measureText(s).width;
+      const label = fitLabel(name, Math.max(m.fontSize, m.maxWidth - 2 * m.padX), measure);
+      out = { ...label, fullW: measure(label.full), shortW: measure(label.short), padX: m.padX };
+    }
+    if (this.measured.size > 1024) this.measured.clear();
+    this.measured.set(key, out);
+    return out;
+  }
+
   destroy(): void {
     const map = this.map;
     map.off('resize', this.onResize);
     map.off('move', this.onMove);
-    for (const id of [LAYER_LABEL, LAYER_DOT]) {
+    for (const id of [LAYER_LABEL, LAYER_LABEL_ALT, LAYER_DOT]) {
       if (map.getLayer(id)) map.removeLayer(id);
     }
     if (map.getSource(SRC_STOPS)) map.removeSource(SRC_STOPS);

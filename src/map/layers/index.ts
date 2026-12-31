@@ -49,8 +49,19 @@ import {
 import { CountryLayer, type CountryMark, type CountryPayload, type RegionClock } from './country';
 import { RouteLayer, type RoutePayload } from './route';
 import { StopLayer, type StopPayload } from './stops';
-import { VehicleLayer, type VehiclePayload } from './vehicle';
-import { Vehicle3DLayer, type Vehicle3DPayload } from './vehicle3d';
+import { VehicleLayer, vehicleSizePx, type VehiclePayload } from './vehicle';
+import {
+  Vehicle3DLayer,
+  arcPointAt,
+  fromEcef,
+  legArc,
+  vehicleDraws,
+  type LegArc,
+  type Vehicle3DPayload,
+} from './vehicle3d';
+import type { PlacementClock, VehicleSample } from '../labelPlacement';
+import type { CameraPose } from '../labelPlacement';
+import type { FrameState } from '../../anim/timeline';
 import type { RouteTheme } from './theme';
 
 export type { RouteTheme } from './theme';
@@ -91,6 +102,19 @@ export interface SceneState {
    * the ring is, by anything that is not a point on the timeline.
    */
   regions?: RegionClock;
+  /**
+   * FV-39: the scene at other timeline instants, for label placement's knots.
+   * Omitted by anything that is not a point on the timeline.
+   */
+  labels?: SceneLabelClock;
+}
+
+/** What the player hands over for label placement: plain timeline access. */
+export interface SceneLabelClock {
+  timeMs: number;
+  boundaries: readonly number[];
+  epoch: object;
+  at(timeMs: number): { frame: FrameState; pose: CameraPose } | null;
 }
 
 const EMPTY_SCENE: SceneState = {
@@ -114,6 +138,8 @@ export class RouteLayers {
   private ring: MapLayer<ArrivalRingPayload>;
   private marks: CountryMark[] = [];
   private regions: RegionClock | null = null;
+  /** Leg arcs for the pills' vehicle keep-out, keyed by endpoints. */
+  private legArcs = new Map<string, LegArc>();
 
   constructor(map: MLMap, theme: RouteTheme) {
     this.manager = new LayerManager(theme);
@@ -170,27 +196,81 @@ export class RouteLayers {
     this.regions = scene.regions ?? null;
     this.manager.update(this.countries, { marks: this.marks, regions: this.regions });
     this.manager.update(this.ring, scene.ring ?? NO_ARRIVAL_RING);
+    // Its fades key on the same timeline fields as the ring, so the vehicle is
+    // handed those rather than a trigger. The pills read the same payload to
+    // keep clear of it (FV-39), so it is built once for both.
+    const vehicle: Vehicle3DPayload = {
+      stops: scene.stops.stops,
+      coord: scene.vehicle.coord,
+      transport: scene.vehicle.transport,
+      segment: scene.ring?.segment ?? null,
+      segmentT: scene.ring?.segmentT ?? 0,
+      arrivalAgeMs: scene.ring?.arrivalAgeMs,
+    };
     // The pill fade keys on the same arrival age as the ring. Copied here so
-    // the player stays untouched; the layer compares the opacity it would draw,
-    // so this allocation never causes a write on its own.
+    // the player stays untouched; the layer compares what it would draw, so
+    // this allocation never causes a write on its own.
     this.manager.update(this.stops, {
       ...scene.stops,
       arrivalAgeMs: scene.ring?.arrivalAgeMs ?? null,
+      clock: scene.labels ? this.placementClock(scene.labels, scene.stops.stops) : undefined,
     });
     if (this.vehicle) this.manager.update(this.vehicle, scene.vehicle);
-    if (this.vehicle3d) {
-      // Its fades key on the same timeline fields as the ring, so it is handed
-      // those rather than a trigger. The layer compares what it would draw, so
-      // this allocation never causes a write on its own.
-      this.manager.update(this.vehicle3d, {
-        stops: scene.stops.stops,
-        coord: scene.vehicle.coord,
-        transport: scene.vehicle.transport,
-        segment: scene.ring?.segment ?? null,
-        segmentT: scene.ring?.segmentT ?? 0,
-        arrivalAgeMs: scene.ring?.arrivalAgeMs,
-      });
+    if (this.vehicle3d) this.manager.update(this.vehicle3d, vehicle);
+  }
+
+  /** The player's timeline access, translated into what the pills need. */
+  private placementClock(clock: SceneLabelClock, stops: StopPayload['stops']): PlacementClock {
+    return {
+      timeMs: clock.timeMs,
+      boundaries: clock.boundaries,
+      epoch: clock.epoch,
+      vehicleSizePx,
+      sceneAt: (t) => {
+        const r = clock.at(t);
+        if (!r) return null;
+        const f = r.frame;
+        return {
+          pose: r.pose,
+          visibleCount: f.reachedStops,
+          arrivalAgeMs: f.arrivalAgeMs,
+          vehicle: this.departingVehicle({
+            stops,
+            coord: f.atRest ? null : f.position,
+            transport: f.transport,
+            segment: f.segment,
+            segmentT: f.segmentT,
+            arrivalAgeMs: f.arrivalAgeMs,
+          }),
+        };
+      },
+    };
+  }
+
+  /**
+   * FV-39: where the departing vehicle is drawn, on its arc, for the pills to
+   * keep clear of. Here because only the registry knows both layers. The
+   * landed vehicle is left out: it sits on the destination's own dot and
+   * dissolves within 180 ms, so dodging it would send the new pill out and
+   * straight back.
+   */
+  private departingVehicle(v: Vehicle3DPayload): VehicleSample | null {
+    for (const d of vehicleDraws(v)) {
+      if (d.s >= 1) continue;
+      const a = v.stops[d.leg]?.coord;
+      const b = v.stops[d.leg + 1]?.coord;
+      if (!a || !b) continue;
+      const key = `${a[0]},${a[1]};${b[0]},${b[1]}`;
+      let arc = this.legArcs.get(key);
+      if (!arc) {
+        if (this.legArcs.size > 512) this.legArcs.clear();
+        arc = legArc(a, b);
+        this.legArcs.set(key, arc);
+      }
+      const [lng, lat, altM] = fromEcef(arcPointAt(arc, d.s));
+      return { lng, lat, altM: Math.max(0, altM), weight: d.alpha };
     }
+    return null;
   }
 
   /** Map-anchored country annotation. Nothing calls this yet — see country.ts. */

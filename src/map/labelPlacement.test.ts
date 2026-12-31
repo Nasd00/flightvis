@@ -1,0 +1,202 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  LABEL_ANCHORS,
+  LABEL_SAFE_MARGIN,
+  OBSTACLE_WEIGHT,
+  PLACEMENT_GRID_MS,
+  RECENCY_FADE,
+  capsuleRect,
+  clipGuard,
+  drawnBetween,
+  hudObstacles,
+  knotEase,
+  knotsAround,
+  placeLabels,
+  placeLabelsOver,
+  projectGlobe,
+  rectAround,
+  recencyOpacity,
+  safeArea,
+  spriteAnchor,
+  type LabelInput,
+  type LabelPlacement,
+} from './labelPlacement';
+
+const FRAME = { width: 1920, height: 1080 };
+const TALL = { width: 1080, height: 1920 };
+
+function label(id: number, x: number, y: number, over: Partial<LabelInput> = {}): LabelInput {
+  return { id, rank: id, x, y, visible: true, w: 240, h: 60, gap: 20, primary: id <= 1, ...over };
+}
+
+function inside(r: { x0: number; y0: number; x1: number; y1: number }, s: { x0: number; y0: number; x1: number; y1: number }) {
+  return r.x0 >= s.x0 - 1e-9 && r.y0 >= s.y0 - 1e-9 && r.x1 <= s.x1 + 1e-9 && r.y1 <= s.y1 + 1e-9;
+}
+
+test('placement is deterministic: the same input gives the same output, every call', () => {
+  const labels = [label(0, 900, 500), label(1, 960, 520), label(2, 1000, 480), label(3, 300, 900)];
+  const obstacles = [{ rect: rectAround(950, 430, 90, 90), weight: OBSTACLE_WEIGHT.vehicle, vehicle: true }];
+  const a = JSON.stringify(placeLabels(labels, obstacles, FRAME));
+  for (let i = 0; i < 5; i++) assert.equal(JSON.stringify(placeLabels(labels, obstacles, FRAME)), a);
+  // Input order does not matter: rank does.
+  const b = placeLabels([...labels].reverse(), obstacles, FRAME);
+  const byId = (r: LabelPlacement[]) => JSON.stringify([...r].sort((x, y) => x.id - y.id));
+  assert.equal(byId(b), byId(JSON.parse(a)));
+});
+
+test('a free pill sits above its dot (the pre-FV-39 layout)', () => {
+  const [p] = placeLabels([label(0, 960, 540)], [], FRAME);
+  assert.equal(p.anchor, 'top');
+  assert.equal(p.opacity, 1);
+});
+
+test('the vehicle pushes a pill to another anchor, clear of it', () => {
+  const l = label(0, 960, 540);
+  const plane = rectAround(960, 540 - 20 - 30, 80, 80);
+  const [p] = placeLabels([l], [{ rect: plane, weight: OBSTACLE_WEIGHT.vehicle, vehicle: true }], FRAME);
+  assert.notEqual(p.anchor, 'top');
+  const r = capsuleRect(l, p.anchor);
+  const overlap = Math.max(0, Math.min(r.x1, plane.x1) - Math.max(r.x0, plane.x0)) * Math.max(0, Math.min(r.y1, plane.y1) - Math.max(r.y0, plane.y0));
+  assert.equal(overlap, 0);
+});
+
+test('safe margin: near every edge, in 16:9 and 9:16, the chosen capsule stays inside it', () => {
+  for (const frame of [FRAME, TALL]) {
+    const safe = safeArea(frame);
+    assert.equal(safe.x0, LABEL_SAFE_MARGIN * frame.height);
+    const m = LABEL_SAFE_MARGIN * frame.height;
+    const spots: Array<[number, number]> = [
+      [m + 5, frame.height / 2],
+      [frame.width - m - 5, frame.height / 2],
+      [frame.width / 2, m + 5],
+      [frame.width / 2, frame.height - m - 5],
+      [m + 5, m + 5],
+      [frame.width - m - 5, frame.height - m - 5],
+    ];
+    for (const [x, y] of spots) {
+      const l = label(0, x, y, { w: 200 });
+      const [p] = placeLabels([l], [], frame);
+      assert.ok(inside(capsuleRect(l, p.anchor), safe), `${frame.width}x${frame.height} at ${x},${y}: ${p.anchor}`);
+      assert.equal(p.opacity, 1);
+    }
+  }
+});
+
+test('clip guard: opaque inside the safe area, gone before the frame edge cuts the pill', () => {
+  const m = LABEL_SAFE_MARGIN * FRAME.height;
+  assert.equal(clipGuard(rectAround(960, 540, 200, 60), FRAME), 1);
+  assert.equal(clipGuard({ x0: 0, y0: 500, x1: 200, y1: 560 }, FRAME), 0);
+  const mid = clipGuard({ x0: m / 2, y0: 500, x1: m / 2 + 200, y1: 560 }, FRAME);
+  assert.ok(mid > 0 && mid < 1);
+});
+
+test('priority: the destination keeps the best spot, the departure next, older pills yield or fade', () => {
+  // Three dots on top of one another: all want "top".
+  const labels = [label(2, 960, 540), label(1, 962, 541), label(0, 964, 542)];
+  const out = placeLabels(labels, [], FRAME);
+  const by = new Map(out.map((p) => [p.id, p]));
+  assert.equal(by.get(0)!.anchor, 'top');
+  assert.equal(by.get(0)!.opacity, 1);
+  assert.notEqual(by.get(1)!.anchor, 'top');
+  assert.equal(by.get(1)!.opacity, 1, 'primary pills never fade for another pill');
+  // The oldest avoids both or fades: never sits on them at full strength.
+  const r2 = capsuleRect(labels[0], by.get(2)!.anchor);
+  const r0 = capsuleRect(labels[2], by.get(0)!.anchor);
+  const r1 = capsuleRect(labels[1], by.get(1)!.anchor);
+  const hits = [r0, r1].some((r) => Math.min(r.x1, r2.x1) > Math.max(r.x0, r2.x0) && Math.min(r.y1, r2.y1) > Math.max(r.y0, r2.y0));
+  assert.ok(!hits || by.get(2)!.opacity < 1);
+});
+
+test('recency: newest two opaque, older ones step dimmer to a floor, continuously over the arrival', () => {
+  assert.equal(recencyOpacity(0, 1), 1);
+  assert.equal(recencyOpacity(1, 1), 1);
+  assert.equal(recencyOpacity(2, 1), 1 - RECENCY_FADE.step);
+  assert.equal(recencyOpacity(40, 1), RECENCY_FADE.min);
+  // At the arrival instant the old departure still reads as rank 1.
+  assert.equal(recencyOpacity(2, 0), 1);
+  assert.ok(recencyOpacity(2, 0.5) < 1 && recencyOpacity(2, 0.5) > recencyOpacity(2, 1));
+});
+
+test('knots: a fixed grid plus boundaries, never closer than half a step', () => {
+  assert.deepEqual(knotsAround(1000, []), [800, 1200]);
+  assert.deepEqual(knotsAround(800, []), [800, 1200]);
+  // A boundary inside the step becomes a knot; the grid knot next to it is dropped.
+  const [k0, k1] = knotsAround(1100, [1050]);
+  assert.equal(k0, 1050);
+  assert.ok(k1 - k0 >= PLACEMENT_GRID_MS / 2);
+  for (let t = 0; t < 5000; t += 37) {
+    const [a, b] = knotsAround(t, [1050, 2333, 2400]);
+    assert.ok(a <= t && t < b, `t=${t}`);
+  }
+});
+
+test('no anchor switch without a smooth transition', () => {
+  const a: LabelPlacement = { id: 0, anchor: 'top', opacity: 1 };
+  const b: LabelPlacement = { id: 0, anchor: 'right', opacity: 1 };
+  // Ends land exactly on each knot's decision.
+  assert.deepEqual(drawnBetween(a, b, 0).anchors, [{ anchor: 'top', share: 1 }]);
+  assert.deepEqual(drawnBetween(a, b, 1).anchors, [{ anchor: 'right', share: 1 }]);
+  // In between, both are drawn and each one's drawn opacity moves by small steps.
+  let prev = [1, 0];
+  for (let i = 1; i <= 100; i++) {
+    const u = knotEase(i / 100, 0, 1);
+    const d = drawnBetween(a, b, u);
+    const shown = (name: string) => (d.anchors.find((x) => x.anchor === name)?.share ?? 0) * d.opacity;
+    const now = [shown('top'), shown('right')];
+    assert.ok(Math.abs(now[0] - prev[0]) < 0.05 && Math.abs(now[1] - prev[1]) < 0.05, `u=${u}`);
+    prev = now;
+  }
+  // Same anchor: one pill, opacity eased.
+  const c = drawnBetween(a, { ...a, opacity: 0 }, 0.5);
+  assert.equal(c.anchors.length, 1);
+  assert.equal(c.opacity, 0.5);
+  // The ease has zero slope at both knots.
+  assert.ok(knotEase(0.001, 0, 1) < 1e-5 && 1 - knotEase(0.999, 0, 1) < 1e-5);
+});
+
+test('a decision over several views avoids an edge the camera sweeps toward', () => {
+  const now = label(0, 1500, 540);
+  const later = label(0, 1800, 540); // the camera pans: the dot drifts right
+  const [single] = placeLabels([now], [], FRAME);
+  const [windowed] = placeLabelsOver([{ labels: [now], obstacles: [] }, { labels: [later], obstacles: [] }], FRAME);
+  assert.equal(single.anchor, 'top');
+  assert.ok(inside(capsuleRect(later, windowed.anchor), safeArea(FRAME)));
+});
+
+test('the HUD readout is a keep-out; the stats band only once it is coming in', () => {
+  const hud = { readout: { baselineY: 0.8, fontSize: 0.052 }, statsTop: 0.6, statsWeight: 0 };
+  assert.equal(hudObstacles(FRAME, hud).length, 1);
+  assert.equal(hudObstacles(FRAME, { ...hud, statsWeight: 1 }).length, 2);
+  const l = label(0, 960, 0.8 * 1080 + 70);
+  const [p] = placeLabels([l], hudObstacles(FRAME, hud), FRAME);
+  assert.notEqual(p.anchor, 'top');
+});
+
+test('sprite anchors put the capsule where the placement model says', () => {
+  const m = { shadowPad: 9, dotGap: 22 };
+  for (const a of LABEL_ANCHORS) {
+    const s = spriteAnchor(a.name, m);
+    if (a.uy < 0) assert.ok(s.iconAnchor.startsWith('bottom'));
+    if (a.uy > 0) assert.ok(s.iconAnchor.startsWith('top'));
+    if (a.ux > 0) assert.ok(s.iconAnchor.endsWith('left'));
+    if (a.ux < 0) assert.ok(s.iconAnchor.endsWith('right'));
+  }
+  assert.deepEqual(spriteAnchor('top', m), { iconAnchor: 'bottom', offset: [0, 0] });
+});
+
+test('projection: the camera centre lands mid-frame; the far side is hidden', () => {
+  const pose = { center: [-77.86, 40.79] as const, zoom: 6, bearing: 0, pitch: 0 };
+  const vp = { width: 1600, height: 900, fovDeg: 36.87 };
+  const c = projectGlobe(pose, vp, -77.86, 40.79);
+  assert.ok(Math.abs(c.x - 800) < 1e-6 && Math.abs(c.y - 450) < 1e-6 && c.visible);
+  assert.equal(projectGlobe(pose, vp, 102, -40).visible, false);
+  // North is up, east is right.
+  assert.ok(projectGlobe(pose, vp, -77.86, 41.5).y < 450);
+  assert.ok(projectGlobe(pose, vp, -77, 40.79).x > 800);
+  // Raising a point moves it away from the frame centre under pitch.
+  const pitched = { ...pose, pitch: 30 };
+  const g = projectGlobe(pitched, vp, -77.86, 40.79, 0);
+  const up = projectGlobe(pitched, vp, -77.86, 40.79, 20000);
+  assert.ok(up.y < g.y);
+});

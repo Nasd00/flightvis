@@ -129,7 +129,7 @@ still lays out.
 | Clear space above dot | 0.02 (shadow included) |
 | Max width | **0.28 of map width** (FV-38; was 0.5), then the short name, then `…` |
 
-The pill is the same fixed dark capsule in every theme. The flag emoji and the two-letter badge fallback were removed in FV-30. Collisions: newest stop wins (`symbol-sort-key`).
+The pill is the same fixed dark capsule in every theme. The flag emoji and the two-letter badge fallback were removed in FV-30. Collisions: our own deterministic placement since FV-39 (below); MapLibre's symbol collision is off (`icon-allow-overlap`, `icon-ignore-placement`).
 
 **Zoom scaling and short names (FV-38).** Product-owner comparison, 2026-12-31:
 constant-size pills dominated zoomed-out views and competed with the outro
@@ -146,6 +146,25 @@ statistics.
 | Fill alpha | **.66** | Owner range .60–.75. White text on the fill over pure white ground is 6.1 : 1 at .66 (AA needs 4.5; .60 gives 4.95), so every basemap passes; .66 rather than .60 keeps the light and terrain basemaps' own place names from bleeding through |
 
 Timeline-driven label fades (§4) are not part of this table.
+
+**Label placement (FV-39).** Product-owner comparison, 2026-12-31: pills
+overlapped the aircraft or were clipped by the frame. MapLibre's collision
+depends on earlier frames (invariant 1), so placement is ours: a pure function
+of timeline time, camera pose and frame size (`src/map/labelPlacement.ts`).
+
+| Token | Value | Why |
+|---|---|---|
+| Candidate anchors | 8 around the dot; preference cost top 0, top-right .15, top-left .17, right .30, left .32, bottom-right .45, bottom-left .47, bottom .60 | Above the dot is the reference's and the pre-FV-39 layout; a free pill is unchanged |
+| Priority | Newest (destination) first, then departure, then by recency | Greedy: each placed pill is an obstacle to the rest |
+| Obstacle weights | vehicle **4**, other pill 1 (× its opacity), other dot .6, HUD 1.2; overlap softened over 0, .2, .4 capsule heights | The aircraft must never be covered |
+| Vehicle keep-out | Square of **0.7 ×** the vehicle sprite box, sampled at −0.5, 0, +0.5, +1, +1.5 grid steps around the knot (weights .6, 1, 1, .8, .5); the landed vehicle is ignored | Pills move before the aircraft arrives; the landed one dissolves on the new pill's own dot in 180 ms |
+| HUD keep-outs | Distance readout: ±3 numeral ems wide, one em above to .3 below its baseline, always; statistics band (`statsBandTop` to the bottom) once the last stop is reached, eased in with the arrival fade | |
+| Safe margin | **0.05 of output height** in from every edge, both axes (as the HUD safe area) | 16:9 and 9:16 read as one design |
+| Edge cost | 12 × share of the capsule outside the safe area | No pile-up of collisions makes a clipped anchor cheapest |
+| Clip guard | On the drawn frame, a pill fades to 0 as it crosses the margin band; never cut by the frame edge | Covers camera motion between knots |
+| Collision fade | Non-primary pills fade as collision + edge cost goes .20 → .55 (smoothstep); destination and departure fade only for edge or vehicle | |
+| Recency fade | Newest two opaque; each older pill **−0.15**, floor **0.45**; steps over the newest pill's 280 ms fade-in | Continuous in `t` |
+| Time grid | Decisions at knots every **400 ms** plus every segment boundary (grid knots within 200 ms of a boundary dropped); weighed over the window −1, −.5, +.5, +1 steps for the edge; crossfaded between consecutive knots with smoothstep (two symbol layers, `fv-stop-label` and `fv-stop-label-alt`) | Hysteresis without state: at most one anchor change per step, always over a whole step |
 
 ### HUD frame geometry
 
