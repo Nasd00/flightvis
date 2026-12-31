@@ -549,6 +549,23 @@ from the bands, not from `camera.ts`.
 | Manual pacing | Unchanged | Its total is fixed, so lengthening one leg would shorten the others; manual already keeps short hops visible with `sqrt(d)` weighting |
 | Locality | A stop added or removed changes flights at most one leg away | Was "no other flight" (FV-27) |
 
+### Adaptive zoom scheduling (FV-51)
+
+Owner request, 2026-12-31: FV-37/FV-50 work for similar consecutive legs, but
+an extreme transition (a 10,000 km flight into a 5 km drive) zoomed in
+aggressively or had not finished by the next departure. Applied only where the
+existing curves fall short; ordinary trips are unchanged (all reference-trip
+legs keep their FV-50 curves in auto pacing).
+
+| Quantity | Value | Why |
+|---|---|---|
+| Adaptive arrival dwell | `timeline.ts`, auto pacing: at each interior stop, `need = |Ẑ(out) − Ẑ(in)| / ZOOM_TRANSITION_RATE`, **`ZOOM_TRANSITION_RATE = 3`** levels/s; `available = arrivalHoldMs + share · T(zooming leg)`; the hold grows by `min(ADAPTIVE_DWELL_CAP_MS, max(0, need − available))`, **`ADAPTIVE_DWELL_CAP_MS = 1500`** | The issue's "most important" change. The zooming leg is the inbound one for a zoom-in (the hop must be framed at take-off) and the outbound one for a zoom-out. `share` = 1 for a leg flown at home zoom, ½ for one that widens ≥ 1 level (it reaches its widest at mid-flight first). 10,000 km → 5 km → 10,000 km: +1.5 s at both stops; similar legs and the reference trip: 0 |
+| Zoom estimate `Ẑ(d)` | `legZoomEstimate`: `+min(4.8, log2(136 / d))` faded by the short band weight, `−min(3.825, 0.85 · log2(d / 450))` | The camera's framing reduced to distances (no `camera.ts` import); within 0.6 levels of `legTargetZoom − Z_home` over 0.5–20,000 km (tested) |
+| Dynamic transition window | A leg's zoom curve runs over its flight **plus** any adaptive dwell beside it: forward into the next hold for a zoom-in, backward into its own hold for a zoom-out. Manual pacing may borrow up to half of each neighbouring interior dwell, only as much as the bounds need | The window grows with the zoom change instead of being a fixed fraction of the leg; the same curve, stretched, so slower |
+| Bounds | Velocity ≤ **`MAX_ZOOM_RATE` = 15 levels/s** (FV-37, kept); acceleration ≤ **`MAX_ZOOM_ACCEL` = 30 levels/s²**, between intro and outro. A leg whose curve exceeds either over its window is blended toward the direct smootherstep between its stops by the largest factor that fits | Pure functions of `t`, measured once per timeline and pitch; no damping state. Reference trip peaks 7.3 levels/s / 26 levels/s² (unchanged); extreme trip 13.6 → 8.4 levels/s, 40 → 15 levels/s²; manual's squeezed 246 ms hop 24 → 3.3 levels/s, 1021 → 29 levels/s² |
+| Minimum departure framing | A stop before a close-in leg sits at least at `Z(hop) − DEPARTURE_FRAMING_TOLERANCE`, **0.25** level | The hop spans ≥ 84 % of its framed span at take-off (was ≈ 50 % after a 10,000 km leg under the 0.75-of-excess anticipation) |
+| Logarithmic interpolation | Confirmed: every zoom blend in `camera.ts` is linear in zoom level, i.e. log2 of scale; nothing interpolates altitude or scale | No change needed |
+
 ### Closing screen (FV-35, FV-40)
 
 Product-owner direction, 2026-12-30 (reverses the earlier "no outro" decision).

@@ -257,6 +257,9 @@ export const CLOSE_IN_RISE = 0.3;
 /** Fraction of a flight over which it returns from a close-in stop to its own framing. */
 export const CLOSE_IN_RETURN = 0.5;
 
+/** Width of the smooth max joining a close-in to a ramp that crosses it, levels (FV-51). */
+const CLOSE_IN_JOIN_SOFTNESS = 0.25;
+
 const CLOSE_IN_SLOPE = ((1 - ANTICIPATION_IN) * (15 / 8)) / CLOSE_IN_RISE;
 
 /**
@@ -479,10 +482,29 @@ export function boundaryZoom(
   if (Math.min(I, O) < H) {
     const raw = Math.min(H, Math.max(I, O), (I + H) / 2, (O + H) / 2);
     const closer = Math.max(I, O);
-    return closer - ANTICIPATION_MAX * Math.tanh((closer - raw) / ANTICIPATION_MAX);
+    return departureFramed(timeline, stopIndex, O, closer - ANTICIPATION_MAX * Math.tanh((closer - raw) / ANTICIPATION_MAX));
   }
   const a = ANTICIPATION_IN;
-  return Math.max(H, Math.min(I, O), H + a * (I - H), H + a * (O - H));
+  return departureFramed(timeline, stopIndex, O, Math.max(H, Math.min(I, O), H + a * (I - H), H + a * (O - H)));
+}
+
+/**
+ * Most a short leg may still be zoomed out from its own framing when it
+ * departs, in zoom levels (FV-51 "minimum departure framing"). 0.25 levels
+ * leaves the hop spanning ≥ 84 % (2^−0.25) of its framed span — inside
+ * FV-37's 25–40 % band for a leg framed at `SHORT_LEG_SPAN`.
+ */
+export const DEPARTURE_FRAMING_TOLERANCE = 0.25;
+
+/**
+ * Raise a stop's zoom so the leg departing it, if that leg closes in (`O`
+ * above home), is framed within `DEPARTURE_FRAMING_TOLERANCE` at take-off
+ * (FV-51). Leaves every other stop alone, and the anticipatory zoom-in
+ * wherever it already gets that close.
+ */
+function departureFramed(timeline: Timeline, stopIndex: number, O: number, zoom: number): number {
+  if (!timeline.legs[stopIndex] || O <= HOME_ZOOM) return zoom;
+  return Math.max(zoom, O - DEPARTURE_FRAMING_TOLERANCE);
 }
 
 /**
@@ -505,7 +527,11 @@ export function boundaryZoom(
 function travelZoom(timeline: Timeline, legIndex: number, t: number, pitch: number): number {
   const from = boundaryZoom(timeline, legIndex, pitch);
   const to = boundaryZoom(timeline, legIndex + 1, pitch);
-  const peak = legZoomFor(timeline, legIndex, pitch);
+  return travelZoomBetween(from, to, legZoomFor(timeline, legIndex, pitch), t);
+}
+
+/** `travelZoom` for a leg from stop zoom `from` to `to` with its own target `peak`. */
+function travelZoomBetween(from: number, to: number, peak: number, t: number): number {
   // The part of a zoom-out that goes wider than this leg's own framing is
   // anticipation of the next leg: it waits for ANTICIPATION_DEFER. Returning
   // from a close-in toward the leg's own framing runs over the whole flight.
@@ -519,18 +545,203 @@ function travelZoom(timeline: Timeline, legIndex: number, t: number, pitch: numb
   if (peak > HOME_ZOOM) {
     // Close-in: rise to the leg's framing over CLOSE_IN_RISE, hold it, and let
     // go with the deferred ramp. Flat at both ends, so still C².
+    // FV-51: since the next hop must be framed at its departure, the ramp can
+    // end closer than this leg's own target and cross it mid-flight, where
+    // max(0, ·) put an acceleration spike. There the max is smoothed, over a
+    // width growing with the overshoot up to `CLOSE_IN_JOIN_SOFTNESS`; a
+    // ramp that ends at or below the target (every pre-FV-51 case) keeps the
+    // hard max exactly.
     const hold = smootherstep(t / CLOSE_IN_RISE) * (1 - late);
-    return ramp + Math.max(0, peak - ramp) * hold;
+    const k = Math.min(CLOSE_IN_JOIN_SOFTNESS, Math.max(0, to - peak));
+    const excess = k > 1e-9 ? smoothMax(0, peak - ramp, k) : Math.max(0, peak - ramp);
+    return ramp + excess * hold;
   }
   const s = Math.sin(Math.PI * clamp(t, 0, 1));
   const reach = peak < HOME_ZOOM ? -Math.max(0, ramp - peak) : 0;
   return ramp + reach * s * s * s * s;
 }
 
+/* ------------------------------------------------------------------ *
+ * Adaptive zoom scheduling (FV-51). `docs/SPEC.md` §4 "Adaptive zoom
+ * scheduling (FV-51)".
+ * ------------------------------------------------------------------ */
+
+/**
+ * Hard bound on zoom acceleration between the intro and the outro, levels
+ * per ms² (30 levels/s²), alongside FV-37's velocity cap `MAX_ZOOM_RATE`
+ * (FV-51). Both are enforced per leg (`legZoomPlans`) as pure functions of
+ * timeline position: no damping state.
+ */
+export const MAX_ZOOM_ACCEL = 30e-6;
+
+/** Samples per leg when measuring its zoom curve's velocity and acceleration. */
+const BOUND_SAMPLES = 512;
+/** Headroom kept under both bounds, for what falls between samples. */
+const BOUND_MARGIN = 0.97;
+
+/**
+ * Where and how leg `i`'s zoom curve runs (FV-51).
+ *
+ * - `startMs`, `ms`: the timeline span the leg's curve (`travelZoom`, in
+ *   normalised time) is laid over. Its flight, widened into neighbouring
+ *   waits where the zoom needs the time: by the adaptive arrival dwell
+ *   (`timeline.ts`, auto pacing) — backwards into its own departure hold for
+ *   a zoom-out, forwards into the next stop's hold for a zoom-in — and, in
+ *   manual pacing, into up to half of each neighbouring interior dwell. A
+ *   wider window is the same curve stretched: a slower transition.
+ * - `blend`: how much of the choreographed excursion survives the bounds,
+ *   0–1. 1 when the curve already keeps `MAX_ZOOM_RATE` and `MAX_ZOOM_ACCEL`
+ *   over its window — every leg of an ordinary trip, which is therefore
+ *   unchanged. Below 1 the excursion is scaled toward the direct smootherstep
+ *   between the two stops (`directZoom`) by the largest factor inside both
+ *   bounds. Both curves meet the stops with zero velocity and acceleration, so
+ *   the blend stays C² there.
+ */
+export interface LegZoomPlan {
+  startMs: number;
+  ms: number;
+  blend: number;
+  /** True when the window is not exactly the flight. */
+  stretched: boolean;
+}
+
+/** The bare transition from one stop's zoom to the next: smootherstep, nothing else. */
+function directZoom(timeline: Timeline, legIndex: number, u: number, pitch: number): number {
+  const from = boundaryZoom(timeline, legIndex, pitch);
+  const to = boundaryZoom(timeline, legIndex + 1, pitch);
+  return from + (to - from) * smootherstep(u);
+}
+
+const planCache = new WeakMap<Timeline, Map<number, LegZoomPlan[]>>();
+
+/** Largest |dz/du| and |d²z/du²| of `base + λ·diff`, sampled on [0, 1]. */
+function peakRates(base: number[], diff: number[], lambda: number): { v: number; a: number } {
+  const n = base.length - 1;
+  const z = (k: number) => base[k] + lambda * diff[k];
+  let v = 0;
+  let a = 0;
+  for (let j = 1; j < n; j++) {
+    v = Math.max(v, Math.abs((z(j + 1) - z(j - 1)) * (n / 2)));
+    a = Math.max(a, Math.abs((z(j + 1) - 2 * z(j) + z(j - 1)) * n * n));
+  }
+  return { v, a };
+}
+
+/** Shortest window, ms, over which a curve with these peak rates keeps both bounds. */
+function windowNeeded(r: { v: number; a: number }): number {
+  return Math.max(r.v / (BOUND_MARGIN * MAX_ZOOM_RATE), Math.sqrt(r.a / (BOUND_MARGIN * MAX_ZOOM_ACCEL)));
+}
+
+/** Every leg's `LegZoomPlan`, measured once per timeline and pitch. */
+export function legZoomPlans(timeline: Timeline, pitch: number = PLAIN_GEOMETRY.pitch): LegZoomPlan[] {
+  let byPitch = planCache.get(timeline);
+  if (!byPitch) {
+    byPitch = new Map();
+    planCache.set(timeline, byPitch);
+  }
+  const hit = byPitch.get(pitch);
+  if (hit) return hit;
+  const segs = timeline.segments;
+  const last = segs.length - 1;
+  const plans = timeline.legs.map((_leg, i): LegZoomPlan => {
+    const k = segs.findIndex((s) => s.kind === 'travel' && s.legIndex === i);
+    const seg = segs[k];
+    const next = segs.find((s) => s.kind === 'travel' && s.legIndex === i + 1);
+    const hold = seg.holdMs ?? 0;
+    const before = seg.adaptiveSide === 'departure' ? (seg.adaptiveDwellMs ?? 0) : 0;
+    const after = next && next.adaptiveSide === 'arrival' ? (next.adaptiveDwellMs ?? 0) : 0;
+    let startMs = seg.startMs + hold - before;
+    let ms = seg.durationMs - hold + before + after;
+
+    const n = BOUND_SAMPLES;
+    const from = boundaryZoom(timeline, i, pitch);
+    const to = boundaryZoom(timeline, i + 1, pitch);
+    const peak = legZoomFor(timeline, i, pitch);
+    const base: number[] = [];
+    const diff: number[] = [];
+    for (let j = 0; j <= n; j++) {
+      const d = from + (to - from) * smootherstep(j / n);
+      base.push(d);
+      diff.push(travelZoomBetween(from, to, peak, j / n) - d);
+    }
+    const full = peakRates(base, diff, 1);
+
+    // Manual pacing: borrow up to half of each neighbouring interior dwell
+    // (never the intro or the outro), only as much as the curve needs.
+    const prev = segs[k - 1];
+    const post = segs[k + 1];
+    const slackBefore = prev && prev.kind === 'dwell' && k - 1 > 0 ? prev.durationMs / 2 : 0;
+    const slackAfter = post && post.kind === 'dwell' && k + 1 < last ? post.durationMs / 2 : 0;
+    const short = windowNeeded(full) - ms;
+    if (short > 0 && slackBefore + slackAfter > 0) {
+      const each = short / 2;
+      let b = Math.min(slackBefore, each);
+      let a = Math.min(slackAfter, each);
+      b = Math.min(slackBefore, b + (each - a));
+      a = Math.min(slackAfter, a + (each - b));
+      startMs -= b;
+      ms += a + b;
+    }
+    const stretched = ms !== seg.durationMs - hold;
+
+    let blend = 1;
+    const fits = (lambda: number) => windowNeeded(peakRates(base, diff, lambda)) <= ms;
+    if (!(windowNeeded(full) <= ms)) {
+      // |v| and |a| are convex in λ, so the λ that keep both bounds form an
+      // interval from 0: bisect for its top.
+      let lo = 0;
+      let hi = 1;
+      for (let it = 0; it < 30; it++) {
+        const mid = (lo + hi) / 2;
+        if (fits(mid)) lo = mid;
+        else hi = mid;
+      }
+      blend = lo;
+    }
+    return { startMs, ms, blend, stretched };
+  });
+  byPitch.set(pitch, plans);
+  return plans;
+}
+
+/** Leg `legIndex`'s zoom at normalised window time `u`, inside the bounds. */
+function boundedTravelZoom(timeline: Timeline, legIndex: number, u: number, pitch: number): number {
+  const z = travelZoom(timeline, legIndex, u, pitch);
+  const blend = legZoomPlans(timeline, pitch)[legIndex].blend;
+  if (blend >= 1) return z;
+  const d = directZoom(timeline, legIndex, u, pitch);
+  return d + blend * (z - d);
+}
+
+/** Leg `legIndex`'s zoom at timeline ms `timeMs`, over its window. */
+function windowZoom(timeline: Timeline, legIndex: number, timeMs: number, pitch: number): number {
+  const w = legZoomPlans(timeline, pitch)[legIndex];
+  const u = w.ms > 0 ? clamp((timeMs - w.startMs) / w.ms, 0, 1) : 1;
+  return boundedTravelZoom(timeline, legIndex, u, pitch);
+}
+
+/** True when `timeMs` lies inside leg `legIndex`'s window. */
+function inWindow(timeline: Timeline, legIndex: number, timeMs: number, pitch: number): boolean {
+  const w = timeline.legs[legIndex] ? legZoomPlans(timeline, pitch)[legIndex] : null;
+  return !!w && timeMs >= w.startMs && timeMs <= w.startMs + w.ms;
+}
+
 function zoomFor(timeline: Timeline, frame: FrameState, pitch: number): number {
-  return frame.segment.kind === 'travel'
-    ? travelZoom(timeline, frame.segment.legIndex, flightT(frame.segment, frame.segmentT), pitch)
-    : boundaryZoom(timeline, frame.segment.stopIndex, pitch);
+  const seg = frame.segment;
+  const t = frame.timeMs;
+  const flying = seg.kind === 'travel' && t - seg.startMs >= (seg.holdMs ?? 0);
+  if (flying) {
+    const i = seg.legIndex;
+    if (legZoomPlans(timeline, pitch)[i].stretched) return windowZoom(timeline, i, t, pitch);
+    return boundedTravelZoom(timeline, i, flightT(seg, frame.segmentT), pitch);
+  }
+  // Waiting at stop `k` (a dwell or an arrival hold). The inbound leg's window
+  // may run on into it (a zoom-in), or the outbound leg's start early (a
+  // zoom-out); otherwise the camera holds the stop's zoom.
+  const k = seg.stopIndex;
+  if (inWindow(timeline, k - 1, t, pitch)) return windowZoom(timeline, k - 1, t, pitch);
+  if (inWindow(timeline, k, t, pitch)) return windowZoom(timeline, k, t, pitch);
+  return boundaryZoom(timeline, k, pitch);
 }
 
 /**

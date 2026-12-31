@@ -10,6 +10,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  ADAPTIVE_DWELL_CAP_MS,
+  adaptiveDwellMs,
   ARRIVAL_HOLD_MS,
   AUTO_FLIGHT_MIN_MS,
   autoEase,
@@ -19,9 +21,11 @@ import {
   flightT,
   legBandChange,
   legBandLevel,
+  legZoomEstimate,
   LONG_LEG_KM,
   MEDIUM_LEG_KM,
   sampleFrame,
+  ZOOM_TRANSITION_RATE,
   ZOOM_CHANGE_MIN_CAP_MS,
   ZOOM_CHANGE_MS_PER_BAND,
   zoomAwareMinMs,
@@ -432,4 +436,90 @@ test('FV-50: manual pacing is unchanged', () => {
   const budget = OPTS.totalMs - OPTS.dwellMs * stops.length;
   const sum = w.reduce((a, b) => a + b, 0);
   travel.forEach((ms, i) => assert.ok(Math.abs(ms - (w[i] / sum) * budget) < 1e-6));
+});
+
+/* ------------------------------------------ adaptive arrival dwell (FV-51) */
+
+const dwellBetween = (inKm: number, outKm: number) =>
+  adaptiveDwellMs(
+    { km: inKm, flightMs: autoFlightDurations(buildLegs(lineStops([inKm, outKm])))[0] },
+    { km: outKm, flightMs: autoFlightDurations(buildLegs(lineStops([inKm, outKm])))[1] },
+    ARRIVAL_HOLD_MS,
+  );
+
+/** Stops along the equator with legs of the given lengths. */
+function lineStops(kms: number[]): Stop[] {
+  const out = [stop('S0', [0, 0])];
+  let lng = 0;
+  kms.forEach((km, i) => {
+    lng += km / 111.195;
+    out.push(stop(`S${i + 1}`, [lng, 0]));
+  });
+  return out;
+}
+
+test('FV-51: the zoom estimate is continuous and non-increasing in distance', () => {
+  let prev = Infinity;
+  for (let km = 0.1; km < 25_000; km *= 1.01) {
+    const z = legZoomEstimate(km);
+    assert.ok(z <= prev + 1e-12, `${km}`);
+    assert.ok(prev === Infinity || prev - z < 0.05, `${km}: jump ${prev - z}`);
+    prev = z;
+  }
+  assert.equal(legZoomEstimate(300), 0, 'medium legs sit at home');
+});
+
+test('FV-51: adaptive dwell is 0 for similar legs, grows with the gap, capped and continuous', () => {
+  for (const [a, b] of [[5, 4], [3, 6], [300, 200], [150, 900], [3000, 5000], [9000, 12_000], [200, 4.5], [4.5, 200], [300, 3600]]) {
+    assert.equal(dwellBetween(a, b).ms, 0, `${a} → ${b} km`);
+  }
+  // Long → short: grows as the hop shortens, up to the cap.
+  let prev = dwellBetween(10_000, 100).ms;
+  for (let hop = 100; hop >= 1; hop *= 0.98) {
+    const d = dwellBetween(10_000, hop);
+    assert.equal(d.side, 'arrival');
+    assert.ok(d.ms >= prev - 1e-9 && d.ms <= ADAPTIVE_DWELL_CAP_MS, `${hop} km: ${d.ms}`);
+    assert.ok(d.ms - prev < 40, `${hop} km: jump ${d.ms - prev}`);
+    prev = d.ms;
+  }
+  assert.equal(prev, ADAPTIVE_DWELL_CAP_MS, '10,000 km → 1 km reaches the cap');
+  // Exactly the shortfall below the cap.
+  const d = dwellBetween(2000, 30);
+  const need = (1000 * (legZoomEstimate(30) - legZoomEstimate(2000))) / ZOOM_TRANSITION_RATE;
+  assert.ok(d.ms > 0 && d.ms < need, `${d.ms} vs ${need}`);
+  // Short → long mirrors it on the departure side.
+  const back = dwellBetween(5, 10_000);
+  assert.equal(back.side, 'departure');
+  assert.ok(back.ms > 1000);
+});
+
+test('FV-51: auto pacing extends the hold, the vehicle stays parked, the total adds up', () => {
+  const stops = [
+    stop('Paris', [2.3522, 48.8566]),
+    stop('Tokyo', [139.6917, 35.6895]),
+    stop('Tokyo +5 km', [139.747, 35.6895]),
+    stop('Paris again', [2.3522, 48.8566]),
+  ];
+  const auto = buildTimeline(stops, buildLegs(stops), { ...OPTS, pacing: 'auto' });
+  const travel = auto.segments.filter((s) => s.kind === 'travel');
+  assert.equal(travel[0].adaptiveDwellMs, undefined);
+  assert.equal(travel[1].adaptiveDwellMs, ADAPTIVE_DWELL_CAP_MS);
+  assert.equal(travel[1].adaptiveSide, 'arrival');
+  assert.equal(travel[2].adaptiveDwellMs, ADAPTIVE_DWELL_CAP_MS);
+  assert.equal(travel[2].adaptiveSide, 'departure');
+  assert.equal(travel[1].holdMs, ARRIVAL_HOLD_MS + ADAPTIVE_DWELL_CAP_MS);
+  const flights = autoFlightDurations(buildLegs(stops));
+  const expected = OPTS.dwellMs + flights.reduce((a, b) => a + b, 0) + 3 * ARRIVAL_HOLD_MS + 2 * ADAPTIVE_DWELL_CAP_MS + OPTS.dwellMs;
+  assert.ok(Math.abs(auto.totalMs - expected) < 1e-6);
+  // Parked at Tokyo throughout the extended hold; arrival age keeps counting.
+  const seg = travel[1];
+  for (const k of [0.1, 0.5, 0.99]) {
+    const f = sampleFrame(auto, seg.startMs + k * seg.holdMs!)!;
+    assert.deepEqual(f.position, stops[1].coord);
+    assert.ok(Math.abs(f.arrivalAgeMs! - k * seg.holdMs!) < 1e-6);
+  }
+  // Manual pacing keeps its fixed total and has no adaptive dwell.
+  const manual = buildTimeline(stops, buildLegs(stops), { ...OPTS, pacing: 'manual' });
+  assert.ok(manual.segments.every((s) => s.adaptiveDwellMs === undefined));
+  assert.ok(Math.abs(manual.totalMs - OPTS.totalMs) < 1e-6);
 });
