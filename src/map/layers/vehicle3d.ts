@@ -60,6 +60,7 @@ import {
   setProjectionUniforms,
 } from './arc3d';
 import type { RouteTheme } from './theme';
+import { ARRIVAL_CLOCK, arrivalClock } from './arrivalRing';
 import { TRANSPORT_MODES, spriteUrl, vehicleSizePx } from './vehicle';
 
 export const LAYER_VEHICLE_3D = 'fv-vehicle-3d';
@@ -139,6 +140,22 @@ export interface VehicleDraw {
   s: number;
   alpha: number;
   mode: TransportMode;
+  /**
+   * FV-41: 0..1, how far the heading has turned from the inbound leg's
+   * arrival heading to this leg's own. Absent (or 1) for no blend: the first
+   * leg, and the landed vehicle.
+   */
+  turn?: number;
+}
+
+/**
+ * FV-41: share of the heading turned from the inbound leg's arrival heading to
+ * the departing leg's, at flight fraction `ft`. The same smoothstep window as
+ * the fade-in (`fadeInAlpha`): the vehicle appears facing the way it landed
+ * and swings onto its new course while it fades in, so it never snaps.
+ */
+export function turnWeight(ft: number): number {
+  return fadeInAlpha(ft);
 }
 
 function clamp01(x: number): number {
@@ -198,12 +215,14 @@ export function vehicleDraws(p: Vehicle3DPayload): VehicleDraw[] {
 
   // The landed vehicle: parked at the end of the leg it arrived by.
   if (seg) {
-    const age =
+    const age = arrivalClock(
       p.arrivalAgeMs !== undefined
         ? p.arrivalAgeMs
         : seg.kind === 'dwell' && seg.stopIndex > 0
           ? clamp01(p.segmentT) * seg.durationMs
-          : null;
+          : null,
+      ARRIVAL_CLOCK.vehicleFadeOutMs,
+    );
     const k = seg.stopIndex;
     if (age !== null && age >= 0 && k > 0 && k < stops.length) {
       const alpha = fadeOutAlpha(age, fadeOutMs(seg, p.segmentT, age));
@@ -215,10 +234,12 @@ export function vehicleDraws(p: Vehicle3DPayload): VehicleDraw[] {
   if (p.coord && p.transport) {
     const leg = seg && seg.kind === 'travel' ? seg.stopIndex : -1;
     if (leg >= 0 && leg + 1 < stops.length) {
-      const alpha = seg ? fadeInAlpha(flightFraction(seg, p.segmentT)) : 1;
+      const ft = seg ? flightFraction(seg, p.segmentT) : 1;
+      const alpha = seg ? fadeInAlpha(ft) : 1;
       if (alpha > 0) {
         const s = headProgress(stops[leg].coord, stops[leg + 1].coord, p.coord);
-        out.push({ leg, s, alpha, mode: p.transport.mode });
+        const turn = leg > 0 ? turnWeight(ft) : 1;
+        out.push(turn < 1 ? { leg, s, alpha, mode: p.transport.mode, turn } : { leg, s, alpha, mode: p.transport.mode });
       }
     }
   }
@@ -230,7 +251,7 @@ export function sameDraws(a: VehicleDraw[], b: VehicleDraw[]): boolean {
   for (let i = 0; i < a.length; i++) {
     const x = a[i];
     const y = b[i];
-    if (x.leg !== y.leg || x.s !== y.s || x.alpha !== y.alpha || x.mode !== y.mode) return false;
+    if (x.leg !== y.leg || x.s !== y.s || x.alpha !== y.alpha || x.mode !== y.mode || x.turn !== y.turn) return false;
   }
   return true;
 }
@@ -337,16 +358,43 @@ export interface Pose {
   pitch: number;
 }
 
-/** Position and orientation of a vehicle at `s` along `arc`. */
-export function poseAt(arc: LegArc, s: number): Pose {
+/** Great-circle heading of `arc` at the point whose unit radial is `radial`: horizontal, unit. */
+export function arcHeading(arc: LegArc, radial: Vec3): Vec3 {
+  const h = norm(cross(cross(arc.a, arc.b), radial));
+  if (len(h) >= 0.5) return h;
+  // Zero-length or antipodal leg: no defined circle, so face north.
+  const [lng, lat] = fromEcef(radial);
+  return enuFrame(lng, lat).north;
+}
+
+/**
+ * Turn the horizontal heading `from` toward `to` by share `w`, about the local
+ * vertical `radial`: the short way round (a reversal turns to the right).
+ * `from` is first projected into the tangent plane at `radial`, so a heading
+ * taken a few kilometres away (the inbound leg's touchdown) is carried here.
+ */
+export function blendHeading(from: Vec3, to: Vec3, radial: Vec3, w: number): Vec3 {
+  const k = clamp01(w);
+  if (k >= 1) return to;
+  const f = norm(add(from, scale(radial, -dot(from, radial))));
+  if (len(f) < 0.5) return to;
+  const angle = Math.atan2(dot(cross(f, to), radial), dot(f, to));
+  const a = angle * k;
+  // Rodrigues about `radial`; `f` is perpendicular to it, so the axial term vanishes.
+  return norm(add(scale(f, Math.cos(a)), scale(cross(radial, f), Math.sin(a))));
+}
+
+/**
+ * Position and orientation of a vehicle at `s` along `arc`. With `turn`, the
+ * heading is blended from `turn.from`'s arrival heading (FV-41).
+ */
+export function poseAt(arc: LegArc, s: number, turn?: { from: LegArc; w: number }): Pose {
   const anchor = arcPointAt(arc, s);
   const radial = norm(anchor);
   // Great-circle heading: the tangent of the circle through A and B, here.
-  let horizontal = norm(cross(cross(arc.a, arc.b), radial));
-  if (len(horizontal) < 0.5) {
-    // Zero-length or antipodal leg: no defined circle, so face north.
-    const [lng, lat] = fromEcef(anchor);
-    horizontal = enuFrame(lng, lat).north;
+  let horizontal = arcHeading(arc, radial);
+  if (turn && turn.w < 1) {
+    horizontal = blendHeading(arcHeading(turn.from, turn.from.b), horizontal, radial, turn.w);
   }
   const pitch = shownPitch(arc.km, s);
   const c = Math.cos(pitch);
@@ -963,7 +1011,8 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     for (const d of this.draws) {
       const arc = this.arcFor(d.leg);
       if (!arc) continue;
-      const pose = poseAt(arc, d.s);
+      const from = d.turn !== undefined ? this.arcFor(d.leg - 1) : null;
+      const pose = poseAt(arc, d.s, from && d.turn !== undefined ? { from, w: d.turn } : undefined);
       if (d.mode === 'plane') {
         const n = meshVertices(this.mesh, pose, box * VEHICLE_MODEL_LENGTH, this.meshOut, this.shadowOut);
         const { program, loc } = this.program(gpu, 'mesh', options.shaderData);

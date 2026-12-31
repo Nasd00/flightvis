@@ -59,7 +59,7 @@ import {
   type LegArc,
   type Vehicle3DPayload,
 } from './vehicle3d';
-import type { PlacementClock, VehicleSample } from '../labelPlacement';
+import { labelRevealAt, labelRevealStartMs, type PlacementClock, type RevealSegment, type VehicleSample } from '../labelPlacement';
 import type { CameraPose } from '../labelPlacement';
 import type { FrameState } from '../../anim/timeline';
 import type { RouteTheme } from './theme';
@@ -210,30 +210,45 @@ export class RouteLayers {
     // The pill fade keys on the same arrival age as the ring. Copied here so
     // the player stays untouched; the layer compares what it would draw, so
     // this allocation never causes a write on its own.
+    // FV-41: the destination's pill leads touchdown by a share of the flight.
+    const segments = scene.regions?.timeline.segments;
+    const reveal =
+      segments && scene.labels
+        ? labelRevealAt(segments, scene.labels.timeMs, scene.stops.visibleCount, scene.ring?.arrivalAgeMs ?? null)
+        : { visibleCount: scene.stops.visibleCount, ageMs: scene.ring?.arrivalAgeMs ?? null };
     this.manager.update(this.stops, {
       ...scene.stops,
-      arrivalAgeMs: scene.ring?.arrivalAgeMs ?? null,
-      clock: scene.labels ? this.placementClock(scene.labels, scene.stops.stops) : undefined,
+      visibleCount: reveal.visibleCount,
+      arrivalAgeMs: reveal.ageMs,
+      clock: scene.labels ? this.placementClock(scene.labels, scene.stops.stops, segments) : undefined,
     });
     if (this.vehicle) this.manager.update(this.vehicle, scene.vehicle);
     if (this.vehicle3d) this.manager.update(this.vehicle3d, vehicle);
   }
 
   /** The player's timeline access, translated into what the pills need. */
-  private placementClock(clock: SceneLabelClock, stops: StopPayload['stops']): PlacementClock {
+  private placementClock(
+    clock: SceneLabelClock,
+    stops: StopPayload['stops'],
+    segments: readonly RevealSegment[] | undefined,
+  ): PlacementClock {
     return {
       timeMs: clock.timeMs,
-      boundaries: clock.boundaries,
+      // FV-41: each pill's early reveal is a knot too, so it is placed from its first frame.
+      boundaries: segments ? this.revealKnots(clock.boundaries, segments) : clock.boundaries,
       epoch: clock.epoch,
       vehicleSizePx,
       sceneAt: (t) => {
         const r = clock.at(t);
         if (!r) return null;
         const f = r.frame;
+        const reveal = segments
+          ? labelRevealAt(segments, f.timeMs, f.reachedStops, f.arrivalAgeMs)
+          : { visibleCount: f.reachedStops, ageMs: f.arrivalAgeMs };
         return {
           pose: r.pose,
-          visibleCount: f.reachedStops,
-          arrivalAgeMs: f.arrivalAgeMs,
+          visibleCount: reveal.visibleCount,
+          arrivalAgeMs: reveal.ageMs,
           vehicle: this.departingVehicle({
             stops,
             coord: f.atRest ? null : f.position,
@@ -246,6 +261,21 @@ export class RouteLayers {
       },
     };
   }
+
+  /** Segment boundaries plus every pill's reveal instant, sorted; memoised per timeline. */
+  private revealKnots(boundaries: readonly number[], segments: readonly RevealSegment[]): readonly number[] {
+    if (this.knots.segments === segments && this.knots.count === boundaries.length) return this.knots.to;
+    const extra = segments.filter((s) => s.kind === 'travel').map(labelRevealStartMs);
+    const to = [...boundaries, ...extra].sort((a, b) => a - b);
+    this.knots = { segments, count: boundaries.length, to };
+    return to;
+  }
+
+  private knots: { segments: readonly RevealSegment[] | null; count: number; to: readonly number[] } = {
+    segments: null,
+    count: 0,
+    to: [],
+  };
 
   /**
    * FV-39: where the departing vehicle is drawn, on its arc, for the pills to

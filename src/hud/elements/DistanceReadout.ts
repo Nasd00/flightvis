@@ -10,14 +10,16 @@
  * - **A dwell follows the stop** (manual pacing; the outro in either mode):
  *   the window is that dwell, so the readout is gone as the next leg departs.
  * - **No dwell follows** (auto pacing, between flights): the next flight starts
- *   on arrival, so the readout rides over its opening and is gone no later than
- *   it lands, capped at `AUTO_HOLD_MS`.
+ *   on arrival, so the readout rides over its opening and is gone by
+ *   `AUTO_HOLD_FRACTION` of it (FV-41), before it gains speed; at most
+ *   `AUTO_HOLD_MS`.
  *
  * Pure function of `(surface, state)`: no clock, so preview and export agree
  * and scrubbing backwards reproduces playing forwards.
  */
 
 import { envelope } from '../easing';
+import { ARRIVAL_CLOCK, arrivalClock } from '../../map/layers/arrivalRing';
 import { formatGrouped, drawHudText, measureHudText } from '../text';
 import type { TextStyle } from '../text';
 import type { HudElement, HudFrameState, HudSurface } from '../types';
@@ -42,8 +44,13 @@ export const DISTANCE_READOUT = {
 export const DISTANCE_FADE_MS = 280;
 /** Longest the readout stays when no dwell bounds it (auto pacing). */
 export const AUTO_HOLD_MS = 800;
-/** ...and never more than this share of the next flight, so it is gone well before mid-flight (FV-11 pass 2). */
-export const AUTO_HOLD_FRACTION = 0.4;
+/**
+ * ...and gone by this share of the next flight (FV-41; 0.4 before), so it has
+ * left before the next flight gains speed: with `autoEase` the aircraft is
+ * still below its mean speed and the vehicle is just completing its own
+ * fade-in (5 % + 8 %). Counted after the departure hold.
+ */
+export const AUTO_HOLD_FRACTION = 0.15;
 
 function easeOutCubic(t: number): number {
   const r = 1 - Math.min(1, Math.max(0, t));
@@ -62,7 +69,7 @@ export interface DistanceReadoutState {
   opacity: number;
 }
 
-/** Length of the window the readout may occupy after landing at `stopIndex`. */
+/** Length of the window the readout may occupy after landing at `stopIndex`, from touchdown. */
 export function readoutWindowMs(state: HudFrameState, stopIndex: number): number {
   const segments = state.timeline?.segments ?? [];
   const dwell = segments.find((s) => s.kind === 'dwell' && s.stopIndex === stopIndex);
@@ -74,20 +81,25 @@ export function readoutWindowMs(state: HudFrameState, stopIndex: number): number
     return dwell.durationMs - closing;
   }
   const next = segments.find((s) => s.kind === 'travel' && s.stopIndex === stopIndex);
-  return next ? Math.min(AUTO_HOLD_MS, next.durationMs * AUTO_HOLD_FRACTION) : 0;
+  if (!next) return 0;
+  // The next flight departs on touchdown: its hold, then the stated share of the flight itself.
+  const hold = Math.max(0, next.holdMs ?? 0);
+  const flight = Math.max(0, next.durationMs - hold);
+  return Math.min(AUTO_HOLD_MS, hold + flight * AUTO_HOLD_FRACTION);
 }
 
 /** What to show at this moment, or `null` for nothing. Exported for tests. */
 export function distanceReadoutAt(state: HudFrameState): DistanceReadoutState | null {
   const { frame, timeline } = state;
   if (!frame || !timeline) return null;
-  const age = frame.arrivalAgeMs;
+  const age = arrivalClock(frame.arrivalAgeMs, ARRIVAL_CLOCK.readoutMs);
   if (age === null || age < 0) return null;
   const stopIndex = frame.segment.stopIndex;
   const leg = timeline.legs[stopIndex - 1];
   if (!leg) return null; // first stop: nothing travelled yet
 
-  const windowMs = readoutWindowMs(state, stopIndex);
+  // The window is measured from touchdown; the readout's own clock starts at its offset.
+  const windowMs = readoutWindowMs(state, stopIndex) - ARRIVAL_CLOCK.readoutMs;
   const opacity = envelope(age, {
     startMs: 0,
     endMs: windowMs,

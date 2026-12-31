@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { buildTimeline, sampleFrame } from '../anim/timeline';
+import { buildLegs, type Stop } from '../trip';
+import { LABEL_LEAD_FRACTION, labelLeadMs, labelRevealAt, labelRevealStartMs } from './labelPlacement';
+import { LABEL_FADE_MS, labelOpacity } from './sprites/pill';
 import {
   LABEL_ANCHORS,
   LABEL_SAFE_MARGIN,
@@ -200,3 +204,65 @@ test('projection: the camera centre lands mid-frame; the far side is hidden', ()
   const up = projectGlobe(pitched, vp, -77.86, 40.79, 20000);
   assert.ok(up.y < g.y);
 });
+
+/* ───────────────────────── FV-41 · arrival choreography ───────────────────────── */
+
+
+const fv41Stop = (name: string, coord: [number, number]): Stop => ({ id: name, name, context: '', coord, mode: 'plane' });
+// Short → short → short: Paris, Versailles, Saint-Germain, Chantilly, Senlis.
+const SHORT = [
+  fv41Stop('Paris', [2.3522, 48.8566]),
+  fv41Stop('Versailles', [2.1301, 48.8049]),
+  fv41Stop('Saint-Germain', [2.0938, 48.8989]),
+  fv41Stop('Chantilly', [2.4711, 49.1947]),
+  fv41Stop('Senlis', [2.5863, 49.2072]),
+];
+
+for (const pacing of ['auto', 'manual'] as const) {
+  const tl = buildTimeline(SHORT, buildLegs(SHORT), { totalMs: 20_000, dwellMs: 900, pacing });
+  const revealAt = (t: number) => {
+    const f = sampleFrame(tl, t)!;
+    return labelRevealAt(tl.segments, t, f.reachedStops, f.arrivalAgeMs);
+  };
+  const flights = tl.segments.filter((s) => s.kind === 'travel');
+
+  test(`FV-41 ${pacing}: the destination pill starts in the last ${LABEL_LEAD_FRACTION * 100} % of the flight`, () => {
+    for (const f of flights) {
+      const start = labelRevealStartMs(f);
+      const hold = f.holdMs ?? 0;
+      const flight = f.durationMs - hold;
+      assert.ok(Math.abs((start - f.startMs - hold) / flight - (1 - LABEL_LEAD_FRACTION)) < 1e-9);
+      const before = revealAt(start - 1);
+      const after = revealAt(start + 1);
+      assert.equal(before.visibleCount, f.stopIndex + 1, 'not yet');
+      assert.equal(after.visibleCount, f.stopIndex + 2, 'destination counted');
+      assert.ok(labelOpacity(after.ageMs) > 0 && labelOpacity(after.ageMs) < 0.1, 'fading in from 0');
+    }
+  });
+
+  test(`FV-41 ${pacing}: the pill age is continuous across touchdown and runs on after it`, () => {
+    for (const f of flights) {
+      const land = f.startMs + f.durationMs;
+      const a = revealAt(land - 0.5);
+      const b = revealAt(land + 0.5);
+      assert.equal(a.visibleCount, b.visibleCount);
+      assert.ok(Math.abs((b.ageMs ?? NaN) - (a.ageMs ?? NaN) - 1) < 1e-6, `age jumps at landing of leg ${f.stopIndex}`);
+      assert.ok(Math.abs((a.ageMs ?? NaN) - labelLeadMs(f)) < 1);
+      // Fully in by touchdown + whatever of the 280 ms fade the lead did not cover.
+      const full = revealAt(land + Math.max(0, LABEL_FADE_MS - labelLeadMs(f)) + 1);
+      assert.equal(labelOpacity(full.ageMs), 1);
+    }
+  });
+
+  test(`FV-41 ${pacing}: before the first reveal every pill is opaque, as before`, () => {
+    assert.deepEqual(revealAt(0), { visibleCount: 1, ageMs: null });
+  });
+
+  test(`FV-41 ${pacing}: scrub = play`, () => {
+    const t = flights[1].startMs + flights[1].durationMs * 0.95;
+    const a = revealAt(t);
+    revealAt(tl.totalMs);
+    revealAt(3);
+    assert.deepEqual(revealAt(t), a);
+  });
+}
