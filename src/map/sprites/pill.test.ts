@@ -2,8 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   PILL,
+  PILL_ASPECT,
+  PILL_MIN_SCALE,
+  pillAspectScale,
+  PILL_ZOOM,
+  pillFamily,
   pillId,
   pillMetrics,
+  pillZoomScale,
   type PillImage,
   type PillSpec,
 } from './pill';
@@ -37,7 +43,7 @@ test('pill size is a fraction of height: 4K is 4x 1080p, 9:16 follows its own he
   assert.equal(hd.height, Math.round(PILL.height * 1080));
   assert.ok(Math.abs(uhd.height - 2 * hd.height) <= 1);
   const portrait = pillMetrics(1920, 1080);
-  assert.ok(portrait.height > hd.height);
+  assert.ok(portrait.height < hd.height, '9:16 type is smaller (aspect scale)');
   assert.equal(portrait.maxWidth, Math.round(PILL.maxWidthOfMap * 1080));
 });
 
@@ -93,4 +99,69 @@ test('a dpr change replaces every sprite without leaking', () => {
   set.sync([spec('A'), spec('B')]);
   set.sync([spec('A', { dpr: 2 }), spec('B', { dpr: 2 })]);
   assert.equal(sink.images.size, 2);
+});
+
+test('zoom scale stays inside the 0.030–0.041 H font bounds', () => {
+  assert.equal(PILL.fontSize, 0.041);
+  assert.equal(PILL.fontSizeMin, 0.03);
+  assert.equal(pillZoomScale(0), PILL_MIN_SCALE);
+  assert.equal(pillZoomScale(PILL_ZOOM.from), PILL_MIN_SCALE);
+  assert.equal(pillZoomScale(PILL_ZOOM.to), 1);
+  assert.equal(pillZoomScale(14), 1);
+  let prev = 0;
+  for (let z = -2; z <= 16; z += 0.05) {
+    const font = pillZoomScale(z) * PILL.fontSize;
+    assert.ok(font >= PILL.fontSizeMin - 1e-12 && font <= PILL.fontSize + 1e-12, `z=${z}`);
+    assert.ok(font >= prev - 1e-12, 'monotone in zoom');
+    prev = font;
+  }
+  // At 1080 p: ≈ 32 px wide-out, ≈ 44 px close-in.
+  assert.equal(Math.round(PILL.fontSizeMin * 1080), 32);
+  assert.equal(Math.round(PILL.fontSize * 1080), 44);
+});
+
+test('width cap is 28 % of map width, at 16:9 and 9:16', () => {
+  assert.equal(pillMetrics(1080, 1920).maxWidth, Math.round(0.28 * 1920));
+  assert.equal(pillMetrics(1920, 1080).maxWidth, Math.round(0.28 * 1080));
+});
+
+test('crossfade steps of one stop share a family and are kept while it is shown', () => {
+  const sink = new FakeSink();
+  let renders = 0;
+  const set = new SpriteSet(sink, () => (renders++, stub()));
+  const at = (blend: number) => spec('Paris, France', { blend });
+  assert.equal(pillFamily(at(0)), pillFamily(at(1)));
+  assert.notEqual(pillId(at(0)), pillId(at(1)));
+  for (const b of [1, 0.5, 0, 0.5, 1]) set.sync([at(b)]);
+  assert.equal(renders, 3, 'each step drawn once, zooming out and back');
+  assert.equal(sink.images.size, 3);
+  set.sync([spec('Lyon')]);
+  assert.equal(sink.images.size, 1, 'a removed stop takes all its steps with it');
+});
+
+test('aspect scale: 16:9 unchanged, 9:16 at tallScale, continuous and monotone between', () => {
+  assert.equal(pillAspectScale(1920, 1080), 1);
+  assert.equal(pillAspectScale(3840, 1080), 1);
+  assert.equal(pillAspectScale(1080, 1920), PILL_ASPECT.tallScale);
+  assert.equal(pillAspectScale(500, 2000), PILL_ASPECT.tallScale);
+  assert.equal(pillAspectScale(0, 0), 1);
+  let prev = 0;
+  for (let a = 0.4; a <= 2.2; a += 0.01) {
+    const s = pillAspectScale(a * 1000, 1000);
+    assert.ok(s >= prev - 1e-12);
+    // No jump: a 0.01 step in aspect moves the scale by under 0.005.
+    if (prev) assert.ok(s - prev < 0.005);
+    prev = s;
+  }
+  // 16:9 metrics are exactly the pre-aspect values.
+  const hd = pillMetrics(1080, 1920);
+  assert.equal(hd.fontSize, Math.round(PILL.fontSize * 1080));
+  assert.equal(hd.height, Math.round(PILL.height * 1080));
+});
+
+test('at 9:16 a 12-character name fits the width cap at the largest size', () => {
+  const m = pillMetrics(1920, 1080);
+  // Bold system sans averages about 0.5 em per character; 0.55 leaves margin.
+  const textW = 'Western Cape'.length * 0.55 * m.fontSize;
+  assert.ok(2 * m.padX + textW <= m.maxWidth, `${2 * m.padX + textW} > ${m.maxWidth}`);
 });
