@@ -41,6 +41,7 @@ import type { RouteTheme } from './theme';
 export const SRC_ARRIVAL_RINGS = 'fv-arrival-rings';
 export const LAYER_ARRIVAL_RING = 'fv-arrival-ring';
 export const LAYER_ARRIVAL_RING_CASING = 'fv-arrival-ring-casing';
+export const LAYER_ARRIVAL_GLOW = 'fv-arrival-ring-glow';
 
 /** How long one ring lives, in timeline milliseconds. `docs/SPEC.md` §4. */
 export const ARRIVAL_RING_MS = 520;
@@ -52,7 +53,7 @@ export const ARRIVAL_RING_SCALE = 2.2;
  * dot at every output size. These constants are the 1080 px values.
  */
 export const ARRIVAL_RING_RADIUS = markerPx(MARKER.ringStart, 1080);
-/** Thin, per the reference: the ring reads as a line, not as a disc. */
+/** FV-30: 6/1080, 2.4x FV-29's, so the ring reads as a glowing band, not a hairline. */
 export const ARRIVAL_RING_WIDTH = markerPx(MARKER.ringWidth, 1080);
 /**
  * A dark casing under the ring, so a white ring reads on Satellite, Light and
@@ -61,6 +62,20 @@ export const ARRIVAL_RING_WIDTH = markerPx(MARKER.ringWidth, 1080);
 export const ARRIVAL_RING_CASING = 'rgba(8, 12, 20, 0.85)';
 /** Casing opacity relative to the ring's own. */
 const CASING_OPACITY = 1.3;
+/** Soft outer glow (FV-30): this many ring widths wide, blurred, at this opacity. */
+export const GLOW_WIDTH_RATIO = 6;
+const GLOW_OPACITY = 0.95;
+const GLOW_BLUR = 0.7;
+
+/**
+ * Ring opacity over its life (FV-30). The *scale* keeps SPEC's front-loaded
+ * bezier, but opacity no longer rides it: that curve left the ring at 13% by
+ * 150 ms. This holds it bright through the expansion and fades it late.
+ */
+export function ringOpacity(progress: number): number {
+  const p = clamp01(progress);
+  return 1 - p * p;
+}
 
 /** `cubic-bezier(.16, 1, .3, 1)` — `docs/SPEC.md` §4. */
 const EASE_X1 = 0.16;
@@ -176,6 +191,9 @@ export interface ArrivalRing {
   /** Stroke width of the dark casing under it, canvas pixels. */
   casingWidth: number;
   casingOpacity: number;
+  /** Soft glow stroke under the casing. */
+  glowWidth: number;
+  glowOpacity: number;
 }
 
 /**
@@ -222,19 +240,21 @@ export function ringAt(
   const progress = elapsed / ARRIVAL_RING_MS;
   const eased = arrivalEase(progress);
   const scale = 1 + (ARRIVAL_RING_SCALE - 1) * eased;
+  const opacity = ringOpacity(progress);
+  const width = markerPx(MARKER.ringWidth, mapHeight);
 
   return {
     stopIndex,
     coord,
     progress,
     scale,
-    opacity: 1 - eased,
+    opacity,
     radius: markerPx(MARKER.ringStart, mapHeight) * scale,
-    width: markerPx(MARKER.ringWidth, mapHeight),
-    casingWidth:
-      markerPx(MARKER.ringWidth, mapHeight) +
-      2 * markerPx(MARKER.ringCasing, mapHeight),
-    casingOpacity: Math.min(1, (1 - eased) * CASING_OPACITY),
+    width,
+    casingWidth: width + 2 * markerPx(MARKER.ringCasing, mapHeight),
+    casingOpacity: Math.min(1, opacity * CASING_OPACITY),
+    glowWidth: width * GLOW_WIDTH_RATIO,
+    glowOpacity: opacity * GLOW_OPACITY,
   };
 }
 
@@ -256,6 +276,22 @@ export class ArrivalRingLayer implements MapLayer<ArrivalRingPayload> {
       map.addSource(SRC_ARRIVAL_RINGS, {
         type: 'geojson',
         data: emptyCollection<Point>(),
+      });
+    }
+
+    if (!map.getLayer(LAYER_ARRIVAL_GLOW)) {
+      map.addLayer({
+        id: LAYER_ARRIVAL_GLOW,
+        type: 'circle',
+        source: SRC_ARRIVAL_RINGS,
+        paint: {
+          'circle-radius': numberFrom('radius', ARRIVAL_RING_RADIUS),
+          'circle-opacity': 0,
+          'circle-blur': GLOW_BLUR,
+          'circle-stroke-width': numberFrom('glowWidth', ARRIVAL_RING_WIDTH * GLOW_WIDTH_RATIO),
+          'circle-stroke-color': colorFrom('color', this.theme.dot),
+          'circle-stroke-opacity': numberFrom('glowOpacity', 0),
+        },
       });
     }
 
@@ -335,6 +371,8 @@ export class ArrivalRingLayer implements MapLayer<ArrivalRingPayload> {
             strokeWidth: ring.width,
             casingWidth: ring.casingWidth,
             casingOpacity: ring.casingOpacity,
+            glowWidth: ring.glowWidth,
+            glowOpacity: ring.glowOpacity,
             opacity: ring.opacity,
             color: this.theme.dot,
           }),
@@ -353,7 +391,7 @@ export class ArrivalRingLayer implements MapLayer<ArrivalRingPayload> {
 
   destroy(): void {
     const map = this.map;
-    for (const id of [LAYER_ARRIVAL_RING, LAYER_ARRIVAL_RING_CASING]) {
+    for (const id of [LAYER_ARRIVAL_RING, LAYER_ARRIVAL_RING_CASING, LAYER_ARRIVAL_GLOW]) {
       if (map.getLayer(id)) map.removeLayer(id);
     }
     if (map.getSource(SRC_ARRIVAL_RINGS)) map.removeSource(SRC_ARRIVAL_RINGS);

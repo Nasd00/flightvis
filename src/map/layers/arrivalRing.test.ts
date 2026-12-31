@@ -30,6 +30,7 @@ import {
   arrivalEase,
   msSinceArrival,
   ringAt,
+  ringOpacity,
   type ArrivalRingPayload,
 } from './arrivalRing';
 import { MARKER, labelOpacity, LABEL_FADE_MS } from '../sprites';
@@ -242,7 +243,18 @@ test('scale and opacity move together on one curve, as the spec writes them', ()
     assert.ok(ring);
     const eased = arrivalEase(ring.progress);
     assert.equal(ring.scale, 1 + (ARRIVAL_RING_SCALE - 1) * eased);
-    assert.equal(ring.opacity, 1 - eased);
+    assert.equal(ring.opacity, ringOpacity(ring.progress));
+  }
+});
+
+test('the ring is still bright 150 ms in (FV-30) and gone at the end', () => {
+  assert.ok(ringOpacity(150 / ARRIVAL_RING_MS) > 0.85);
+  assert.equal(ringOpacity(0), 1);
+  assert.equal(ringOpacity(1), 0);
+  let last = 2;
+  for (let p = 0; p <= 1; p += 0.05) {
+    assert.ok(ringOpacity(p) <= last);
+    last = ringOpacity(p);
   }
 });
 
@@ -718,7 +730,7 @@ test('the ring has a dark casing layer beneath it, fading with it', () => {
   const order = [...map.layers.keys()];
   assert.ok(order.indexOf(LAYER_ARRIVAL_RING_CASING) < order.indexOf('fv-arrival-ring'));
   const ring = ringAt(
-    { stops: STOPS, segment: { kind: 'dwell', stopIndex: 1, durationMs: 1200 }, segmentT: 0.05 },
+    { stops: STOPS, segment: { kind: 'dwell', stopIndex: 1, durationMs: 1200 }, segmentT: 0.3 },
   )!;
   assert.ok(ring.casingWidth > ring.width);
   assert.ok(ring.casingOpacity > 0 && ring.casingOpacity < 1);

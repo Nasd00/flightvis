@@ -33,8 +33,8 @@ import {
   MARKER,
   SpriteSet,
   labelOpacity,
+  labelScale,
   markerPx,
-  normaliseCountry,
 } from '../sprites';
 
 export const SRC_STOPS = 'fv-stops';
@@ -53,7 +53,7 @@ export interface StopPayload {
   /** The stop that gets the enlarged dot; -1 for none. */
   activeIndex: number;
   /**
-   * `FrameState.arrivalAgeMs`. The newest stop's pill fades in over 280 ms of
+   * `FrameState.arrivalAgeMs`. The newest stop's pill fades in (and grows from 0.88x) over 280 ms of
    * this (`docs/SPEC.md` §4); omitted means every pill is opaque.
    */
   arrivalAgeMs?: number | null;
@@ -129,6 +129,8 @@ export class StopLayer implements MapLayer<StopPayload> {
         layout: {
           'icon-image': ['get', 'pill'],
           'icon-anchor': 'bottom',
+          // Eased grow-in from the dot (FV-30), per feature, from timeline age.
+          'icon-size': ['coalesce', ['get', 'labelScale'], 1],
           'icon-allow-overlap': false,
           'icon-ignore-placement': false,
           // Lower keys are placed first, so the newest stop wins a collision.
@@ -147,7 +149,8 @@ export class StopLayer implements MapLayer<StopPayload> {
       prev.stops === next.stops &&
       prev.visibleCount === next.visibleCount &&
       prev.activeIndex === next.activeIndex &&
-      fadeOf(prev) === fadeOf(next)
+      fadeOf(prev) === fadeOf(next) &&
+      labelScale(prev.arrivalAgeMs) === labelScale(next.arrivalAgeMs)
     );
   }
 
@@ -161,13 +164,13 @@ export class StopLayer implements MapLayer<StopPayload> {
     const dotActive = markerPx(MARKER.dotActive, height);
     const stroke = markerPx(MARKER.stroke, height);
     const fade = fadeOf(payload);
+    const scale = labelScale(payload.arrivalAgeMs);
     const shown = stops.slice(0, Math.max(0, visibleCount));
     const canvas = this.map.getCanvas();
     const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
     const ids = this.sprites.sync(
       shown.map((s) => ({
         name: s.name,
-        countryCode: s.countryCode,
         mapHeight: canvas.clientHeight,
         mapWidth: canvas.clientWidth,
         dpr,
@@ -179,12 +182,12 @@ export class StopLayer implements MapLayer<StopPayload> {
         pointFeature(stop.coord, {
           stopIndex: i,
           label: stop.name,
-          country: normaliseCountry(stop.countryCode) ?? null,
           pill: ids[i],
           active: i === activeIndex,
           radius: i === activeIndex ? dotActive : dot,
           strokeWidth: stroke,
           labelOpacity: i === shown.length - 1 ? fade : 1,
+          labelScale: i === shown.length - 1 ? scale : 1,
           color: t.dot,
           halo: t.dotHalo,
         }),
