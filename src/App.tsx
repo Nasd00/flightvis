@@ -13,6 +13,7 @@ import './styles.css';
 import { usePersistence } from './store/persist';
 import { addPlace } from './store/trip';
 import { Controls } from './ui/Controls';
+import { ImportDropzone } from './ui/ImportDropzone';
 import { MapStage } from './ui/MapStage';
 import { SearchBox } from './ui/SearchBox';
 import { SettingsPanel } from './ui/SettingsPanel';
@@ -37,6 +38,8 @@ export default function App() {
         <TripBar />
 
         <SearchBox onPick={addPlace} />
+
+        <ImportDropzone />
 
         <div className="fv-panel-scroll">
           <StopList />
