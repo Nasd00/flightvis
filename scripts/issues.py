@@ -910,7 +910,7 @@ on how far the next location is.
 
 **Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/timeline.ts`, `src/anim/timeline.test.ts`
 """),
-    issue("FV-32", "Camera: hold a constant medium perspective, deviate only when the next leg needs it",
+    issue("FV-32", "Cinematic camera: decoupled spline trajectory around a wider home zoom",
           "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"],
           blocked_by=["FV-31", "FV-26"], body="""
 **Objective** — Product-owner direction, 2026-12-30: *"the perspective should
@@ -950,7 +950,40 @@ This also settles the open question from FV-31: the camera should rest
   `zoomtrack.py`) for the same section.
 - Preview and export agree by frame hash.
 
-**Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`
+**Expanded scope — owner direction, 2026-12-30 (supersedes the model above
+where they conflict)**
+
+1. **Farther-out home zoom.** The current resting view is too close; start the
+   medium perspective noticeably wider (calibrate against the reference).
+2. **Camera–target decoupling.** The camera no longer tracks the aircraft.
+   Build an independent camera trajectory from the known itinerary: keyframes
+   (framing centre + zoom per stop/leg, with lead room ahead of the direction
+   of travel) joined by a spline that is C¹ and preferably C² (no jerk, no
+   sudden direction changes). The aircraft traverses the viewport; it is not
+   pinned to centre.
+3. **Temporal choreography.** Pan, zoom and aircraft progression are animated
+   independently, with anticipation (start moving before departure),
+   overlapping action and follow-through (settle after arrival).
+4. **Damping without state.** Where corrective tracking is needed, use a
+   critically damped response — computed **deterministically** as a
+   closed-form/precomputed function of timeline position (e.g. convolution of
+   the target path with a critically-damped kernel, sampled at a fixed
+   internal step and cached per timeline). **Never frame-to-frame state:**
+   scrubbing to `t` must equal playing to `t` (hard invariant 1).
+5. **Keep:** the aircraft's own duration and easing (FV-27/FV-31, 20 ms hold),
+   north-up bearing, FV-15 aspect-aware framing and pitch, antimeridian
+   correctness, the 3D arcs staying in frame.
+6. Minimise zoom oscillation between consecutive flights; preserve geographic
+   context throughout.
+
+**Additional acceptance criteria**
+- Plots of camera centre path and zoom vs time, ours vs the reference.
+- Aircraft screen position over a long leg shows it travelling across the
+  frame with lead room, not locked to centre.
+- Jerk (third derivative of centre and zoom) bounded — no spikes at stops.
+- 50-stop fixture frame time within 10% of main (precompute per timeline).
+
+**Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/cameraPath.ts`, `src/anim/cameraPath.test.ts`
 """),
 
     issue("FV-33", "Arrival ring: a thick bright outline only — no fill, no dark border",
