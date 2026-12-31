@@ -1008,6 +1008,54 @@ help, use the ring's own colour/opacity or a subtle same-colour soft edge on the
 
 **Touches** — `src/map/layers/arrivalRing.ts`, `src/map/layers/arrivalRing.test.ts`, `src/map/layers/registry.test.ts`
 """),
+    issue("FV-34", "Vehicle flies at arc height as a tilted 3D model, with arrival fade-out / delayed fade-in",
+          "M2 Visual parity", "A", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-26", "FV-13"], body="""
+**Objective** — Product-owner direction, 2026-12-30: *"it should fly with arc
+height with slight tilt, you may need a 3D model for this. Once you hit a
+location, have the transport object fade, then fade in with a delay as the next
+path starts — maybe after the first 5% of the path time."*
+
+Today (FV-13) the vehicle is a MapLibre symbol layer on the ground, so it sits
+visibly below FV-26's elevated arcs (≈3% of frame height mid-flight on long
+legs). Symbol layers cannot be elevated, so the vehicle must be drawn in 3D.
+
+**Scope**
+1. **Altitude.** The vehicle's position is the arc point at the same eased path
+   fraction the arc head uses (`arc3d.ts`, `H(d) = 0.2·d/(1+d/4000km)`, sine
+   profile), so vehicle and arc head coincide exactly.
+2. **Slight tilt.** Orientation = great-circle heading + pitch along the arc
+   tangent (nose up climbing, level at apex, nose down descending), scaled down
+   so it reads as a *slight* tilt; optional small bank in turns. Record the
+   factor in `docs/SPEC.md`.
+3. **3D model.** Evaluate (a) drawing a low-poly mesh in raw WebGL inside the
+   existing custom-layer pass, versus (b) three.js in a MapLibre custom layer.
+   Prefer the option with the smaller bundle that works on the **v6 globe**
+   (prove it — FV-22 showed that "works on mercator" is not enough), occludes
+   behind the horizon, and survives context loss / style reload. The model must
+   be **original** (procedural or self-authored), not copied from mult.dev.
+   Size is a fraction of output height; lit so it reads on all five basemaps.
+4. **Fade timing** (pure functions of timeline position, tokens in SPEC):
+   - On arrival: fade out over `vehicleFadeOutMs` (short; complete within the
+     arrival window, before the next departure's fade-in begins).
+   - Next leg: invisible for the first `vehicleFadeInDelay = 5%` of the leg's
+     duration, then fade in over `vehicleFadeIn` (e.g. a further 8% of the leg).
+   - First leg: same rule from departure. Both pacing modes.
+5. **Ground modes.** Decide and justify how train/car/boat/walk legs behave
+   (ride their arc, or a near-zero arc) — flag in the PR.
+6. Retire or demote the ground symbol vehicle (keep only as WebGL1 fallback).
+
+**Acceptance criteria**
+- Mid-flight screenshots on a long and a short leg: the vehicle sits on the arc
+  head, nose following the curve with a visible but slight tilt.
+- Whole-globe view: vehicle hidden behind the horizon when its leg is.
+- Fade sequence frame strip around an arrival: out → invisible → in at 5%.
+- Scrub-back hash identical; preview and export agree by frame hash.
+- Visible in an exported MP4 (decode a frame), at 16:9 and 9:16.
+- 50-stop fixture frame time within 10% of main.
+
+**Touches** — `src/map/layers/vehicle.ts`, `src/map/layers/vehicle3d.ts`, `src/map/layers/vehicle3d.test.ts`, `src/map/layers/arc3d.ts`, `public/models/**`
+"""),
 ]
 
 
