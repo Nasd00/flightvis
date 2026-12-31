@@ -46,8 +46,8 @@ multicoloured. Not one colour for the whole trip.
 
 ### Other measured details
 
-- Place labels are translucent rounded pills: country flag emoji + bold white
-  text, with a white dot inside a thin ring as the marker.
+- Place labels are translucent rounded pills: bold white
+  text (no flag, FV-30), with a white dot inside a thin ring as the marker.
 - The aircraft is a shaded 3D sprite, not a flat glyph.
 - Distance appears as `+229 km` / `+161 km` — light-weight white numerals with
   a small `km` suffix.
@@ -94,9 +94,9 @@ on every keyless basemap layer, 10 of 10 were bit-identical. Every raster layer
 
 | Role | Treatment | Used by |
 |---|---|---|
-| Place name | Semibold 600, white, 1 px dark shadow at 35% | FV-12 |
+| Place name | Bold 700, white, 1 px dark shadow at 35%, 0.046 of height (FV-30) | FV-12 |
 | Country title | Medium 500, ~2× place-name size, flag at cap height | FV-25 |
-| Distance readout | Light 300, 85% white, unit suffix at 45% of numeral size | FV-11 |
+| Distance readout | Medium 500, 100% white (FV-30), unit suffix at 45% of numeral size | FV-11 |
 | Panel / editor | Existing `styles.css` scale | FV-14, FV-19 |
 
 **All overlay sizes are expressed as a fraction of output height, not pixels.**
@@ -116,22 +116,18 @@ still lays out.
 
 | Token | Value |
 |---|---|
-| Height | 0.066 |
-| Font | system sans, 600, 0.036 |
-| Horizontal padding | 0.026 |
-| Flag-to-name gap | 0.016 |
-| Flag glyph height | 0.5 of pill height |
+| Height | 0.082 (FV-30; was 0.066) |
+| Font | system sans, 700, 0.046 (was 600, 0.036) |
+| Horizontal padding | 0.034 |
+| Flag | none: name only (FV-30) |
 | Radius | full (0.5 of pill height) |
-| Fill / hairline | `rgba(28,22,18,.68)` / `rgba(255,255,255,.14)` |
+| Fill / hairline | `rgba(20,16,13,.72)` / `rgba(255,255,255,.22)` |
 | Text / shadow | white / `rgba(0,0,0,.35)` 1 px |
 | Drop shadow | `rgba(0,0,0,.35)`, blur 0.012, y 0.004 |
 | Clear space above dot | 0.02 (shadow included) |
 | Max width | 0.5 of map width, then the name ends in `…` |
 
-The pill is the same fixed dark capsule in every theme. Fill alpha is .68, up from the reference's .55: on the light and topo grounds the basemap's own place names bled through the lighter fill (pass 2 finding). Where the platform
-draws no colour flag emoji (Windows), a two-letter country badge replaces it;
-support is detected by rendering a flag and looking for saturated pixels, not
-by user agent. Collisions: newest stop wins (`symbol-sort-key`). Timeline-driven
+The pill is the same fixed dark capsule in every theme. Fill alpha is .72 so basemap place names do not bleed through on light and topo grounds. The flag emoji and the two-letter badge fallback were removed in FV-30. Collisions: newest stop wins (`symbol-sort-key`). Timeline-driven
 label fades (§4) are not part of this issue.
 
 ### HUD frame geometry
@@ -273,7 +269,7 @@ per transport mode in `public/transports/`, nose to north, on a 128 × 128 box.
 | Element | Duration | Curve | Note |
 |---|---|---|---|
 | Label fade in/out | 280 ms | ease-out / ease-in | Never cross-fade two labels for the same stop |
-| Arrival ring | 520 ms | `cubic-bezier(.16,1,.3,1)` | Fires once on arrival; scale 1→2.2, opacity 1→0 |
+| Arrival ring | 520 ms | scale `cubic-bezier(.16,1,.3,1)`; opacity `1 - p^2` (FV-30) | Fires once on arrival; scale 1→2.2; stays ~90% bright through the first 150 ms |
 | Distance readout | 280 ms in, hold through dwell, 280 ms out | ease-out / ease-in | Appears **on arrival** |
 | Country title | 400 in / 900 hold / 500 out | ease-out / ease-in | Hold scales with total duration |
 
@@ -290,8 +286,8 @@ Values the table above left open. Changing any of them is a spec change.
 | Value | Setting | Why |
 |---|---|---|
 | Ring at scale 1 | **9.5 / 1080 = 0.88 % of canvas height**, matching the arrived-at dot's outer edge (`MARKER.dotActive` + `MARKER.stroke`) | The ring has to leave the marker, not appear beside it, so its start is the marker's edge rather than an independent size |
-| Ring stroke | **2.5 / 1080 = 0.23 %** of height, no fill (was 1.5; too thin to read over the casing) | "A thin white ring" in the reference: the outline carries it. A filled disc reads as a splash |
-| Ring casing (FV-29) | A dark `rgba(8,12,20,.85)` stroke, **2 / 1080** of height wider each side, drawn beneath the ring at 1.3x its opacity, clamped to 1 | White alone vanished on Satellite, Hybrid, Light and Topo; only Dark read |
+| Ring stroke | **6 / 1080 = 0.56 %** of height, no fill (FV-30; was 2.5) | "A thin white ring" in the reference: the outline carries it. A filled disc reads as a splash |
+| Ring casing (FV-29) | A dark `rgba(8,12,20,.85)` stroke, **1.5 / 1080** of height wider each side, drawn beneath the ring at 1.3x its opacity, clamped to 1. Under it, a blurred glow stroke 6x the ring width at 0.95x opacity (FV-30) | White alone vanished on Satellite, Hybrid, Light and Topo; only Dark read |
 | Colour | The theme's `dot` colour (white on all three themes today), carried as a feature property | Styling-as-data per `CLAUDE.md` A4 |
 | Curve applies to | **Both** scale and opacity | One `cubic-bezier(.16,1,.3,1)` transition on both properties. The curve is front-loaded, so the ring is faint for the back half — that is the intended blip, not a bug |
 | Fires for | Every stop **except the first** | Nothing has arrived at stop 0; the animation opens resting on it |
@@ -308,10 +304,10 @@ Fractions of the map canvas height (invariant 4), the same height `pill.ts` uses
 | `dotActive` | 7 / 1080 | 7 px |
 | `stroke` | 2.5 / 1080 | 2.5 px |
 | `ringStart` | 9.5 / 1080 | 9.5 px |
-| `ringWidth` | 2.5 / 1080 | 2.5 px |
-| `ringCasing` | 2 / 1080 | 2 px |
+| `ringWidth` | 6 / 1080 | 6 px |
+| `ringCasing` | 1.5 / 1080 | 1.5 px |
 
-The newest stop's pill fades in over **280 ms, ease-out cubic**, keyed on
+The newest stop's pill fades in and grows 0.88x to 1x (`icon-size`, per feature) over **280 ms, ease-out cubic**, keyed on
 `FrameState.arrivalAgeMs` and carried as the feature property `labelOpacity`
 (`icon-opacity`). No fade-out is implemented: pills persist once reached.
 Under `prefers-reduced-motion` the ring is **not yet** swapped for a static
@@ -328,7 +324,7 @@ what the reference does:
 - Format `+229 km`, `km` suffix at 45% of the numeral size.
 - Holds through the dwell at that stop, then fades out as the next leg starts.
 - Keyed on `FrameState.arrivalAgeMs`, never on dwell segments. Window: the dwell at that stop if one exists (manual interior stops; outro in both modes); otherwise (auto, between flights) `min(1200 ms, next flight's duration)`, so it is gone by the next landing.
-- Type: Light 300, 85% white, numeral **0.04** of output height, tracking −0.02 em, baseline at **0.80** of height, centred on x. Unit gap 0.12 em of the numeral. Optional `HudFrameState.distanceUnit` (`'km'` default, `'mi'`); no UI control yet.
+- Type (FV-30): Medium 500, 100% white, numeral **0.052** of output height, rises 0.012 of height into place as it fades in (same ease-out cubic), tracking −0.02 em, baseline at **0.80** of height, centred on x. Unit gap 0.12 em of the numeral. Optional `HudFrameState.distanceUnit` (`'km'` default, `'mi'`); no UI control yet.
 
 ### Camera (FV-05)
 

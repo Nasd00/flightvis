@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   PILL,
-  flagEmoji,
-  normaliseCountry,
   pillId,
   pillMetrics,
   type PillImage,
@@ -13,7 +11,6 @@ import { SpriteSet, type ImageSink } from './spriteSet';
 
 const spec = (name: string, extra: Partial<PillSpec> = {}): PillSpec => ({
   name,
-  countryCode: 'US',
   mapHeight: 1080,
   mapWidth: 1920,
   dpr: 1,
@@ -34,13 +31,6 @@ class FakeSink implements ImageSink {
 }
 const stub = (): PillImage => ({ width: 1, height: 1, data: new Uint8ClampedArray(4), pixelRatio: 1 });
 
-test('flag emoji is the regional-indicator pair', () => {
-  assert.equal(flagEmoji('US'), '\u{1F1FA}\u{1F1F8}');
-  assert.equal(normaliseCountry('us'), 'US');
-  assert.equal(normaliseCountry('USA'), undefined);
-  assert.equal(normaliseCountry(undefined), undefined);
-});
-
 test('pill size is a fraction of height: 4K is 4x 1080p, 9:16 follows its own height', () => {
   const hd = pillMetrics(1080, 1920);
   const uhd = pillMetrics(2160, 3840);
@@ -51,10 +41,9 @@ test('pill size is a fraction of height: 4K is 4x 1080p, 9:16 follows its own he
   assert.equal(portrait.maxWidth, Math.round(PILL.maxWidthOfMap * 1080));
 });
 
-test('the id changes with name, country, size and dpr', () => {
+test('the id changes with name, size and dpr', () => {
   const base = pillId(spec('Paris'));
   assert.notEqual(base, pillId(spec('Lyon')));
-  assert.notEqual(base, pillId(spec('Paris', { countryCode: 'FR' })));
   assert.notEqual(base, pillId(spec('Paris', { mapHeight: 720 })));
   assert.notEqual(base, pillId(spec('Paris', { dpr: 2 })));
   assert.equal(base, pillId(spec('Paris')));
