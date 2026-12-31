@@ -253,6 +253,8 @@ test('every layer is rebuilt in draw order after a reload', () => {
     'fv-country-label',
     'fv-arrival-ring',
     'fv-stop-dot',
+    // FV-39: a pill crossfading between two anchors draws its outgoing one here.
+    'fv-stop-label-alt',
     'fv-stop-label',
     'fv-vehicle',
   ]);
