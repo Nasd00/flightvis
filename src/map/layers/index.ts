@@ -13,6 +13,10 @@
  * of them.
  *
  * Draw order, bottom to top:
+ *   fv-route-arcs     the elevated route (FV-26), flown legs and, when the
+ *                     upcoming toggle is on, the dashed look-ahead — on a
+ *                     WebGL 2 context. Otherwise the three flat layers below
+ *                     draw the route on the ground instead:
  *   fv-route-ahead    dashed preview of the rest of the trip
  *   fv-route-glow     halo under the travelled path
  *   fv-route-line     the travelled path
@@ -33,6 +37,12 @@ import {
   NO_ARRIVAL_RING,
   type ArrivalRingPayload,
 } from './arrivalRing';
+import {
+  ArcLayer3D,
+  arcPayloadFrom,
+  supportsElevatedArcs,
+  type ArcPayload,
+} from './arc3d';
 import { CountryLayer, type CountryPayload } from './country';
 import { RouteLayer, type RoutePayload } from './route';
 import { StopLayer, type StopPayload } from './stops';
@@ -53,6 +63,8 @@ export type { CountryMark, CountryPayload } from './country';
 export type { RoutePayload } from './route';
 export type { StopPayload } from './stops';
 export type { VehiclePayload } from './vehicle';
+export type { ArcPayload } from './arc3d';
+export { ArcLayer3D, LAYER_ARCS, apexMeters, arcHeight } from './arc3d';
 export { CountryLayer } from './country';
 export { RouteLayer } from './route';
 export { StopLayer } from './stops';
@@ -81,7 +93,9 @@ export class RouteLayers {
   private manager: LayerManager;
   // Held as the interface, not the class: this file composes layers, it does
   // not reach into them.
-  private route: MapLayer<RoutePayload>;
+  /** Exactly one of these two draws the route; see the constructor. */
+  private route: MapLayer<RoutePayload> | null = null;
+  private arcs: MapLayer<ArcPayload> | null = null;
   private stops: MapLayer<StopPayload>;
   private vehicle: MapLayer<VehiclePayload>;
   private countries: MapLayer<CountryPayload>;
@@ -89,8 +103,16 @@ export class RouteLayers {
 
   constructor(map: MLMap, theme: RouteTheme) {
     this.manager = new LayerManager(theme);
-    // Registration order is draw order.
-    this.route = this.manager.register(new RouteLayer(map, theme));
+    // Registration order is draw order. The elevated arcs replace the flat
+    // route outright rather than drawing over it: a ground line under every
+    // arc would read as a shadow the reference does not have. The flat layer
+    // stays as the fallback for a WebGL 1 context, which the arc shaders
+    // (GLSL ES 3.00) cannot run on.
+    if (supportsElevatedArcs(map)) {
+      this.arcs = this.manager.register(new ArcLayer3D(map, theme));
+    } else {
+      this.route = this.manager.register(new RouteLayer(map, theme));
+    }
     this.countries = this.manager.register(new CountryLayer(map, theme));
     this.ring = this.manager.register(new ArrivalRingLayer(map, theme));
     this.stops = this.manager.register(new StopLayer(map, theme));
@@ -113,7 +135,18 @@ export class RouteLayers {
    * not changed, so a frame mid-dwell writes nothing at all.
    */
   apply(scene: SceneState): void {
-    this.manager.update(this.route, scene.route);
+    if (this.route) this.manager.update(this.route, scene.route);
+    if (this.arcs) {
+      this.manager.update(
+        this.arcs,
+        arcPayloadFrom(
+          scene.route.travelled,
+          scene.route.legCount,
+          scene.stops.stops,
+          scene.vehicle.coord,
+        ),
+      );
+    }
     this.manager.update(this.ring, scene.ring ?? NO_ARRIVAL_RING);
     // The pill fade keys on the same arrival age as the ring. Copied here so
     // the player stays untouched; the layer compares the opacity it would draw,
@@ -133,6 +166,11 @@ export class RouteLayers {
   /** Blank every overlay, for when there is no trip to draw. */
   clear(): void {
     this.apply(EMPTY_SCENE);
+  }
+
+  /** True when the route is drawn as elevated arcs rather than on the ground. */
+  get elevated(): boolean {
+    return this.arcs !== null;
   }
 
   /** Redundant updates suppressed so far. Instrumentation for the frame tests. */

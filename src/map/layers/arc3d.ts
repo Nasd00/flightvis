@@ -1,0 +1,627 @@
+/**
+ * Elevated flight arcs (FV-26): the route bows above the globe instead of
+ * sliding along it, as it does in the reference (`docs/SPEC.md` §1, §3).
+ *
+ * MapLibre line layers are draped on the ground and cannot be lifted, so this
+ * is a raw-WebGL custom layer. It is the FV-22 spike's `ArcLayer3D` behind the
+ * registry interface. The spike found deck.gl works too but costs ~350 KB
+ * gzipped, launches near-vertically and cannot draw a partly flown arc; this
+ * costs a few KB and draws progress in the fragment shader.
+ *
+ * How it stays honest to the invariants:
+ *
+ *   - **Geometry is built once per trip, progress is a uniform.** Each leg is
+ *     a triangle strip of great-circle samples lifted by `h(s)`, uploaded when
+ *     the stops change. A frame changes only how much of each strip is drawn
+ *     (`discard` past `s > progress`), so playback writes no buffers.
+ *   - **Progress is the vehicle's.** The flown fraction of the current leg is
+ *     the great-circle distance from the leg's start to the vehicle divided by
+ *     the leg's length. The vehicle sits at `interpolate(from, to, f(t))`, a
+ *     slerp, so that ratio *is* the eased path fraction the timeline used, in
+ *     both pacing modes, without this layer knowing which mode is on.
+ *   - **Width is a fraction of output height.** The stroke is drawn in
+ *     drawing-buffer pixels as `setting × zoomScale × bufferHeight / 1080`, so
+ *     the 4K export (which raises the pixel ratio) and a 9:16 frame get the
+ *     same proportion as the preview.
+ *   - **Depth test on, depth writes off.** MapLibre's globe writes depth, so a
+ *     leg on the far side of the planet is hidden behind it, and arcs never
+ *     occlude each other's casing.
+ *   - **GPU state is disposable.** A style reload removes the layer and
+ *     `install()` adds it back (`onAdd` again); a lost WebGL context drops every
+ *     handle, and the next `render` rebuilds from the CPU-side arrays.
+ *
+ * The pure half (heights, geometry, which legs draw how far) is exported and
+ * tested in node; nothing in it imports a MapLibre value.
+ */
+
+import type {
+  CustomLayerInterface,
+  CustomRenderMethodInput,
+  Map as MLMap,
+} from 'maplibre-gl';
+import { arcPoints, distanceKm, type LngLat } from '../../geo/greatCircle';
+import type { MapLayer } from '../layerManager';
+import {
+  AHEAD_WIDTH_RATIO,
+  ROUTE_CASING,
+  ROUTE_CASING_PAD,
+  legColor,
+} from '../palette';
+import {
+  REFERENCE_HEIGHT,
+  styleRouteWidth,
+  styleUpcomingRoute,
+  zoomWidthScale,
+  type RouteWidthSource,
+  type UpcomingSource,
+} from './route';
+import type { RouteTheme } from './theme';
+
+export const LAYER_ARCS = 'fv-route-arcs';
+
+/** Apex of the saturating height curve: `H(d) = ARC_HEIGHT_RATIO·d / (1 + d/ARC_HEIGHT_KNEE_KM)`. */
+export const ARC_HEIGHT_RATIO = 0.2;
+export const ARC_HEIGHT_KNEE_KM = 4000;
+
+/** Dashes per 1,000 km of look-ahead leg, and the bounds per leg (`docs/SPEC.md` §3). */
+export const AHEAD_DASHES_PER_1000KM = 12;
+export const AHEAD_DASHES_MIN = 6;
+export const AHEAD_DASHES_MAX = 120;
+/** Fraction of each dash period that is ink: the flat layer's `[2, 3]` pattern. */
+export const AHEAD_DASH_ON = 0.4;
+
+/** Casing edge softness, in CSS pixels, as the flat layer's `line-blur`. */
+const CASING_BLUR_CSS = 1.5;
+
+/**
+ * Apex height in metres for a leg of `km`.
+ *
+ * Linear for short hops (0.2 × the distance: a 161 km DC ↔ UVA hop peaks at
+ * ~31 km, the bow measured off the reference) and saturating for long ones, so
+ * a 6,000 km flight peaks at 480 km rather than looping into space.
+ */
+export function apexMeters(km: number): number {
+  if (!(km > 0)) return 0;
+  return (ARC_HEIGHT_RATIO * km * 1000) / (1 + km / ARC_HEIGHT_KNEE_KM);
+}
+
+/** Height in metres at fraction `s` along a leg of `km`: a sine bow, zero at both ends. */
+export function arcHeight(s: number, km: number): number {
+  const x = Math.min(1, Math.max(0, s));
+  return apexMeters(km) * Math.sin(Math.PI * x);
+}
+
+/** Web Mercator in [0, 1], MapLibre's convention. Unwrapped longitudes run past 1, which the globe wraps. */
+export function mercator(c: LngLat): [number, number] {
+  const x = (180 + c[0]) / 360;
+  const y =
+    (180 -
+      (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (c[1] * Math.PI) / 360))) /
+    360;
+  return [x, y];
+}
+
+/** Floats per vertex: pos(2) elev(1) prev(3) next(3) side(1) s(1). */
+export const STRIDE = 11;
+
+export interface ArcGeometry {
+  data: Float32Array;
+  /** Vertex range of each leg in `data`, in leg order. */
+  ranges: Array<{ first: number; count: number; km: number }>;
+}
+
+/**
+ * Triangle strips for every leg, two vertices per sample (one either side of
+ * the centreline). Each vertex carries its neighbours so the vertex shader can
+ * extrude the ribbon in screen space, which is what keeps it a constant width
+ * however the arc is foreshortened.
+ */
+export function buildArcGeometry(legs: ReadonlyArray<readonly [LngLat, LngLat]>): ArcGeometry {
+  const ranges: ArcGeometry['ranges'] = [];
+  const perLeg = legs.map(([a, b]) => {
+    const km = distanceKm(a, b);
+    const pts = arcPoints(a, b);
+    const n = pts.length - 1;
+    return {
+      km,
+      samples: pts.map((p, i) => {
+        const [x, y] = mercator(p);
+        const s = n > 0 ? i / n : 1;
+        return [x, y, arcHeight(s, km), s] as const;
+      }),
+    };
+  });
+  const total = perLeg.reduce((sum, l) => sum + l.samples.length * 2, 0);
+  const data = new Float32Array(total * STRIDE);
+  let v = 0;
+  for (const { km, samples } of perLeg) {
+    const first = v;
+    samples.forEach((c, k) => {
+      const pv = samples[Math.max(0, k - 1)];
+      const nx = samples[Math.min(samples.length - 1, k + 1)];
+      for (const side of [-1, 1]) {
+        data.set(
+          [c[0], c[1], c[2], pv[0], pv[1], pv[2], nx[0], nx[1], nx[2], side, c[3]],
+          v * STRIDE,
+        );
+        v += 1;
+      }
+    });
+    ranges.push({ first, count: v - first, km });
+  }
+  return { data, ranges };
+}
+
+/** What the arcs need from one timeline position. */
+export interface ArcPayload {
+  /** Trip stops in order; leg `i` runs from `stops[i]` to `stops[i + 1]`. */
+  stops: ReadonlyArray<{ coord: LngLat }>;
+  legCount: number;
+  /** Legs fully flown. */
+  complete: number;
+  /** Vehicle position on leg `complete` while in flight; `null` at rest. */
+  head: LngLat | null;
+}
+
+export const NO_ARCS: ArcPayload = { stops: [], legCount: 0, complete: 0, head: null };
+
+/**
+ * Derive the arc payload from what the player already hands the registry, so
+ * the player does not change. Mid-flight `travelled` ends with the partial leg
+ * and the vehicle is visible; at rest every travelled leg is whole.
+ */
+export function arcPayloadFrom(
+  travelled: ReadonlyArray<unknown>,
+  legCount: number,
+  stops: ReadonlyArray<{ coord: LngLat }>,
+  vehicle: LngLat | null,
+): ArcPayload {
+  const legs = Math.max(0, Math.min(legCount, stops.length - 1));
+  if (legs === 0) return NO_ARCS;
+  const complete = vehicle
+    ? Math.max(0, travelled.length - 1)
+    : Math.min(legs, travelled.length);
+  return { stops, legCount: legs, complete: Math.min(complete, legs), head: vehicle };
+}
+
+/** Fraction of leg `from → to` flown when the vehicle is at `head`. */
+export function headProgress(from: LngLat, to: LngLat, head: LngLat): number {
+  const total = distanceKm(from, to);
+  if (total < 1e-6) return 1;
+  return Math.min(1, Math.max(0, distanceKm(from, head) / total));
+}
+
+export type ArcStyle = 'flown' | 'ahead';
+export interface ArcDraw {
+  leg: number;
+  progress: number;
+  style: ArcStyle;
+}
+
+/** Which legs to draw this frame, how far, and in which style, in draw order. */
+export function arcDraws(p: ArcPayload, showAhead: boolean): ArcDraw[] {
+  const out: ArcDraw[] = [];
+  const inFlight = p.head !== null && p.complete < p.legCount;
+  const aheadFrom = inFlight ? p.complete + 1 : p.complete;
+  if (showAhead) {
+    for (let i = aheadFrom; i < p.legCount; i++) out.push({ leg: i, progress: 1, style: 'ahead' });
+  }
+  for (let i = 0; i < p.complete; i++) out.push({ leg: i, progress: 1, style: 'flown' });
+  if (inFlight && p.head) {
+    const from = p.stops[p.complete].coord;
+    const to = p.stops[p.complete + 1].coord;
+    out.push({ leg: p.complete, progress: headProgress(from, to, p.head), style: 'flown' });
+  }
+  return out;
+}
+
+/** Dash count for a look-ahead leg of `km`. */
+export function aheadDashes(km: number): number {
+  const n = Math.round((km / 1000) * AHEAD_DASHES_PER_1000KM);
+  return Math.min(AHEAD_DASHES_MAX, Math.max(AHEAD_DASHES_MIN, n));
+}
+
+/** `#rgb`, `#rrggbb` or `rgb[a](…)` to straight RGBA in [0, 1]. Anything else is opaque white. */
+export function parseColor(css: string): [number, number, number, number] {
+  const s = css.trim();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
+  if (hex) {
+    const h = hex[1].length === 3 ? [...hex[1]].map((c) => c + c).join('') : hex[1];
+    return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).concat(1) as [
+      number, number, number, number,
+    ];
+  }
+  const fn = /^rgba?\(([^)]+)\)$/i.exec(s);
+  if (fn) {
+    const parts = fn[1].split(',').map((x) => parseFloat(x));
+    if (parts.length >= 3 && parts.slice(0, 3).every(Number.isFinite)) {
+      const a = parts.length > 3 && Number.isFinite(parts[3]) ? parts[3] : 1;
+      return [parts[0] / 255, parts[1] / 255, parts[2] / 255, a];
+    }
+  }
+  return [1, 1, 1, 1];
+}
+
+/** Parsed once per distinct CSS string; the palette and themes are a handful of constants. */
+const colorCache = new Map<string, [number, number, number, number]>();
+function rgba(css: string): [number, number, number, number] {
+  let c = colorCache.get(css);
+  if (!c) {
+    c = parseColor(css);
+    colorCache.set(css, c);
+  }
+  return c;
+}
+
+function legsKey(p: ArcPayload): string {
+  let key = '';
+  for (let i = 0; i <= p.legCount; i++) key += `${p.stops[i].coord[0]},${p.stops[i].coord[1]};`;
+  return key;
+}
+
+function samePoint(a: LngLat | null, b: LngLat | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a[0] === b[0] && a[1] === b[1];
+}
+
+// ───────────────────────────── WebGL ─────────────────────────────
+
+const ATTRS: ReadonlyArray<readonly [string, number, number]> = [
+  ['a_pos', 2, 0],
+  ['a_elev', 1, 2],
+  ['a_prev', 3, 3],
+  ['a_next', 3, 6],
+  ['a_side', 1, 9],
+  ['a_s', 1, 10],
+];
+
+const vertexSource = (prelude: string, define: string): string => `#version 300 es
+${prelude}
+${define}
+in vec2 a_pos; in float a_elev; in vec3 a_prev; in vec3 a_next;
+in float a_side; in float a_s;
+uniform vec2 u_viewport;
+uniform float u_half;
+out float v_s; out float v_px;
+vec2 toScreen(vec4 c) { return (c.xy / c.w) * u_viewport * 0.5; }
+void main() {
+  vec4 cur = projectTileFor3D(a_pos, a_elev);
+  vec4 prv = projectTileFor3D(a_prev.xy, a_prev.z);
+  vec4 nxt = projectTileFor3D(a_next.xy, a_next.z);
+  vec2 d = toScreen(nxt) - toScreen(prv);
+  vec2 dir = length(d) > 1e-6 ? normalize(d) : vec2(1.0, 0.0);
+  vec2 n = vec2(-dir.y, dir.x);
+  // One extra pixel either side so the smoothstep edge has room to fade.
+  float half_px = u_half + 1.0;
+  cur.xy += n * a_side * half_px * cur.w / (u_viewport * 0.5);
+  gl_Position = cur;
+  v_s = a_s;
+  v_px = a_side * half_px;
+}`;
+
+const FRAGMENT_SOURCE = `#version 300 es
+precision highp float;
+uniform float u_progress;
+uniform float u_core;     // half-width of the coloured stroke, px
+uniform float u_half;     // half-width including the casing, px
+uniform float u_blur;     // casing edge softness, px
+uniform float u_dashes;   // 0 = solid
+uniform float u_dash_on;
+uniform vec4 u_color;     // straight alpha
+uniform vec4 u_casing;    // straight alpha
+in float v_s; in float v_px; out vec4 o;
+void main() {
+  if (v_s > u_progress) discard;
+  if (u_dashes > 0.0 && fract(v_s * u_dashes) > u_dash_on) discard;
+  float d = abs(v_px);
+  float edge = 1.0 - smoothstep(u_half - u_blur, u_half, d);
+  float core = 1.0 - smoothstep(u_core - 0.75, u_core + 0.75, d);
+  vec4 col = vec4(u_color.rgb * u_color.a, u_color.a);
+  vec4 cas = vec4(u_casing.rgb * u_casing.a, u_casing.a) * edge;
+  o = col * core + cas * (1.0 - core);
+}`;
+
+/** MapLibre's projection data fields, by the uniform name its prelude declares. */
+const PROJECTION_UNIFORMS: Record<string, string> = {
+  mainMatrix: 'u_projection_matrix',
+  tileMercatorCoords: 'u_projection_tile_mercator_coords',
+  clippingPlane: 'u_projection_clipping_plane',
+  projectionTransition: 'u_projection_transition',
+  fallbackMatrix: 'u_projection_fallback_matrix',
+  tileOrigin: 'u_projection_tile_origin',
+  tileOriginPosition: 'u_projection_tile_origin_position',
+  clipAntimeridian: 'u_projection_clip_antimeridian',
+};
+
+const UNIFORMS = [
+  'u_viewport', 'u_half', 'u_progress', 'u_core', 'u_blur',
+  'u_dashes', 'u_dash_on', 'u_color', 'u_casing',
+  ...Object.values(PROJECTION_UNIFORMS),
+] as const;
+
+interface Program {
+  program: WebGLProgram;
+  loc: Record<string, WebGLUniformLocation | null>;
+}
+
+/** Everything that dies with the GL context. */
+interface GpuState {
+  gl: WebGL2RenderingContext;
+  programs: Map<string, Program>;
+  vao: WebGLVertexArrayObject;
+  vbo: WebGLBuffer;
+  /** The geometry key last uploaded, or null when the buffer is stale. */
+  uploaded: string | null;
+}
+
+/** True when the map's context is WebGL 2, which the shaders (`#version 300 es`) need. */
+export function supportsElevatedArcs(map: MLMap): boolean {
+  try {
+    const canvas = map.getCanvas?.() as HTMLCanvasElement | undefined;
+    if (!canvas || typeof canvas.getContext !== 'function') return false;
+    // Returns the canvas's existing context when it is WebGL 2, null when it is not.
+    return canvas.getContext('webgl2') !== null;
+  } catch {
+    return false;
+  }
+}
+
+export class ArcLayer3D implements MapLayer<ArcPayload> {
+  readonly id = 'arc3d';
+
+  private map: MLMap;
+  private theme: RouteTheme;
+  private width: RouteWidthSource;
+  private upcoming: UpcomingSource;
+  private unsubscribe: Array<() => void> = [];
+  private payload: ArcPayload = NO_ARCS;
+  private geometry: ArcGeometry = { data: new Float32Array(0), ranges: [] };
+  private geometryKey = '';
+  private gpu: GpuState | null = null;
+  /** Renders since install; a cheap probe for tests and diagnostics. */
+  renders = 0;
+
+  private readonly onContextLost = (): void => {
+    // Every handle is already invalid; deleting them would only raise errors.
+    this.gpu = null;
+  };
+
+  /**
+   * MapLibre rebuilds the style from a serialized snapshot after a context
+   * restore, and a custom layer cannot be serialized, so it comes back without
+   * this one. Re-add it once that style has loaded, under the overlays that the
+   * snapshot did restore so the draw order is the one `install()` gives.
+   */
+  private readonly onContextRestored = (): void => {
+    if (this.map.isStyleLoaded()) this.addAfterRestore();
+    else this.map.once('style.load', this.addAfterRestore);
+  };
+
+  private readonly addAfterRestore = (): void => {
+    const map = this.map;
+    if (map.getLayer(LAYER_ARCS)) return;
+    const above = map
+      .getStyle()
+      ?.layers?.find((l) => l.id.startsWith('fv-') && l.id !== LAYER_ARCS)?.id;
+    map.addLayer(this.custom, above);
+    map.triggerRepaint();
+  };
+
+  private readonly custom: CustomLayerInterface = {
+    id: LAYER_ARCS,
+    type: 'custom',
+    renderingMode: '3d',
+    onAdd: () => {
+      this.gpu = null;
+    },
+    onRemove: (_map, gl) => {
+      this.release(gl as WebGL2RenderingContext);
+    },
+    render: (gl, options) => {
+      this.render(gl as WebGL2RenderingContext, options);
+    },
+  };
+
+  constructor(
+    map: MLMap,
+    theme: RouteTheme,
+    width: RouteWidthSource = styleRouteWidth,
+    upcoming: UpcomingSource = styleUpcomingRoute,
+  ) {
+    this.map = map;
+    this.theme = theme;
+    this.width = width;
+    this.upcoming = upcoming;
+    const repaint = (): void => this.map.triggerRepaint?.();
+    this.unsubscribe.push(width.subscribe(repaint), upcoming.subscribe(repaint));
+    map.on?.('webglcontextlost', this.onContextLost);
+    map.on?.('webglcontextrestored', this.onContextRestored);
+  }
+
+  install(): void {
+    if (!this.map.getLayer(LAYER_ARCS)) this.map.addLayer(this.custom);
+  }
+
+  setTheme(theme: RouteTheme): void {
+    this.theme = theme;
+    this.map.triggerRepaint?.();
+  }
+
+  samePayload(prev: ArcPayload, next: ArcPayload): boolean {
+    return (
+      prev.stops === next.stops &&
+      prev.legCount === next.legCount &&
+      prev.complete === next.complete &&
+      samePoint(prev.head, next.head)
+    );
+  }
+
+  update(payload: ArcPayload): void {
+    this.payload = payload;
+    if (payload.legCount === 0) {
+      this.geometryKey = '';
+      this.geometry = { data: new Float32Array(0), ranges: [] };
+    } else {
+      const key = legsKey(payload);
+      if (key !== this.geometryKey) {
+        const legs: Array<[LngLat, LngLat]> = [];
+        for (let i = 0; i < payload.legCount; i++) {
+          legs.push([payload.stops[i].coord, payload.stops[i + 1].coord]);
+        }
+        this.geometry = buildArcGeometry(legs);
+        this.geometryKey = key;
+      }
+    }
+    this.map.triggerRepaint?.();
+  }
+
+  destroy(): void {
+    for (const off of this.unsubscribe) off();
+    this.unsubscribe = [];
+    this.map.off?.('webglcontextlost', this.onContextLost);
+    this.map.off?.('webglcontextrestored', this.onContextRestored);
+    this.map.off?.('style.load', this.addAfterRestore);
+    if (this.map.getLayer(LAYER_ARCS)) this.map.removeLayer(LAYER_ARCS);
+    this.gpu = null;
+  }
+
+  // ─── GPU ───
+
+  private release(gl: WebGL2RenderingContext): void {
+    const gpu = this.gpu;
+    this.gpu = null;
+    if (!gpu || gpu.gl !== gl || gl.isContextLost()) return;
+    for (const p of gpu.programs.values()) gl.deleteProgram(p.program);
+    gl.deleteVertexArray(gpu.vao);
+    gl.deleteBuffer(gpu.vbo);
+  }
+
+  private ensureGpu(gl: WebGL2RenderingContext): GpuState | null {
+    if (this.gpu && this.gpu.gl === gl) return this.gpu;
+    const vao = gl.createVertexArray();
+    const vbo = gl.createBuffer();
+    if (!vao || !vbo) return null;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    // Attribute locations are bound before every link, so one VAO serves every
+    // projection variant's program.
+    ATTRS.forEach(([, size, offset], index) => {
+      gl.enableVertexAttribArray(index);
+      gl.vertexAttribPointer(index, size, gl.FLOAT, false, STRIDE * 4, offset * 4);
+    });
+    gl.bindVertexArray(null);
+    this.gpu = { gl, programs: new Map(), vao, vbo, uploaded: null };
+    return this.gpu;
+  }
+
+  private program(gpu: GpuState, shaderData: CustomRenderMethodInput['shaderData']): Program {
+    const cached = gpu.programs.get(shaderData.variantName);
+    if (cached) return cached;
+    const gl = gpu.gl;
+    const compile = (type: number, src: string): WebGLShader => {
+      const s = gl.createShader(type)!;
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        throw new Error(`arc3d shader: ${gl.getShaderInfoLog(s) ?? 'compile failed'}`);
+      }
+      return s;
+    };
+    const vs = compile(gl.VERTEX_SHADER, vertexSource(shaderData.vertexShaderPrelude, shaderData.define));
+    const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT_SOURCE);
+    const program = gl.createProgram()!;
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    ATTRS.forEach(([name], index) => gl.bindAttribLocation(program, index, name));
+    gl.linkProgram(program);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(`arc3d link: ${gl.getProgramInfoLog(program) ?? 'link failed'}`);
+    }
+    const loc: Program['loc'] = {};
+    for (const name of UNIFORMS) loc[name] = gl.getUniformLocation(program, name);
+    const entry = { program, loc };
+    gpu.programs.set(shaderData.variantName, entry);
+    return entry;
+  }
+
+  private render(gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
+    const draws = arcDraws(this.payload, this.upcoming.get());
+    if (draws.length === 0 || this.geometry.ranges.length === 0) return;
+    const gpu = this.ensureGpu(gl);
+    if (!gpu) return;
+    this.renders += 1;
+
+    if (gpu.uploaded !== this.geometryKey) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, gpu.vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, this.geometry.data, gl.STATIC_DRAW);
+      gpu.uploaded = this.geometryKey;
+    }
+
+    const { program, loc } = this.program(gpu, options.shaderData);
+    gl.useProgram(program);
+
+    const pd = options.defaultProjectionData as unknown as Record<string, unknown>;
+    for (const [field, name] of Object.entries(PROJECTION_UNIFORMS)) {
+      const l = loc[name];
+      const v = pd[field];
+      if (!l || v === undefined) continue;
+      if (typeof v === 'number') gl.uniform1f(l, v);
+      else if (typeof v === 'boolean') gl.uniform1i(l, v ? 1 : 0);
+      else {
+        const a = v as ArrayLike<number>;
+        if (a.length === 16) gl.uniformMatrix4fv(l, false, a as Float32List);
+        else if (a.length === 4) gl.uniform4fv(l, a as Float32List);
+        else if (a.length === 2) gl.uniform2fv(l, a as Float32List);
+      }
+    }
+
+    // Output-height scaling (CLAUDE.md invariant 4): the setting is pixels at a
+    // 1080-high frame, and the drawing buffer is the output frame.
+    const bufferH = gl.drawingBufferHeight;
+    const cssH = this.map.getCanvas?.()?.clientHeight || bufferH;
+    const scale = (bufferH / REFERENCE_HEIGHT) * zoomWidthScale(this.map.getZoom());
+    const flownCore = this.width.get() * scale;
+    const flownHalf = (this.width.get() + ROUTE_CASING_PAD) * scale * 0.5;
+    const blur = CASING_BLUR_CSS * (bufferH / cssH);
+
+    gl.uniform2f(loc.u_viewport, gl.drawingBufferWidth, bufferH);
+    gl.uniform1f(loc.u_blur, blur);
+    gl.uniform1f(loc.u_dash_on, AHEAD_DASH_ON);
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(gpu.vao);
+
+    const casing = rgba(ROUTE_CASING);
+    const noCasing: [number, number, number, number] = [0, 0, 0, 0];
+    const ahead = rgba(this.theme.ahead);
+    const aheadCore = flownCore * AHEAD_WIDTH_RATIO * 0.5;
+    for (const draw of draws) {
+      const range = this.geometry.ranges[draw.leg];
+      if (!range || draw.progress <= 0) continue;
+      if (draw.style === 'flown') {
+        gl.uniform1f(loc.u_core, flownCore * 0.5);
+        gl.uniform1f(loc.u_half, flownHalf);
+        gl.uniform1f(loc.u_dashes, 0);
+        gl.uniform4fv(loc.u_casing, casing);
+        gl.uniform4fv(loc.u_color, rgba(legColor(draw.leg)));
+      } else {
+        // The look-ahead has no casing, as on the flat layer.
+        gl.uniform1f(loc.u_core, aheadCore);
+        gl.uniform1f(loc.u_half, aheadCore);
+        gl.uniform1f(loc.u_dashes, aheadDashes(range.km));
+        gl.uniform4fv(loc.u_casing, noCasing);
+        gl.uniform4fv(loc.u_color, ahead);
+      }
+      gl.uniform1f(loc.u_progress, draw.progress);
+      gl.drawArrays(gl.TRIANGLE_STRIP, range.first, range.count);
+    }
+    gl.bindVertexArray(null);
+  }
+}

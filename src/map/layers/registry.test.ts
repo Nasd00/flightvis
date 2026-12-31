@@ -605,6 +605,7 @@ test('every layer module owns at least one source and exports one layer class', 
     (f) => f.endsWith('.ts') && !f.endsWith('.test.ts'),
   );
   assert.deepEqual(files.sort(), [
+    'arc3d.ts',
     'arrivalRing.ts',
     'country.ts',
     'geojson.ts',

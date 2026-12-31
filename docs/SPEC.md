@@ -35,8 +35,9 @@ orientation spin" on arrival. FV-05 fixes both.
 The Washington D.C. ↔ University of Virginia arc is roughly 160 km, and it
 bows well above terrain before descending to meet the ground at each end. A
 ground-draped great circle at that distance would read as near-straight. This
-is not something MapLibre line layers do — FV-22 is a time-boxed spike on
-deck.gl `ArcLayer` or an equivalent.
+is not something MapLibre line layers do. FV-22 compared deck.gl `ArcLayer`
+with a raw-WebGL custom layer and chose the custom layer; FV-26 built it — see
+§3, *Elevated arcs*.
 
 ### Per-leg colour accumulates
 
@@ -244,6 +245,30 @@ Colour and width are carried in GeoJSON feature properties and read with
 as a per-layer paint value. FV-03's themed glow is gone: under per-leg colour it
 painted one theme's hue beneath seven different lines, and the casing does the
 job it was there for.
+
+
+### Elevated arcs (FV-26)
+
+The route is drawn by one MapLibre custom layer, `fv-route-arcs`
+(`src/map/layers/arc3d.ts`), in raw WebGL 2 inside the map canvas, so it is in
+every exported frame. It replaces the three flat line layers, which remain only
+as the fallback for a WebGL 1 context.
+
+| Value | Setting | Why |
+|---|---|---|
+| Apex height | **`H(d) = 0.2·d / (1 + d / 4000 km)`**, in metres above the sphere | Linear for short hops, saturating for long ones. 161 km (DC ↔ UVA) → 31 km, which matches the reference bow at t = 20.2 s; 6,000 km → 480 km, which stops long legs looping into space. Never above 800 km |
+| Profile | **`h(s) = H(d)·sin(πs)`**, `s` = fraction of the leg's great circle | Leaves the ground at a shallow angle and lands the same way, as the reference does. deck.gl's ArcLayer launches near-vertically |
+| Samples | the flat line's own `arcPoints` (24–256 per leg, one per ~25 km) | Same great circle as before, so endpoints and the vehicle's ground track are unchanged |
+| Colour, width, casing | §3 above, unchanged: leg hue `n mod 7`, `routeWidth` × the zoom multiplier, casing `+3.5 px` at `rgba(8, 12, 20, 0.82)` with a 1.5 CSS px edge | Same source as the flat layer (`legColor`, `ROUTE_WIDTH_ZOOM`); the stroke is drawn in drawing-buffer pixels as `setting × zoomScale × bufferHeight / 1080`, so it is a fraction of output height at 720p, 4K and 9:16 alike |
+| Ribbon | Screen-space, extruded from each sample's projected neighbours | Constant width however foreshortened the arc is |
+| Drawn progress | Current leg drawn up to `s = dist(from, vehicle) / dist(from, to)` | The vehicle sits at a slerp of the eased fraction, so this *is* the timeline's eased path fraction in both pacings: the arc's head and the vehicle's ground point are the same `s` |
+| Depth | Test on (`LEQUAL`), writes off | The globe writes depth, so a leg on the far side is hidden behind it; arcs do not occlude one another |
+| Look-ahead (FV-09, off by default) | Same elevated geometry, theme `ahead` colour, `0.4 ×` width, no casing; dashed by arc fraction at 12 dashes per 1,000 km, clamped to 6–120 per leg, 40 % ink (the flat `[2, 3]` ratio) | A ground-draped preview under elevated flown legs would read as a different route. Dash length is per leg, not per screen pixel — a shader cannot integrate screen length without a second pass |
+
+Vehicle and place pills still sit on the ground. Mid-flight the arc's head is
+therefore above the vehicle, not on it: ~27 px on an 846 px frame (3 %) at the
+middle of London → Tokyo, the head at the sprite's nose. Riding the vehicle at
+`h(s)` is a follow-up.
 
 
 ### Vehicle (FV-13)

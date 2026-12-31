@@ -49,7 +49,26 @@ export const LAYER_AHEAD = 'fv-route-ahead';
 const CASING_BLUR = 1.5;
 
 /** The output height `ROUTE_WIDTH` is expressed at (`docs/SPEC.md` §3). */
-const REFERENCE_HEIGHT = 1080;
+export const REFERENCE_HEIGHT = 1080;
+
+/**
+ * The `ROUTE_WIDTH_ZOOM` multiplier at `zoom`, linear between stops and clamped
+ * outside them — the same curve `zoomScaled` hands MapLibre as an expression,
+ * evaluated on the CPU for the elevated arcs (`arc3d.ts`), which draw their own
+ * stroke and so cannot use the expression.
+ */
+export function zoomWidthScale(zoom: number): number {
+  const stops = ROUTE_WIDTH_ZOOM;
+  if (!Number.isFinite(zoom) || zoom <= stops[0][0]) return stops[0][1];
+  for (let i = 1; i < stops.length; i++) {
+    const [z1, s1] = stops[i];
+    if (zoom <= z1) {
+      const [z0, s0] = stops[i - 1];
+      return s0 + ((s1 - s0) * (zoom - z0)) / (z1 - z0);
+    }
+  }
+  return stops[stops.length - 1][1];
+}
 
 /**
  * Where the route's weight comes from.
