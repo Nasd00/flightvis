@@ -22,6 +22,7 @@ import type { FeatureCollection } from 'geojson';
 
 import {
   ARRIVAL_RING_MS,
+  LAYER_ARRIVAL_RING_CASING,
   ARRIVAL_RING_RADIUS,
   ARRIVAL_RING_SCALE,
   ARRIVAL_RING_WIDTH,
@@ -31,6 +32,7 @@ import {
   ringAt,
   type ArrivalRingPayload,
 } from './arrivalRing';
+import { MARKER, labelOpacity, LABEL_FADE_MS } from '../sprites';
 import { RouteLayers, THEMES, type SceneState } from './index';
 import { buildTimeline, sampleFrame, type Timeline } from '../../anim/timeline';
 import { buildLegs, type Stop } from '../../trip';
@@ -53,8 +55,9 @@ class FakeMap {
   }
   on(): void {}
   off(): void {}
+  height = 1080;
   getCanvas() {
-    return { clientHeight: 1080, clientWidth: 1920 };
+    return { clientHeight: this.height, clientWidth: this.height * (16 / 9) };
   }
 
   getSource(id: string) {
@@ -696,4 +699,118 @@ test('arrival age, when given, matches the dwell keying in manual mode bit for b
 test('the player hands the ring its arrival age', () => {
   const source = readFileSync(new URL('../../anim/player.ts', import.meta.url), 'utf8');
   assert.match(source, /ring:\s*\{[^}]*arrivalAgeMs:\s*frame\.arrivalAgeMs/s);
+});
+
+/* ------------------------------------------------------------------ FV-29 */
+
+function ageScene(tl: Timeline, timeMs: number): SceneState {
+  const frame = sampleFrame(tl, timeMs)!;
+  const scene = sceneAt(tl, timeMs);
+  return {
+    ...scene,
+    ring: { ...scene.ring!, arrivalAgeMs: frame.arrivalAgeMs },
+  };
+}
+
+test('the ring has a dark casing layer beneath it, fading with it', () => {
+  const map = new FakeMap();
+  new RouteLayers(map.asMap(), THEMES.satellite).install();
+  const order = [...map.layers.keys()];
+  assert.ok(order.indexOf(LAYER_ARRIVAL_RING_CASING) < order.indexOf('fv-arrival-ring'));
+  const ring = ringAt(
+    { stops: STOPS, segment: { kind: 'dwell', stopIndex: 1, durationMs: 1200 }, segmentT: 0.05 },
+  )!;
+  assert.ok(ring.casingWidth > ring.width);
+  assert.ok(ring.casingOpacity > 0 && ring.casingOpacity < 1);
+});
+
+test('ring and dots are the same fraction of height at 720p, 1080p, 4K and 9:16', () => {
+  const payload = (): ArrivalRingPayload => ({
+    stops: STOPS,
+    segment: { kind: 'dwell', stopIndex: 1, durationMs: 1200 },
+    segmentT: 0,
+    arrivalAgeMs: 0,
+  });
+  // 720p, 1080p, 2160p (4K) and a 9:16 frame 1920 high.
+  for (const h of [720, 1080, 2160, 1920]) {
+    const ring = ringAt(payload(), h)!;
+    // 0.01 px rounding is the only slack.
+    assert.ok(Math.abs(ring.radius / h - MARKER.ringStart) < 0.01 / h, `ring radius at ${h}`);
+    assert.ok(Math.abs(ring.width / h - MARKER.ringWidth) < 0.01 / h, `ring width at ${h}`);
+
+    const map = new FakeMap();
+    map.height = h;
+    const layers = new RouteLayers(map.asMap(), THEMES.dark);
+    layers.install();
+    const tl = timeline();
+    layers.apply(ageScene(tl, arrivalMs(tl, 1) + 600));
+    const props = map.collection('fv-stops').features.map((f) => f.properties!);
+    const active = props.find((p) => p.active)!;
+    assert.ok(Math.abs(active.radius / h - MARKER.dotActive) < 0.01 / h, `active dot at ${h}`);
+    assert.ok(Math.abs(active.strokeWidth / h - MARKER.stroke) < 0.01 / h, `stroke at ${h}`);
+    const quiet = props.find((p) => !p.active)!;
+    assert.ok(Math.abs(quiet.radius / h - MARKER.dot) < 0.01 / h, `dot at ${h}`);
+    // The ring starts exactly on the active dot's outer edge.
+    assert.ok(Math.abs(ring.radius - (active.radius + active.strokeWidth)) < 0.02, `edge at ${h}`);
+  }
+});
+
+test('label fade: ease-out over 280 ms, opaque outside it', () => {
+  assert.equal(labelOpacity(null), 1);
+  assert.equal(labelOpacity(0), 0);
+  assert.equal(labelOpacity(LABEL_FADE_MS), 1);
+  assert.equal(labelOpacity(5000), 1);
+  const mid = labelOpacity(LABEL_FADE_MS / 2);
+  assert.ok(mid > 0.5 && mid < 1, 'ease-out is above the diagonal');
+  let last = -1;
+  for (let a = 0; a <= LABEL_FADE_MS; a += 10) {
+    assert.ok(labelOpacity(a) >= last);
+    last = labelOpacity(a);
+  }
+});
+
+test('label fade: only the newest pill fades, and scrubbing back is identical', () => {
+  const tl = timeline();
+  const landed = arrivalMs(tl, 2);
+  const probes = [0, 1, 40, 140, 279, 280, 400].map((d) => landed + d);
+  const snap = (t: number, from?: number) => {
+    const map = new FakeMap();
+    const layers = new RouteLayers(map.asMap(), THEMES.dark);
+    layers.install();
+    if (from !== undefined) layers.apply(ageScene(tl, from));
+    layers.apply(ageScene(tl, t));
+    return JSON.stringify(map.collection('fv-stops'));
+  };
+  for (const t of probes) {
+    // Cold, versus arriving from later in the timeline (a scrub backwards).
+    assert.equal(snap(t), snap(t, landed + 3000), `t=${t - landed}`);
+    assert.equal(snap(t), snap(t, 0));
+  }
+  const map = new FakeMap();
+  const layers = new RouteLayers(map.asMap(), THEMES.dark);
+  layers.install();
+  layers.apply(ageScene(tl, landed + 100));
+  const ops = map.collection('fv-stops').features.map((f) => f.properties!.labelOpacity);
+  assert.deepEqual(ops.slice(0, -1), [1, 1]);
+  assert.equal(ops.at(-1), labelOpacity(100));
+});
+
+test('label fade: the layer takes its opacity from the feature, never from MapLibre', () => {
+  const map = new FakeMap();
+  new RouteLayers(map.asMap(), THEMES.dark).install();
+  const label = map.getLayer('fv-stop-label') as { paint: Record<string, unknown> };
+  assert.deepEqual(label.paint['icon-opacity'], ['to-number', ['get', 'labelOpacity'], 1]);
+});
+
+test('the pill fade writes only while it moves', () => {
+  const tl = timeline();
+  const map = new FakeMap();
+  const layers = new RouteLayers(map.asMap(), THEMES.dark);
+  layers.install();
+  const landed = arrivalMs(tl, 1);
+  layers.apply(ageScene(tl, landed + 300));
+  const writes = map.writes('fv-stops');
+  layers.apply(ageScene(tl, landed + 400));
+  layers.apply(ageScene(tl, landed + 500));
+  assert.equal(map.writes('fv-stops'), writes);
 });

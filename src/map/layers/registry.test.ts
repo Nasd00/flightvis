@@ -237,6 +237,7 @@ test('every layer is rebuilt in draw order after a reload', () => {
     'fv-route-glow',
     'fv-route-line',
     'fv-country-label',
+    'fv-arrival-ring-casing',
     'fv-arrival-ring',
     'fv-stop-dot',
     'fv-stop-label',
