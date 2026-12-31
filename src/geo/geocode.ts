@@ -89,11 +89,97 @@ function toPlace(feature: {
   };
 }
 
+export type GeocodeErrorCode = 'rate-limit' | 'network' | 'bad-response';
+
+export class GeocodeError extends Error {
+  readonly code: GeocodeErrorCode;
+  constructor(code: GeocodeErrorCode, message: string) {
+    super(message);
+    this.name = 'GeocodeError';
+    this.code = code;
+  }
+}
+
+interface PhotonFeature {
+  properties: PhotonProps;
+  geometry: { type: string; coordinates: [number, number] };
+}
+
+const validCoord = (lng: unknown, lat: unknown): boolean =>
+  typeof lng === 'number' && typeof lat === 'number' &&
+  Number.isFinite(lng) && Number.isFinite(lat) &&
+  Math.abs(lng) <= 180 && Math.abs(lat) <= 90;
+
+/**
+ * Validate by content, not status: a 200 can carry an HTML error page or a
+ * body without usable geometry. Keep only Point features with in-range
+ * coordinates; throw if the envelope is not a FeatureCollection at all.
+ */
+export function validateFeatures(data: unknown): PhotonFeature[] {
+  const features = (data as { features?: unknown } | null)?.features;
+  if (!Array.isArray(features)) {
+    throw new GeocodeError('bad-response', 'Unexpected response from place search');
+  }
+  return features.filter((f): f is PhotonFeature => {
+    const g = (f as PhotonFeature | null)?.geometry;
+    return (
+      g?.type === 'Point' &&
+      Array.isArray(g.coordinates) &&
+      validCoord(g.coordinates[0], g.coordinates[1]) &&
+      typeof (f as PhotonFeature).properties === 'object' &&
+      (f as PhotonFeature).properties !== null
+    );
+  });
+}
+
+/** Rank, map and dedupe validated features into places. */
+export function rankPlaces(features: PhotonFeature[], limit: number): Place[] {
+  const seen = new Set<string>();
+  return features
+    .map((f, i) => ({ f, i }))
+    // Stable: equal ranks keep Photon's own relevance order.
+    .sort((a, b) => rankOf(a.f.properties) - rankOf(b.f.properties) || a.i - b.i)
+    .map(({ f }) => toPlace(f))
+    .filter((place) => {
+      // Photon often returns a city plus its station/airport under one name;
+      // one entry per name+country keeps the list readable.
+      const key = `${place.name}|${place.country ?? ''}`.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, limit);
+}
+
+/** Parse "35.68, 139.69" (lat, lng — the order Google Maps copies) into a place. */
+export function parseCoordinates(input: string): Place | null {
+  const m = /^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/.exec(input);
+  if (!m) return null;
+  const lat = Number(m[1]);
+  const lng = Number(m[2]);
+  if (!validCoord(lng, lat)) return null;
+  return {
+    id: `coord:${lat},${lng}`,
+    name: `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+    context: 'Dropped pin',
+    coord: [lng, lat],
+    kind: 'pin',
+  };
+}
+
+const CACHE_MAX = 30;
+const cache = new Map<string, Place[]>();
+
+export function clearSearchCache(): void {
+  cache.clear();
+}
+
 /**
  * Search for places matching `query`.
  *
- * Pass an AbortSignal so superseded keystrokes get cancelled — Photon is a
- * shared public instance and we should not hammer it.
+ * Pass an AbortSignal so superseded keystrokes get cancelled. Photon is a
+ * shared public instance: recent queries are cached, and no custom headers
+ * or referrer are sent.
  */
 export async function searchPlaces(
   query: string,
@@ -101,34 +187,65 @@ export async function searchPlaces(
   limit = 8,
 ): Promise<Place[]> {
   const q = query.trim();
+  const pin = parseCoordinates(q);
+  if (pin) return [pin];
   if (q.length < 2) return [];
+
+  const key = `${q.toLowerCase()}|${limit}`;
+  const hit = cache.get(key);
+  if (hit) {
+    cache.delete(key);
+    cache.set(key, hit); // refresh LRU position
+    return hit;
+  }
 
   const url = new URL(ENDPOINT);
   url.searchParams.set('q', q);
   url.searchParams.set('limit', String(limit * 3));
   url.searchParams.set('lang', 'en');
 
-  const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(`Place search failed (${res.status})`);
-  const data = (await res.json()) as {
-    features?: Array<{
-      properties: PhotonProps;
-      geometry: { type: string; coordinates: [number, number] };
-    }>;
-  };
+  let res: Response;
+  try {
+    res = await fetch(url, { signal, referrerPolicy: 'no-referrer', credentials: 'omit' });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    throw new GeocodeError('network', 'Search is unreachable');
+  }
+  if (res.status === 429 || res.status === 403) {
+    throw new GeocodeError('rate-limit', 'Search is rate-limited');
+  }
+  if (!res.ok) throw new GeocodeError('network', `Place search failed (${res.status})`);
 
-  const seen = new Set<string>();
-  return (data.features ?? [])
-    .filter((f) => f.geometry?.type === 'Point')
-    .sort((a, b) => rankOf(a.properties) - rankOf(b.properties))
-    .map(toPlace)
-    .filter((place) => {
-      // Photon often returns a city plus its station/airport under one name;
-      // one entry per name+country keeps the list readable.
-      const key = `${place.name}|${place.country ?? ''}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(0, limit);
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    throw new GeocodeError('bad-response', 'Unexpected response from place search');
+  }
+  const places = rankPlaces(validateFeatures(data), limit);
+  cache.set(key, places);
+  if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
+  return places;
+}
+
+/** ISO 3166 alpha-2 code to a flag emoji (regional indicator pair). */
+export function flagEmoji(code?: string): string {
+  if (!code || !/^[A-Za-z]{2}$/.test(code)) return '';
+  return String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0)));
+}
+
+/** Glyph and accessible label for a place kind. */
+export function kindIcon(kind: string): { glyph: string; label: string } {
+  switch (kind) {
+    case 'country': return { glyph: '\u{1F30D}', label: 'Country' };
+    case 'state': return { glyph: '\u{1F5FA}\uFE0F', label: 'Region' };
+    case 'city': return { glyph: '\u{1F3D9}\uFE0F', label: 'City' };
+    case 'district':
+    case 'locality': return { glyph: '\u{1F3D8}\uFE0F', label: 'Neighbourhood' };
+    case 'street':
+    case 'house': return { glyph: '\u{1F4CD}', label: 'Address' };
+    case 'pin': return { glyph: '\u{1F4CC}', label: 'Coordinates' };
+    default: return { glyph: '\u2B50', label: 'Landmark' };
+  }
 }
