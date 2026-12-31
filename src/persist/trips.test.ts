@@ -106,6 +106,8 @@ test('migration never moves or deletes the old key', () => {
   assert.deepEqual(savedTrip.parseSavedTrip(fake.getItem(STORAGE_KEY)), {
     ...LEGACY_TRIP,
     cameraMode: 'follow',
+    // Saves from before FV-07 had no weight; the open trip now carries the default.
+    routeWidth: 8,
   });
 });
 

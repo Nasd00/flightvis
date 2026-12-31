@@ -58,6 +58,8 @@ export function applyDocument(doc: SavedTrip, history: HistoryState): void {
   // on screen rather than yanking the map out from under the user.
   if (full.basemapId !== '') useStyleStore.getState().setBasemap(full.basemapId);
   useStyleStore.getState().setCameraMode(resolveCameraMode(full.cameraMode));
+  // Absent in documents saved before FV-07: keep what is on screen.
+  if (full.routeWidth !== undefined) useStyleStore.getState().setRouteWidth(full.routeWidth);
   usePlaybackStore.getState().setDurationSec(clampDuration(full.durationSec));
   useHistoryStore.getState().load(history);
 }
