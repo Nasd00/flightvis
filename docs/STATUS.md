@@ -10,7 +10,7 @@ python3 scripts/issues.py                   # validates the board; must print "d
 npm run build && npm test && npm run lint   # must be green before you start
 ```
 
-`main` is green: **551 tests passing**, CI green, deployable.
+`main` is green: **571 tests passing**, CI green, deployable.
 
 ---
 
@@ -65,6 +65,18 @@ npm run build && npm test && npm run lint   # must be green before you start
 - **PR #108 (FV-51) now conflicts in intent** with #110 (it adds dwell; owner just removed
   padding). Do not merge as is — rebase onto #110 or close, per the owner.
 
+## Car legs (fourth session, 2026-12-31) — merged
+
+- **#111 FV-44** car legs timed by road distance (auto), arc-length motion, road line drawn on
+  the surface, region highlights follow the road. Ran without FV-42/FV-51 (owner's call).
+- **#112 FV-45** look-ahead car heading (max(2 km, one car length) — `ROAD_LOOKAHEAD_CAR_LENGTHS`),
+  low-poly car mesh, camera follows a smoothed road on car legs (plane legs identical), outro +
+  HUD readout use driving km. Controls km figure still straight-line (needs `timeline.ts`).
+- **Owner decisions:** ~1.5 s floor for road legs (drives < 1,000 km last 1.0–1.45 s)? Train /
+  boat / walk now flat like cars — keep, or arc again (one-line rule)? Playhead jumps slightly
+  if a route resolves during auto playback (export unaffected).
+- One flaky test seen once by the FV-45 agent; did not recur.
+
 ## In flight when stopped — resume here
 
 1. **PR #108 FV-51** (adaptive arrival dwell, zoom accel cap, departure framing) — **done, not merged; see the #110 note above first.**
@@ -77,7 +89,7 @@ npm run build && npm test && npm run lint   # must be green before you start
    `fix/fv-41b-stable-arrival-label`). Goal: pick the destination pill's anchor once at reveal,
    hold it through touchdown and early departure. Inspect or discard the WIP.
 
-**Next after those:** FV-44 → FV-45 (car rendering on roads), FV-25 (intro). #85 (globe colours)
+**Next after those:** FV-25 (intro). #85 (globe colours)
 and #86 (controls revamp) have no body — need the owner's direction before an agent can run.
 
 ## Owner decisions pending
