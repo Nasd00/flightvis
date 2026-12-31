@@ -163,6 +163,12 @@ of them is a spec change, not an implementation detail:
 
 Modes are `follow` (default, north-up), `heading`, `overview`, `orbit`.
 
+**Pitch may still animate during the first and last dwell** — the intro rise and
+the outro pull-back. This is deliberate and is not the defect FV-05 removed: the
+complaint was about *orientation*, the reference has its own intro and outro
+camera move, and a tilt reads as cinematography where a rotation reads as
+wobble. The no-dwell-rotation rule governs bearing. Do not "fix" this.
+
 ### Framerates (FV-06)
 
 Preview 24 fps, export 60 fps, fully decoupled. Both sample the same pure

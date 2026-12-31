@@ -234,7 +234,7 @@ pitch.** There is no bearing rotation anywhere.
 **Acceptance criteria**
 - Default playback shows zero bearing change from start to finish.
 - No rotation occurs during any dwell segment in any mode.
-- In heading-follow mode, bearing is constant across the middle 80% of every leg.
+- In heading-follow mode, bearing is constant across the 80% of every leg that follows the turn — i.e. `segmentT` in `[0.20, 1.0]`. (This criterion originally read "the middle 80%", which contradicted the spec's own 20% ease window; `[0.10, 0.90]` would overlap the ramp. Resolved in favour of the spec.)
 - Existing camera unit tests still pass; add tests asserting bearing continuity across a dwell boundary.
 
 **Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts` (new)
