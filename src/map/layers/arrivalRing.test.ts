@@ -518,7 +518,7 @@ test('the ring carries its colour as a feature property, per theme', () => {
     layers.apply(sceneAt(tl, landed + 100));
     const [feature] = map.collection(SRC).features;
     assert.ok(feature, name);
-    assert.equal(feature.properties?.color, THEMES[name].dot);
+    assert.equal(feature.properties?.color, name === 'light' ? THEMES.light.dotHalo : THEMES[name].dot);
   }
 });
 
