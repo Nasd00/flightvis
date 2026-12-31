@@ -1277,6 +1277,9 @@ pacing modes)
   shifts horizontally (canvas has no reliable `font-variant-numeric`).
 - Subtle dark gradient behind the stats band for readability (fraction of
   height; check all five basemaps).
+- **Per-mode counts lay out in one horizontal row** inside the stats band
+  (today they stack vertically over the globe — seen during FV-38; owner
+  confirmed 2026-12-31). Wrap to two rows only when 9:16 width forces it.
 
 **Acceptance criteria**
 - Final frame beside the reference's at 16:9 and 9:16: no clipped labels,
@@ -1512,6 +1515,28 @@ FV-25's country titles should reuse the crossing table from this issue.
 - Scrub = play; preview = export by hash; data size and 50-stop timing reported.
 
 **Touches** — `src/map/layers/country.ts`, `src/map/layers/country.test.ts`, `src/map/regions.ts`, `src/map/regions.test.ts`, `public/boundaries/**`
+"""),
+    issue("FV-47", "User-editable short names for place labels",
+          "M4 Editor", "C", "P2", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-38", "FV-39", "FV-19", "FV-43"], body="""
+**Objective** — Product-owner follow-up to FV-38, 2026-12-31: FV-38 derives a
+label's short name automatically (`src/map/labelText.ts`: parenthesised code,
+else text before the first comma, else the full name). Let the user override it.
+
+**Changes**
+- Optional `shortName` on a stop in `src/trip.ts`; persisted and undoable
+  like `name` (existing trip store paths).
+- Inline edit beside the rename control in `StopList.tsx`; empty field means
+  "use the automatic short name", shown as placeholder text.
+- `labelText.ts` prefers the user's `shortName` when set.
+
+**Acceptance criteria**
+- Unit tests: override wins; empty falls back to the derived name; survives
+  save/reload and undo.
+- Keyboard path works; checked at 390 px wide.
+- Pill shows the override at globe zoom; preview = export by hash.
+
+**Touches** — `src/trip.ts`, `src/ui/StopList.tsx`, `src/map/labelText.ts`, `src/map/labelText.test.ts`
 """),
 ]
 
