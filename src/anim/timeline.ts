@@ -7,7 +7,7 @@
  * scrubbed preview and a rendered file identical.
  */
 
-import { arcPoints, bearing, distanceKm, interpolate, type LngLat } from '../geo/greatCircle';
+import { arcPoints, bearing, interpolate, type LngLat } from '../geo/greatCircle';
 import type { Leg, Stop, Transport } from '../trip';
 import { TRANSPORTS } from '../trip';
 
@@ -133,82 +133,19 @@ export function flightDurationMs(distanceKm: number): number {
 /**
  * Leg distance bands (FV-37, owner decision 2026-12-31): short `< MEDIUM_LEG_KM`,
  * medium up to `LONG_LEG_KM`, long beyond. Defined here so the timeline can
- * pace by band without importing the camera; `camera.ts` re-exports them.
+ * stay independent of the camera; `camera.ts` re-exports them.
  */
 export const MEDIUM_LEG_KM = 100;
 export const LONG_LEG_KM = 1000;
 
 /**
- * Zoom-aware minimum flight (FV-50, owner clarification 2026-12-31): a leg
- * whose framing changes band against a neighbour — a perspective change the
- * camera must zoom through — gets `ZOOM_CHANGE_MS_PER_BAND` more minimum flight
- * time per band crossed, up to `ZOOM_CHANGE_MIN_CAP_MS` in total. Crossing
- * short ↔ long (two bands) reaches the cap. `docs/SPEC.md` §4 "Zoom-aware
- * pacing (FV-50)".
- */
-export const ZOOM_CHANGE_MS_PER_BAND = 700;
-export const ZOOM_CHANGE_MIN_CAP_MS = 2400;
-/**
- * Width, in octaves of distance, of the smooth step at each band edge: the
- * short band fades out over the half-octave *below* `MEDIUM_LEG_KM` (where the
- * camera's close-in fades to home, `SHORT_BAND_FADE_OCTAVES`), the long band
- * fades in over the half-octave *above* `LONG_LEG_KM`. So a 99 km and a 101 km
- * leg pace alike, and everything inside 100–1000 km is purely medium.
- */
-export const BAND_EDGE_OCTAVES = 0.5;
-
-/** Smootherstep, the camera's join curve: C² at both ends. */
-function smootherstep(t: number): number {
-  const x = Math.min(1, Math.max(0, t));
-  return x * x * x * (x * (6 * x - 15) + 10);
-}
-
-/**
- * A leg's band as a continuous level (FV-50): **+1** short (a close-in),
- * **0** medium (home zoom), **−1** long (a zoom-out), joined by smootherstep
- * over `BAND_EDGE_OCTAVES` at each edge. Non-increasing in `d`. Derived from
- * the bands alone, so the timeline stays independent of `camera.ts`.
- */
-export function legBandLevel(km: number): number {
-  const l = Math.log2(Math.max(km, 1e-3));
-  const short = 1 - smootherstep((l - (Math.log2(MEDIUM_LEG_KM) - BAND_EDGE_OCTAVES)) / BAND_EDGE_OCTAVES);
-  const long = smootherstep((l - Math.log2(LONG_LEG_KM)) / BAND_EDGE_OCTAVES);
-  return short - long;
-}
-
-/**
- * Bands leg `i` crosses against its neighbours (FV-50): the larger change in
- * band level to the previous or next leg, 0–2. Zero for a lone leg and for any
- * leg in the same band as both neighbours.
- */
-export function legBandChange(levels: readonly number[], i: number): number {
-  const own = levels[i];
-  const prev = i > 0 ? Math.abs(own - levels[i - 1]) : 0;
-  const next = i < levels.length - 1 ? Math.abs(own - levels[i + 1]) : 0;
-  return Math.max(prev, next);
-}
-
-/**
- * Auto-paced minimum flight for a leg crossing `bands` band edges (FV-50):
- * `AUTO_FLIGHT_MIN_MS + ZOOM_CHANGE_MS_PER_BAND · bands`, capped at
- * `ZOOM_CHANGE_MIN_CAP_MS`. Equals `AUTO_FLIGHT_MIN_MS` with no change.
- */
-export function zoomAwareMinMs(bands: number): number {
-  const extra = ZOOM_CHANGE_MS_PER_BAND * Math.max(0, bands);
-  return Math.min(ZOOM_CHANGE_MIN_CAP_MS, AUTO_FLIGHT_MIN_MS + extra);
-}
-
-/**
- * Auto-paced flight durations for a trip (FV-50): `T(dᵢ)` raised to the
- * zoom-aware minimum. `T(d)` takes the leg's own (possibly road-routed)
- * distance; the band level takes the straight endpoint separation, which is
- * what the camera frames.
+ * Auto-paced flight durations for a trip: plain `T(dᵢ)` from each leg's own
+ * (possibly road-routed) distance. FV-50's zoom-aware minimum was removed at
+ * the owner's request (2026-12-31, FV-52): the camera now handles band changes
+ * by blending the next leg's zoom in late (`camera.ts`), not by padding time.
  */
 export function autoFlightDurations(legs: readonly Leg[]): number[] {
-  const levels = legs.map((leg) => legBandLevel(distanceKm(leg.from.coord, leg.to.coord)));
-  return legs.map((leg, i) =>
-    Math.max(flightDurationMs(leg.distanceKm), zoomAwareMinMs(legBandChange(levels, i))),
-  );
+  return legs.map((leg) => flightDurationMs(leg.distanceKm));
 }
 
 /**
@@ -261,9 +198,8 @@ export function buildTimeline(
 
   if (pacing === 'auto') {
     // Intro dwell, back-to-back flights, outro dwell. Each flight's duration
-    // depends on its own distance and, through the zoom-aware minimum (FV-50),
-    // its immediate neighbours' only, so adding or removing a stop changes no
-    // flight more than one leg away.
+    // depends on its own distance only, so adding or removing a stop changes
+    // no other flight.
     //
     // Every landing is followed by `hold` ms standing still. Between flights
     // the hold leads the next travel segment rather than being a dwell of its
