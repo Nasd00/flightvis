@@ -65,6 +65,13 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
  */
 const HEADING_EASE_FRACTION = 0.2;
 
+/**
+ * The same turn under auto pacing. Auto flights last 1–3 s, so a fifth of one
+ * is a 200–600 ms swing of the whole frame; half the flight keeps the turn
+ * readable. `docs/SPEC.md` §4.
+ */
+const HEADING_EASE_FRACTION_AUTO = 0.5;
+
 /** Smoothstep, the same curve `timeline.ts` uses, so turns start and stop softly. */
 function smoothstep(t: number): number {
   const x = clamp(t, 0, 1);
@@ -120,7 +127,9 @@ function headingBearing(timeline: Timeline, frame: FrameState): number {
   const legIndex = frame.segment.legIndex;
   const target = legBearing(timeline, legIndex);
   const held = legIndex > 0 ? legBearing(timeline, legIndex - 1) : 0;
-  const turn = smoothstep(frame.segmentT / HEADING_EASE_FRACTION);
+  const fraction =
+    timeline.pacing === 'auto' ? HEADING_EASE_FRACTION_AUTO : HEADING_EASE_FRACTION;
+  const turn = smoothstep(frame.segmentT / fraction);
   return held + bearingDelta(held, target) * turn;
 }
 
@@ -150,8 +159,52 @@ function travelProgress(timeline: Timeline, frame: FrameState): number {
  * Within a leg the camera pulls back toward mid-flight then closes in on
  * arrival, which is what reads as "flying" rather than "sliding".
  */
+/**
+ * Zoom at the stop between two auto-paced flights, shared by both.
+ *
+ * Manual mode ends a leg at `restZoom(cruise(inbound))` and starts the next at
+ * `restZoom(cruise(outbound))`; a dwell hides the difference by cutting
+ * between them. Auto pacing has no dwell, so both flights must agree on one
+ * value: the rest zoom of the mean of the neighbouring legs' cruise zooms. At
+ * the first and last stop there is one neighbour, which makes this exactly
+ * the zoom the intro and outro dwells rest on.
+ */
+export function boundaryZoom(timeline: Timeline, stopIndex: number): number {
+  const cruises: number[] = [];
+  const inbound = timeline.legs[stopIndex - 1];
+  const outbound = timeline.legs[stopIndex];
+  if (inbound) cruises.push(zoomForDistance(inbound.distanceKm));
+  if (outbound) cruises.push(zoomForDistance(outbound.distanceKm));
+  if (cruises.length === 0) return restZoom(zoomForDistance(500));
+  return restZoom(cruises.reduce((a, b) => a + b, 0) / cruises.length);
+}
+
+/**
+ * Auto-paced flight zoom: run from the departure stop's boundary zoom to the
+ * arrival stop's, pulling back toward the leg's cruise zoom mid-flight.
+ *
+ * Both the base ramp and the pull-back use curves with zero slope at the ends
+ * (smoothstep and sin²), so zoom is not just continuous across a boundary but
+ * has zero velocity there on both sides — no V-shaped snap from closing in to
+ * pulling back. The pull-back never zooms *in* past the ends.
+ */
+function autoTravelZoom(timeline: Timeline, legIndex: number, t: number): number {
+  const from = boundaryZoom(timeline, legIndex);
+  const to = boundaryZoom(timeline, legIndex + 1);
+  const cruise = zoomForDistance(timeline.legs[legIndex].distanceKm);
+  const ramp = from + (to - from) * smoothstep(t);
+  const s = Math.sin(Math.PI * t);
+  return ramp - Math.max(0, ramp - cruise) * s * s;
+}
+
 function zoomFor(timeline: Timeline, frame: FrameState): number {
   const { legs } = timeline;
+
+  if (timeline.pacing === 'auto') {
+    return frame.segment.kind === 'travel'
+      ? autoTravelZoom(timeline, frame.segment.legIndex, frame.segmentT)
+      : boundaryZoom(timeline, frame.segment.stopIndex);
+  }
 
   if (frame.segment.kind === 'travel') {
     const cruise = zoomForDistance(legs[frame.segment.legIndex].distanceKm);

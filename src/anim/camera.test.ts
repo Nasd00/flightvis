@@ -18,6 +18,7 @@ import { test } from 'node:test';
 import {
   CAMERA_MODES,
   DEFAULT_CAMERA,
+  boundaryZoom,
   computeCamera,
   zoomForDistance,
   type CameraMode,
@@ -284,4 +285,108 @@ test('zoomForDistance is unchanged', () => {
   }
   assert.equal(zoomForDistance(1e9), 0.9, 'clamps at the wide end');
   assert.equal(zoomForDistance(0), 11, 'clamps at the close end');
+});
+
+/* ---------------------------------------------------- auto pacing (FV-27) */
+
+/** Mixed distances: a ~100 km hop next to a ~9,000 km flight. */
+const MIXED = [
+  stop('London', [-0.1276, 51.5072]),
+  stop('Paris', [2.3522, 48.8566]),
+  stop('Reims', [4.0317, 49.2583]),
+  stop('Tokyo', [139.6917, 35.6895]),
+  stop('Osaka', [135.5023, 34.6937]),
+];
+
+function autoTimeline(stops: Stop[] = MIXED): Timeline {
+  return buildTimeline(stops, buildLegs(stops), { ...OPTS, pacing: 'auto' });
+}
+
+function autoPose(tl: Timeline, t: number, opts: CameraOptions) {
+  const frame = sampleFrame(tl, t);
+  assert.ok(frame);
+  return computeCamera(tl, frame, opts, OVERVIEW);
+}
+
+function poseDelta(a: ReturnType<typeof autoPose>, b: ReturnType<typeof autoPose>) {
+  return {
+    zoom: Math.abs(a.zoom - b.zoom),
+    pitch: Math.abs(a.pitch - b.pitch),
+    bearing: Math.abs(bearingDelta(a.bearing, b.bearing)),
+    center: Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]),
+  };
+}
+
+test('auto pacing: the camera is continuous across every leg boundary, every mode', () => {
+  for (const stops of [MIXED, STOPS]) {
+    const tl = autoTimeline(stops);
+    const frameMs = 1000 / 60;
+    // Every boundary, including intro->first flight and last flight->outro.
+    const boundaries = tl.segments.slice(1).map((s) => s.startMs);
+    for (const mode of ['follow', 'heading', 'orbit'] as CameraMode[]) {
+      const opts = options(mode);
+      for (const b of boundaries) {
+        const jump = poseDelta(autoPose(tl, b - 0.5, opts), autoPose(tl, b + 0.5, opts));
+        // "A frame's worth of motion": how far the camera moves over one 60 fps
+        // frame on either side of the boundary.
+        const inA = poseDelta(autoPose(tl, b - 0.5 - frameMs, opts), autoPose(tl, b - 0.5, opts));
+        const inB = poseDelta(autoPose(tl, b + 0.5, opts), autoPose(tl, b + 0.5 + frameMs, opts));
+        for (const k of ['zoom', 'pitch', 'bearing', 'center'] as const) {
+          const frameWorth = Math.max(inA[k], inB[k]) + 1e-6;
+          assert.ok(
+            jump[k] <= frameWorth,
+            `${mode} @${b.toFixed(1)}ms ${k}: jump ${jump[k]} > frame ${frameWorth}`,
+          );
+        }
+      }
+    }
+  }
+});
+
+test('auto pacing: flights meet at one shared boundary zoom', () => {
+  const tl = autoTimeline();
+  const travel = tl.segments.filter((s) => s.kind === 'travel');
+  for (let i = 1; i < travel.length; i++) {
+    const end = autoPose(tl, travel[i].startMs - 1e-9, DEFAULT_CAMERA).zoom;
+    const start = autoPose(tl, travel[i].startMs, DEFAULT_CAMERA).zoom;
+    const shared = boundaryZoom(tl, i);
+    assert.ok(Math.abs(start - shared) < 1e-9);
+    assert.ok(Math.abs(end - shared) < 1e-6);
+  }
+  // Endpoints: one neighbour, so the intro/outro rest zoom is unchanged.
+  const first = clampRest(zoomForDistance(tl.legs[0].distanceKm));
+  const last = clampRest(zoomForDistance(tl.legs.at(-1)!.distanceKm));
+  assert.equal(boundaryZoom(tl, 0), first);
+  assert.equal(boundaryZoom(tl, tl.stops.length - 1), last);
+});
+
+function clampRest(cruise: number): number {
+  return Math.min(12, Math.max(2.5, cruise + 2.6));
+}
+
+test('auto pacing: mid-flight still pulls back, never zooms in past the ends', () => {
+  const tl = autoTimeline();
+  tl.segments
+    .filter((s) => s.kind === 'travel')
+    .forEach((seg) => {
+      const a = boundaryZoom(tl, seg.legIndex);
+      const b = boundaryZoom(tl, seg.legIndex + 1);
+      for (let k = 0; k <= 20; k++) {
+        const z = autoPose(tl, seg.startMs + (seg.durationMs * k) / 20, DEFAULT_CAMERA).zoom;
+        assert.ok(z <= Math.max(a, b) + 1e-9);
+      }
+      const mid = autoPose(tl, seg.startMs + seg.durationMs / 2, DEFAULT_CAMERA).zoom;
+      const cruise = zoomForDistance(tl.legs[seg.legIndex].distanceKm);
+      if (cruise < Math.min(a, b)) assert.ok(mid < Math.min(a, b), 'pulls back mid-leg');
+    });
+});
+
+test('auto pacing: heading mode still turns once per leg, then holds', () => {
+  const tl = autoTimeline();
+  const opts = options('heading');
+  for (const seg of tl.segments.filter((s) => s.kind === 'travel')) {
+    const held = autoPose(tl, seg.startMs + seg.durationMs * 0.55, opts).bearing;
+    const late = autoPose(tl, seg.startMs + seg.durationMs * 0.99, opts).bearing;
+    assert.ok(Math.abs(bearingDelta(held, late)) < 1e-9, 'holds after the turn');
+  }
 });
