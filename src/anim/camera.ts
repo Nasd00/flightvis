@@ -6,6 +6,11 @@
  * same camera at the same instant. Smoothness comes from the underlying
  * quantities already being continuous in `t`, not from frame-to-frame damping.
  *
+ * Since FV-32 the centre is not the vehicle: it follows its own planned path
+ * (`cameraPath.ts`), damped by a precomputed, zero-phase filter over the whole
+ * timeline — still a lookup by `t`, never state carried between frames. Zoom
+ * holds one home zoom and departs from it only when a leg needs it.
+ *
  * Orientation is north-up by default. That is measured, not assumed: in the
  * reference footage east is right and north is up for the entire video, and all
  * of its 3D feel comes from pitch (see `docs/SPEC.md` §1). Bearing therefore
@@ -14,6 +19,7 @@
  */
 
 import { bearing, bearingDelta, type LngLat } from '../geo/greatCircle';
+import { cameraPathFor, sampleCameraPath, type PathZooms } from './cameraPath';
 import { flightT, type FrameState, type Timeline } from './timeline';
 
 export type CameraMode = 'follow' | 'heading' | 'overview' | 'orbit';
@@ -91,6 +97,16 @@ function smoothstep(t: number): number {
 }
 
 /**
+ * Smootherstep: zero velocity *and* acceleration at both ends, so zoom ramps
+ * join each other and the stops with no jerk spike (FV-32). Smoothstep's
+ * acceleration jumps from 6 to 0 at every join.
+ */
+function smootherstep(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x * x * x * (x * (6 * x - 15) + 10);
+}
+
+/**
  * Zoom at which a leg of `km` roughly fills the viewport.
  *
  * Empirical: the globe spans ~40,000 km at zoom 0, and each zoom step halves the
@@ -99,11 +115,6 @@ function smoothstep(t: number): number {
  */
 export function zoomForDistance(km: number): number {
   return clamp(Math.log2(50_000 / Math.max(km, 1)) - 1.4, 0.9, 11);
-}
-
-/** Close-up zoom used while resting at a stop. */
-function restZoom(cruise: number): number {
-  return clamp(cruise + 2.6, 2.5, 12);
 }
 
 /**
@@ -131,14 +142,54 @@ export function flightPeakZoom(km: number): number {
 }
 
 /**
- * How far a lone flight of `km` (rest zoom at both ends) pulls back below its
- * ends at mid-flight: 0.8 levels across almost all distances, 0 for hops
- * under ~10 km whose rest zoom is clamped. Was a flat 2.6 levels before FV-31.
- * In a trip the ends are shared boundary zooms, so a long flight between short
- * hops pulls back further — exactly as far as it takes to frame the leg.
+ * The home zoom: the "medium perspective" the camera holds whenever no leg
+ * asks for anything else, in reference-frame zoom. `docs/SPEC.md` §4
+ * "Home zoom (FV-32)".
+ *
+ * Measured on the reference footage across its State College → UVA → DC →
+ * State College section (legs 161–312 km), where the camera neither punches
+ * in at stops nor pulls out in flight. The reference's SIFT zoom track,
+ * anchored on FV-31's ground-scale measurements (UVA 7.2, DC 7.7, State
+ * College 7.1), runs 7.1–7.9 across that stretch. We take the low end, 7.2:
+ * the reference's steeper pitch shows more ground at the same scale, and the
+ * owner found the old resting view (8.7–9.3 on the same stretch) "a bit too
+ * close". At 7.2 every leg up to ~450 km fits (`flightPeakZoom(d) ≥ Z_home`)
+ * and is flown as a lateral pan.
  */
-export function flightPullback(km: number): number {
-  return Math.max(0, restZoom(zoomForDistance(km)) - flightPeakZoom(km));
+export const HOME_ZOOM = 7.2;
+
+/**
+ * Legs shorter than this zoom in above `HOME_ZOOM`; longer legs that still fit
+ * hold it. `docs/SPEC.md` §4. At home zoom a 40 km leg is already only ~1/7 of
+ * the frame's short side; below it the two ends start to merge.
+ */
+export const SHORT_HOP_KM = 40;
+
+/** Zoom-in per halving of distance below `SHORT_HOP_KM`. */
+const SHORT_HOP_GAIN = 1;
+
+/**
+ * Most a very short hop zooms in above `HOME_ZOOM`, reached at 5 km. The
+ * reference flies its 5 km Pittsburgh → Carnegie Mellon hop ~4.5 levels in;
+ * we stop at 3 so the return to home stays gentle.
+ */
+export const SHORT_HOP_MAX_ZOOM_IN = 3;
+
+/**
+ * The zoom a leg of `km` asks for, in reference-frame zoom:
+ *
+ * - `HOME_ZOOM` if the leg fits at home zoom — a pure lateral pan;
+ * - `flightPeakZoom(km)` (wider) if it does not — just wide enough to frame it;
+ * - up to `SHORT_HOP_MAX_ZOOM_IN` above home for hops under `SHORT_HOP_KM`.
+ *
+ * Continuous and non-increasing in distance.
+ */
+export function legTargetZoom(km: number): number {
+  const fit = flightPeakZoom(km);
+  if (fit < HOME_ZOOM) return fit;
+  const d = Math.max(km, 1e-3);
+  if (d >= SHORT_HOP_KM) return HOME_ZOOM;
+  return HOME_ZOOM + Math.min(SHORT_HOP_MAX_ZOOM_IN, SHORT_HOP_GAIN * Math.log2(SHORT_HOP_KM / d));
 }
 
 /**
@@ -206,42 +257,62 @@ function travelProgress(timeline: Timeline, frame: FrameState): number {
 
 /**
  * Zoom at a stop, shared by the flight that lands there, the dwell (if any)
- * spent there, and the flight that leaves. Both pacing modes.
+ * spent there, and the flight that leaves. Both pacing modes. `docs/SPEC.md`
+ * §4 "Home zoom (FV-32)".
  *
- * The rest zoom of the mean of the neighbouring legs' cruise zooms. At the
- * first and last stop there is one neighbour, which makes this exactly the
- * zoom the intro and outro rest on. Before FV-31 manual mode ended a leg at
- * `restZoom(cruise(inbound))` and cut to `restZoom(cruise(outbound))` for the
- * dwell — a jump in the middle of a stop.
+ * With `I`, `O` the targets (`legTargetZoom`) of the inbound and outbound leg
+ * and `H = HOME_ZOOM`. At the first and last stop the missing neighbour takes
+ * the other's target, so the intro descends straight to what the first leg
+ * needs and the camera does not zoom back in at the last stop only to pull
+ * out again for the outro. A lone stop rests at `H`.
+ *
+ * - If either leg needs to be wider than home, the stop sits at
+ *   `min(H, max(I, O), (I + H)/2, (O + H)/2)`. A long leg lands half-way back
+ *   to home and the next leg finishes the return; the leg before a long one
+ *   starts opening up half-way (anticipation). Between two wide legs the stop
+ *   stays at the less wide of the two, so the camera does not bounce in and
+ *   out — including across a short hop wedged between two long flights.
+ * - Otherwise the mirror image for zoom-ins:
+ *   `max(H, min(I, O), (I + H)/2, (O + H)/2)`. The camera starts closing in
+ *   half-way before a very short hop, peaks on the hop, and is half-way home
+ *   when it lands; a run of hops stays in.
+ * - Medium on both sides reduces to `H`: every medium stop rests at home zoom.
  */
 export function boundaryZoom(timeline: Timeline, stopIndex: number): number {
-  const cruises: number[] = [];
+  const target = (leg: Timeline['legs'][number] | undefined) =>
+    leg ? legTargetZoom(leg.distanceKm) : HOME_ZOOM;
   const inbound = timeline.legs[stopIndex - 1];
   const outbound = timeline.legs[stopIndex];
-  if (inbound) cruises.push(zoomForDistance(inbound.distanceKm));
-  if (outbound) cruises.push(zoomForDistance(outbound.distanceKm));
-  if (cruises.length === 0) return restZoom(zoomForDistance(500));
-  return restZoom(cruises.reduce((a, b) => a + b, 0) / cruises.length);
+  const I = target(inbound ?? outbound);
+  const O = target(outbound ?? inbound);
+  const H = HOME_ZOOM;
+  if (Math.min(I, O) < H) {
+    return Math.min(H, Math.max(I, O), (I + H) / 2, (O + H) / 2);
+  }
+  return Math.max(H, Math.min(I, O), (I + H) / 2, (O + H) / 2);
 }
 
 /**
  * Flight zoom, both pacing modes: run from the departure stop's boundary zoom
- * to the arrival stop's, pulling back toward `flightPeakZoom` mid-flight.
+ * to the arrival stop's, reaching for the leg's own target mid-flight — wider
+ * for a leg that does not fit at home zoom, closer for a very short hop.
  *
  * `t` is normalised *flight* time (any arrival hold excluded). The base ramp
- * is smoothstep and the pull-back is weighted by sin²(πt) — an ease-out on the
- * way up and an ease-in on the way down — so zoom has zero slope at both ends
- * and joins the stops either side with no V-shaped snap. The pull-back never
- * zooms *in* past the ramp: a short hop between two long legs just rides the
- * ramp.
+ * is smootherstep and the excursion is weighted by sin⁴(πt), so zoom has zero
+ * velocity and acceleration at both ends: C² at every join, no jerk spike.
+ * The excursion only ever moves away from home and never past the ramp in
+ * the other direction, so a leg that fits at home zoom between two home
+ * stops is a flat line.
  */
 function travelZoom(timeline: Timeline, legIndex: number, t: number): number {
   const from = boundaryZoom(timeline, legIndex);
   const to = boundaryZoom(timeline, legIndex + 1);
-  const peak = flightPeakZoom(timeline.legs[legIndex].distanceKm);
-  const ramp = from + (to - from) * smoothstep(t);
+  const peak = legTargetZoom(timeline.legs[legIndex].distanceKm);
+  const ramp = from + (to - from) * smootherstep(t);
   const s = Math.sin(Math.PI * clamp(t, 0, 1));
-  return ramp - Math.max(0, ramp - peak) * s * s;
+  const reach =
+    peak < HOME_ZOOM ? -Math.max(0, ramp - peak) : peak > HOME_ZOOM ? Math.max(0, peak - ramp) : 0;
+  return ramp + reach * s * s * s * s;
 }
 
 function zoomFor(timeline: Timeline, frame: FrameState): number {
@@ -251,13 +322,28 @@ function zoomFor(timeline: Timeline, frame: FrameState): number {
 }
 
 /**
- * Progress through the intro or outro, eased with smoothstep in both pacing
- * modes. The flight that follows the intro (and precedes the outro) has zero
- * zoom velocity at the join, so a linear ramp would hand over at full speed
- * into a standstill. (Manual pacing used a linear ramp before FV-31.)
+ * Progress through the intro or outro, eased with smootherstep in both pacing
+ * modes (smoothstep before FV-32, linear in manual before FV-31). The flight
+ * that follows the intro (and precedes the outro) has zero zoom velocity and
+ * acceleration at the join, so the hand-over is jerk-free.
  */
 function introOutroT(t: number): number {
-  return smoothstep(t);
+  return smootherstep(t);
+}
+
+/** The zooms the camera path frames its lead room for. */
+const PATH_ZOOMS = (timeline: Timeline): PathZooms => ({
+  stop: (k) => boundaryZoom(timeline, k),
+  leg: (i) => legTargetZoom(timeline.legs[i].distanceKm),
+});
+
+/**
+ * Framing centre at `frame`: the decoupled camera path (`cameraPath.ts`), not
+ * the aircraft. Precomputed once per timeline.
+ */
+export function cameraCenter(timeline: Timeline, frame: FrameState): LngLat {
+  if (timeline.stops.length === 0) return frame.position;
+  return sampleCameraPath(cameraPathFor(timeline, PATH_ZOOMS(timeline)), frame.timeMs);
 }
 
 /**
@@ -341,7 +427,7 @@ function referencePose(
   overview: OverviewFrame | null,
 ): CameraPose {
   const base: CameraPose = {
-    center: frame.position,
+    center: cameraCenter(timeline, frame),
     zoom: zoomFor(timeline, frame),
     // North-up everywhere but `heading` mode; `orbit` adds its own turn below.
     bearing: options.mode === 'heading' ? headingBearing(timeline, frame) : 0,

@@ -393,9 +393,9 @@ each flight its own duration and velocity profile and makes the total the sum.
 | Flight easing | `f(t) = 0.5·t + 0.5·(1 − cos πt)/2`; `f'(t) = 0.5 + (π/4)·sin πt` | Velocity 50% → 129% → 50% of the mean (10% → 74%, 25% → 106%). Never reaches zero, so consecutive flights hand over without a standstill. Maps [0,1]→[0,1], so it cannot change a duration |
 | Dwells | Intro (first stop) and outro (last stop) keep `dwellMs`; **none between flights** — only the `arrivalHoldMs` beat (FV-31, below) | The next flight departs on arrival |
 | Total | `intro + Σ (T(dᵢ) + arrivalHoldMs) + outro`; `totalMs` option ignored | Adding or removing a flight changes no other flight's duration |
-| Boundary zoom | At stop *k*: `restZoom(mean(cruise(leg k−1), cruise(leg k)))` over whichever neighbours exist; `restZoom(c) = clamp(c + 2.6, 2.5, 12)`, `cruise = zoomForDistance`. **Both pacing modes since FV-31** | One value shared by the arriving and departing flight, so zoom is C0 across the boundary. At the first and last stop it reduces to the intro/outro rest zoom, so those joins are continuous too |
+| Boundary zoom | **Superseded by FV-32 (home zoom, below).** Was: at stop *k*: `restZoom(mean(cruise(leg k−1), cruise(leg k)))` over whichever neighbours exist; `restZoom(c) = clamp(c + 2.6, 2.5, 12)`, `cruise = zoomForDistance`. **Both pacing modes since FV-31** | One value shared by the arriving and departing flight, so zoom is C0 across the boundary. At the first and last stop it reduces to the intro/outro rest zoom, so those joins are continuous too |
 | Flight zoom | Superseded by FV-31 below (both modes; pulls toward `flightPeakZoom` rather than `cruise`) | |
-| Intro and outro progress | `smoothstep(t)` over the first / last dwell — **both modes since FV-31** (manual used linear `t` before) | The flights either side have zero zoom velocity at the join; a linear ramp would arrive at full speed and stop dead |
+| Intro and outro progress | `smootherstep(t)` since FV-32 (was `smoothstep(t)`, FV-31) over the first / last dwell — both modes (manual used linear `t` before) | The flights either side have zero zoom velocity at the join; a linear ramp would arrive at full speed and stop dead |
 | Heading-follow turn window (auto) | First **0.50** of the flight | A fifth of a 1–3 s flight is a 200–600 ms swing of the whole frame |
 | Arrival effects | Keyed on `FrameState.arrivalAgeMs` (timeline ms since the last landing; `null` before the first) — never on dwell segments | With no dwell between flights, the arrival ring plays over the opening 520 ms of the next flight. FV-11's readout keys on the same field |
 
@@ -409,17 +409,36 @@ zoom curve changes.
 | Value | Setting | Why |
 |---|---|---|
 | Peak (widest) zoom of a flight | `flightPeakZoom(d) = zoomForDistance(d) + 1.8` (reference-frame zoom) | At `zoomForDistance` a leg spans only ~30% of the frame's short side, so pulling back to it overshot on every leg. Reference, 3,630 km State College → LAX at mid-flight: zoom ≈ 4.2 (4.27 from the leg's ground scale, 4.10 from a pixel match against our render) = `zoomForDistance(3630) + 1.8`, both ends in frame. Non-increasing in `d` |
-| Flight zoom | `ramp(t) = Z₀ + (Z₁ − Z₀)·smoothstep(t)`; `zoom = ramp − max(0, ramp − flightPeakZoom(d))·sin²(πt)`; `Z₀`, `Z₁` the boundary zooms, `t` normalised *flight* time (hold excluded) | Ease-out on the way up, ease-in on the way down; every term has zero slope at `t = 0, 1`, so zoom is C1 at every boundary. Never zooms in past the ramp: a short hop between long legs just rides it |
+| Flight zoom | **Superseded by FV-32 (below).** Was: `ramp(t) = Z₀ + (Z₁ − Z₀)·smoothstep(t)`; `zoom = ramp − max(0, ramp − flightPeakZoom(d))·sin²(πt)`; `Z₀`, `Z₁` the boundary zooms, `t` normalised *flight* time (hold excluded) | Ease-out on the way up, ease-in on the way down; every term has zero slope at `t = 0, 1`, so zoom is C1 at every boundary. Never zooms in past the ramp: a short hop between long legs just rides it |
 | Resulting pull-back | A lone flight: **0.8 levels** (`restZoom − peak`; 0 under ~10 km where rest clamps). Was 2.6 on every leg. In a trip the ends are shared boundary zooms, so a long flight between short hops pulls back as far as it takes to frame the leg (e.g. Reims → Tokyo 6.7 → 2.8) and a short hop after a long leg pulls back not at all | "If it's close you don't need to zoom out so far." A ~100 km hop pulls back < 1 level in any company (tested) |
 | Dwell zoom (manual) | The boundary zoom of that stop | Before FV-31 a manual leg ended on `restZoom(cruise(inbound))` and the dwell cut to `restZoom(cruise(outbound))` — a jump at every arrival |
 | Arrival hold | **`ARRIVAL_HOLD_MS = 20`** (`src/anim/timeline.ts`), auto pacing only, after every landing. Between flights it leads the next travel segment (`Segment.holdMs`), vehicle drawn and still at the stop; after the last landing it lengthens the outro | Owner asked for "a .02 second pause". At 60 fps that is ~1 frame — a beat, not a visible stop; confirm or bump. A dwell segment would blink the vehicle out for that frame. `arrivalAgeMs` still counts from the landing, so the ring and readout start on touchdown, not after the hold. Manual pacing already dwells and ignores it |
 
-**Known gap, not changed here.** The reference rests wider than we do: its
-stop zoom measures ≈ `zoomForDistance(inbound) + 0.9` (UVA 7.2, DC 7.7, State
-College 7.1) against our `+ 2.6`, which is why it can fly its 161 km hop with
-no pull-back while we need 0.8 levels to keep both ends in frame. Our short-hop
-mid-flight is still ~1.1 levels closer than the reference's. Widening
-`restZoom` would re-frame every stop, intro and outro — a product decision.
+**Known gap — closed by FV-32.** The reference rests wider than we did (its
+stop zoom ≈ `zoomForDistance(inbound) + 0.9` against our `+ 2.6`); FV-32
+replaces `restZoom` with a home zoom.
+
+### Home zoom and camera path (FV-32)
+
+Product-owner direction: hold one medium perspective, move laterally where
+possible, zoom in only for very close stops and out only for far ones, always
+returning to the medium view; and decouple the camera from the aircraft. All
+values below are in reference-frame zoom (800 px short side, before FV-15's
+`framingFor` offset), and apply to both pacing modes and every chase mode.
+
+| Value | Setting | Why |
+|---|---|---|
+| Home zoom `Z_home` | **7.2** (`HOME_ZOOM`, `camera.ts`) | Reference State College ↔ UVA ↔ DC section: SIFT zoom track anchored on FV-31's ground-scale points runs 7.1–7.9. Low end, because the reference's steeper pitch shows more ground at the same scale, and the owner found the old 8.7–9.3 "a bit too close" |
+| Leg target `Z(d)` | `flightPeakZoom(d)` if that is `< Z_home` (zoom out); `Z_home` if the leg fits (`d ≲ 450 km`); `Z_home + min(3, log2(40 / d))` for `d < 40 km` | Continuous and non-increasing in `d`. Lateral pan for everything that fits |
+| Short-hop threshold | **`SHORT_HOP_KM = 40`**, max zoom-in **3** levels (reached at 5 km), 1 level per halving | At home zoom a 40 km leg is ~1/7 of the frame's short side; below that the ends merge. The reference flies its 5 km hop ~4.5 levels in; 3 keeps the return gentle |
+| Stop zoom | `I`, `O` = targets of the inbound/outbound leg (a missing one takes the other's; a lone stop is `Z_home`). If `min(I, O) < Z_home`: `min(Z_home, max(I, O), (I + Z_home)/2, (O + Z_home)/2)`; else `max(Z_home, min(I, O), (I + Z_home)/2, (O + Z_home)/2)` | Anticipation: the leg before a long one opens up half-way; a long leg lands half-way home and the next leg finishes the return. Between two wide legs the stop stays at the less wide one, so a short hop between long flights never zooms in then out. Mirror image for very short hops. Medium both sides → `Z_home` |
+| Flight zoom | `ramp = Z₀ + (Z₁ − Z₀)·smootherstep(u)`; `zoom = ramp + reach·sin⁴(πu)`, `reach = −max(0, ramp − Z(d))` for a wide leg, `+max(0, Z(d) − ramp)` for a short hop, 0 otherwise; `u` = normalised flight time | Velocity and acceleration zero at both ends: C² at every join, no jerk spike at stops. A leg that fits between two home stops is a flat line |
+| Camera centre | Independent path (`cameraPath.ts`), not the aircraft | Owner: the camera was "excessively coupled to the aircraft's position" |
+| Stop anchor | The stop, moved toward the next stop by `min(0.12 × frame span at the stop's zoom, 0.25 × next leg)` | Lead room ahead of the direction of travel |
+| Leg anchor | The point at `0.5 + lead / d` along the leg, `lead = min(0.12 × frame span at Z(d), 0.25 d)` | Just past the midpoint, so the aircraft — at the midpoint at mid-time — trails the centre |
+| In-flight target | Aircraft + lead (departure lead → lead along the leg, weight `sin²(πu)` → arrival lead, `smootherstep(u)`), then pulled toward the leg anchor by `0.5 · sin⁴(πu)` (`FRAME_HOLD`) | Lets go of the aircraft only as fast as the zoom widens; the aircraft drifts across a frame holding the leg |
+| Damping | Target sampled every **5 ms**; each axis of the unit vector filtered by a critically damped (two-stage) lag of **τ = 80 ms** forward, then backward; Catmull-Rom between samples | Zero-phase: anticipation before departure and follow-through after arrival of the same size (σ ≈ 160 ms), no overshoot, C² and smoother. Computed once per timeline and cached — no frame-to-frame state, so scrub-to-*t* equals play-to-*t* |
+| Frame span | `800 × 2π·6371 km·cos(lat) / (512 · 2^z)` | Converts the frame fractions above to km |
 
 ### Output framing (FV-15)
 
