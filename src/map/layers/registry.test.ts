@@ -33,6 +33,15 @@ import type { Map as MLMap } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
 
 import { RouteLayers, THEMES, VehicleLayer, type SceneState } from './index';
+import {
+  AHEAD_WIDTH_RATIO,
+  ROUTE_CASING,
+  ROUTE_CASING_PAD,
+  ROUTE_WIDTH,
+  legColor,
+  publishRouteWidth,
+  resetRouteWidth,
+} from '../palette';
 import { LayerManager, type MapLayer } from '../layerManager';
 import type { RouteTheme } from './theme';
 import { buildTimeline, sampleFrame, type Timeline } from '../../anim/timeline';
@@ -327,21 +336,115 @@ test('route colour is a feature property, read by a get expression', () => {
     ['get', 'color'],
     THEMES.satellite.line,
   ]);
-  assert.deepEqual(line.paint['line-width'], ['to-number', ['get', 'width'], 2.6]);
+  // The width is per feature too, inside a zoom interpolation — the zoom
+  // expression has to be the outer one, with the data expression in its stops.
+  assert.deepEqual(line.paint['line-width'], [
+    'interpolate',
+    ['linear'],
+    ['zoom'],
+    0,
+    ['*', ['to-number', ['get', 'width'], ROUTE_WIDTH.default], 0.7],
+    3,
+    ['to-number', ['get', 'width'], ROUTE_WIDTH.default],
+    9,
+    ['*', ['to-number', ['get', 'width'], ROUTE_WIDTH.default], 1.45],
+  ]);
 
   const tl = timeline();
   layers.apply(sceneAt(tl, midSegment(tl, 'travel', 1)));
 
   const features = map.collection('fv-route-done').features;
   features.forEach((f, i) => {
-    assert.equal(f.properties?.color, THEMES.satellite.line);
-    assert.equal(f.properties?.glow, THEMES.satellite.glow);
+    assert.equal(f.properties?.color, legColor(i), 'each leg carries its own hue');
+    assert.equal(f.properties?.casing, ROUTE_CASING);
+    assert.equal(f.properties?.width, ROUTE_WIDTH.default);
     assert.equal(
       f.properties?.legIndex,
       i,
       'each drawn leg must know which leg it is, or FV-07 cannot colour it',
     );
   });
+});
+
+test('changing the width setting redraws the route at the new weight', () => {
+  const map = new FakeMap();
+  const layers = new RouteLayers(map.asMap(), THEMES.satellite);
+  layers.install();
+
+  const tl = timeline();
+  layers.apply(sceneAt(tl, midSegment(tl, 'travel', 1)));
+  const widths = () =>
+    map.collection('fv-route-done').features.map((f) => f.properties?.width);
+  const casings = () =>
+    map.collection('fv-route-done').features.map((f) => f.properties?.casingWidth);
+  assert.ok(widths().length > 1);
+  assert.deepEqual(new Set(widths()), new Set([ROUTE_WIDTH.default]));
+
+  try {
+    // No new frame: the slider moves while playback is paused, which is the
+    // case that has to work for the control to feel connected to anything.
+    publishRouteWidth(14);
+
+    assert.deepEqual(new Set(widths()), new Set([14]));
+    assert.deepEqual(new Set(casings()), new Set([14 + ROUTE_CASING_PAD]));
+    assert.deepEqual(
+      new Set(
+        map.collection('fv-route-ahead').features.map((f) => f.properties?.width),
+      ),
+      new Set([14 * AHEAD_WIDTH_RATIO]),
+      'the dashed preview stays proportional rather than overtaking the route',
+    );
+    // The hues are untouched by a resize.
+    map.collection('fv-route-done').features.forEach((f, i) => {
+      assert.equal(f.properties?.color, legColor(i));
+    });
+
+    // And a frame drawn after the change keeps the new weight.
+    layers.apply(sceneAt(tl, midSegment(tl, 'travel', 2)));
+    assert.deepEqual(new Set(widths()), new Set([14]));
+  } finally {
+    resetRouteWidth();
+    layers.destroy();
+  }
+});
+
+test('a destroyed route layer stops listening for width changes', () => {
+  const map = new FakeMap();
+  const layers = new RouteLayers(map.asMap(), THEMES.satellite);
+  layers.install();
+  layers.apply(sceneAt(timeline(), midSegment(timeline(), 'travel', 1)));
+  layers.destroy();
+
+  try {
+    // destroy() removed the sources; a width change must not try to write them.
+    assert.doesNotThrow(() => publishRouteWidth(11));
+    assert.equal(map.sources.size, 0);
+  } finally {
+    resetRouteWidth();
+  }
+});
+
+test('route weight is a fraction of canvas height, not pixels', () => {
+  const widthsAt = (clientHeight: number) => {
+    const map = new FakeMap() as FakeMap & {
+      getCanvas(): { clientHeight: number };
+      on(): void;
+      off(): void;
+    };
+    map.getCanvas = () => ({ clientHeight });
+    map.on = () => {};
+    map.off = () => {};
+    const layers = new RouteLayers(map.asMap(), THEMES.satellite);
+    layers.install();
+    const tl = timeline();
+    layers.apply(sceneAt(tl, midSegment(tl, 'travel', 1)));
+    const f = map.collection('fv-route-done').features[0].properties;
+    layers.destroy();
+    return [f?.width, f?.casingWidth];
+  };
+  assert.deepEqual(widthsAt(1080), [8, 8 + ROUTE_CASING_PAD]);
+  assert.deepEqual(widthsAt(720), [5.33, 5.33 + ROUTE_CASING_PAD * (720 / 1080)]);
+  assert.deepEqual(widthsAt(2160), [16, 16 + ROUTE_CASING_PAD * 2]);
 });
 
 test('look-ahead features know their true leg index', () => {
@@ -395,20 +498,27 @@ test('changing theme re-emits feature colours without a reinstall', () => {
   const tl = timeline();
   layers.apply(sceneAt(tl, midSegment(tl, 'travel', 1)));
   assert.equal(
-    map.collection('fv-route-done').features[0].properties?.color,
-    THEMES.satellite.line,
+    map.collection('fv-route-ahead').features[0].properties?.color,
+    THEMES.satellite.ahead,
   );
 
   layers.setTheme(THEMES.light);
 
+  // The themed colours follow the theme...
   assert.equal(
-    map.collection('fv-route-done').features[0].properties?.color,
-    THEMES.light.line,
+    map.collection('fv-route-ahead').features[0].properties?.color,
+    THEMES.light.ahead,
+    'setTheme has to clear the route cache or the replay is deduped away',
   );
   assert.equal(
     map.collection('fv-stops').features[0].properties?.labelColor,
     THEMES.light.label,
   );
+  // ...and the per-leg hues, which are not themed, survive the replay rather
+  // than being dropped by it. Switching basemap must not repaint the trip.
+  map.collection('fv-route-done').features.forEach((f, i) => {
+    assert.equal(f.properties?.color, legColor(i));
+  });
 });
 
 /* -------------------------------------------------------------- the font */

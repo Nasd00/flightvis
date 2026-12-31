@@ -47,17 +47,20 @@ test('the saved document is a projection, not the whole editor state', () => {
     stops: [],
     basemapId: 'satellite',
     cameraMode: 'orbit',
+    routeWidth: 12,
     ...usePlaybackStore.getState(),
   });
   assert.deepEqual(Object.keys(snapshot).sort(), [
     'basemapId',
     'cameraMode',
     'durationSec',
+    'routeWidth',
     'stops',
   ]);
   assert.equal(snapshot.basemapId, 'satellite');
   assert.equal(snapshot.cameraMode, 'orbit');
   assert.equal(snapshot.durationSec, 42);
+  assert.equal(snapshot.routeWidth, 12, 'the weight setting persists');
 
   // And a round trip through the parser gives the same document back.
   assert.deepEqual(parseSavedTrip(JSON.stringify(snapshot)), snapshot);

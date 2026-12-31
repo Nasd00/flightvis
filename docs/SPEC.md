@@ -127,27 +127,99 @@ file is checked for when asking whether the HUD reached it at all.
 
 ---
 
-## 3 · Route palette
+## 3 · Route palette and weight
 
-Seven hues, cycled per leg, sampled from the reference:
+**Locked by FV-07.** Validated, not sampled by eye — every other issue reads
+its route colours and weights from this section and may treat them as fixed.
 
-| | Hex |
+### The seven hues, in cycle order
+
+Leg *n* takes slot `n mod 7`, counting legs from zero, and keeps it as the trip
+accumulates, so a finished frame is a multicoloured web.
+
+| | Hex | Hue | OKLCH L | Change from the reference |
+|---|---|---|---|---|
+| 1 | `#4A9EFF` | blue | 0.693 | unchanged |
+| 2 | `#F2617A` | pink | 0.683 | unchanged |
+| 3 | `#0CB2B9` | cyan | 0.695 | L 0.784 → 0.695 |
+| 4 | `#E28114` | orange | 0.695 | L 0.785 → 0.695 |
+| 5 | `#18B97A` | green | 0.695 | L 0.762 → 0.695 |
+| 6 | `#AF7EFC` | purple | 0.696 | L 0.719 → 0.696 |
+| 7 | `#BF9900` | yellow | 0.698 | L 0.891 → 0.698 |
+
+**The order is load-bearing — do not sort these into rainbow order.** The hue
+*angles* are the reference's, untouched; two of the seven are the reference's
+exact hexes. Only two things changed, and both were forced by measurement:
+
+- **Lightness, pulled into the validator's band.** The `dataviz` checks hold a
+  categorical mark to OKLCH L 0.48–0.70 in dark mode and 0.43–0.78 in light;
+  the app draws on both kinds of ground, so the band is the intersection. Five
+  of the sampled hues sat above it — the reference's yellow at L 0.891 was the
+  worst — and each was lowered to the top of the band at the same hue angle,
+  with chroma raised to the sRGB gamut limit to keep it saturated.
+- **The cycle order, re-derived for colour-vision separation.** In the
+  reference's own order the green and the pink are consecutive and collapse to
+  OKLab ΔE **1.0** under simulated deuteranopia: two legs in a row that a
+  red-green dichromat sees as one colour. Enumerating all 720 cyclic orders of
+  these seven and taking the one with the strongest weakest-pair gives the order
+  above, at ΔE **10.0** — a 10× improvement without moving a hue.
+
+### What the validation says
+
+`dataviz`'s `validate_palette.js`, run over the cycle's adjacent pairs — slot 7
+back to slot 1 included, which a flat list check misses — in both modes and
+against every ground the app draws on:
+
+| Ground | Result |
 |---|---|
-| 1 | `#4A9EFF` |
-| 2 | `#FF9F45` |
-| 3 | `#3ECF8E` |
-| 4 | `#F2617A` |
-| 5 | `#B38CF5` |
-| 6 | `#FFD84A` |
-| 7 | `#43CFD6` |
+| Casing (`#0D0D0D`), dark | **all checks pass** — contrast 6.3–7.6:1 |
+| Dark-gray canvas (`#333333`) | **all checks pass** |
+| Satellite, ocean (`#12304F`) | **all checks pass** |
+| Satellite, bright land (`#6B6450`) | pass, contrast WARN (1.9–2.3:1) |
+| Light-gray canvas (`#D9D9D9`) | pass, contrast WARN (1.8–2.2:1) |
+| Topo relief (`#C8C0B0`) | pass, contrast WARN (1.4–1.7:1) |
 
-**Treat this as a draft.** FV-07's owner must load the `dataviz` skill and
-validate the final set for adjacent-hue separation and legibility against
-satellite, dark-gray and light-gray grounds before locking it in. Once locked,
-it is fixed for every other issue.
+- Weakest cycle-adjacent pair: green ↔ orange, ΔE **10.0** (deuteranopia,
+  Machado 2009 at severity 1.0) against a target of 8.
+- Weakest under normal vision: ΔE **23.8** against a floor of 15.
+- Chroma: every slot ≥ 0.10, so none of them reads as gray.
 
-Colour is carried in GeoJSON feature properties and read with `['get','color']`
-expressions (see A4 in `CLAUDE.md`), never as a per-layer paint value.
+**The contrast WARNs are answered by the casing, which is therefore not
+optional.** No hue inside the lightness band reaches 3:1 against a light-gray
+canvas, and a hue dark enough to manage it unaided is too dark to read on the
+dark-gray canvas or over ocean — the two requirements have no overlap. The
+documented answer to that WARN is a relief channel, so the route carries one.
+
+Known limit, recorded so nobody re-derives it as a gap: on the **all-pairs**
+pairlist — any two legs that happen to cross, rather than only consecutive ones
+— seven hues cannot pass. The orange and the yellow sit at ΔE 0.1 under
+deuteranopia, and a search over the whole in-band gamut could not find seven
+mutually separable hues; the skill's own cap for an all-pairs form is three
+series. Seven cycling hues is a product requirement, so the mitigation is the
+cycle order (orange and yellow are never consecutive), the casing between
+crossing lines, and the fact that a leg is a continuous path between two named
+stops rather than an anonymous dot.
+
+### Weight
+
+| Value | Setting | Why |
+|---|---|---|
+| Default | **8 px** | Measured off the reference at 1920 wide |
+| Range | 2–16 px, step 0.5 | Below 2 the line stops reading as a path at globe zoom; above 16 it swallows the stop markers |
+| Zoom scaling | ×0.7 at z0, ×1.0 at z3, ×1.45 at z9, linear | A constant pixel width mats the globe at z0 and reads as a hairline at city zoom |
+| Casing colour | `rgba(8, 12, 20, 0.82)` | The relief channel above; not themed, because the light grounds are where it works hardest |
+| Casing width | line width + 3.5 px, blur 1.5 px | An even edge either side of the stroke |
+| Look-ahead width | 0.4 × line width | Keeps the dashed preview from being promoted by a heavier route |
+
+The weight is a `style`-slice setting (`routeWidth`, bounds exported as
+`ROUTE_WIDTH`); FV-14 builds the control. The zoom multiplier is applied in the
+layer, so the stored number stays "pixels at the framing this was measured at".
+
+Colour and width are carried in GeoJSON feature properties and read with
+`['get','color']` / `['get','width']` expressions (see A4 in `CLAUDE.md`), never
+as a per-layer paint value. FV-03's themed glow is gone: under per-leg colour it
+painted one theme's hue beneath seven different lines, and the casing does the
+job it was there for.
 
 ---
 

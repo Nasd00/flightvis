@@ -18,6 +18,8 @@ export interface SavedTrip {
   basemapId: string;
   durationSec: number;
   cameraMode: CameraMode;
+  /** Optional: documents written before FV-07 have none. */
+  routeWidth?: number;
 }
 
 /**
@@ -29,8 +31,8 @@ export interface SavedTrip {
  * without a browser.
  */
 export function toSavedTrip(state: SavedTrip): SavedTrip {
-  const { stops, basemapId, durationSec, cameraMode } = state;
-  return { stops, basemapId, durationSec, cameraMode };
+  const { stops, basemapId, durationSec, cameraMode, routeWidth } = state;
+  return { stops, basemapId, durationSec, cameraMode, routeWidth };
 }
 
 /**
@@ -56,6 +58,9 @@ export function parseSavedTrip(raw: string | null): Partial<SavedTrip> {
     out.durationSec = saved.durationSec;
   }
   if (typeof saved.cameraMode === 'string') out.cameraMode = saved.cameraMode;
+  if (typeof saved.routeWidth === 'number' && Number.isFinite(saved.routeWidth)) {
+    out.routeWidth = saved.routeWidth;
+  }
   return out;
 }
 
