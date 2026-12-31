@@ -128,6 +128,22 @@ A 520 ms ring at 24 fps preview is 12.5 frames and at 60 fps export is 31.2
 frames; both must sample the same easing function at the same normalised
 progress.
 
+### Arrival ring geometry (FV-08)
+
+Values the table above left open. Changing any of them is a spec change.
+
+| Value | Setting | Why |
+|---|---|---|
+| Ring at scale 1 | Radius **9.5 px**, matching the arrived-at dot's outer edge (`DOT_RADIUS_ACTIVE` 7 + 2.5 px stroke) | The ring has to leave the marker, not appear beside it, so its start is the marker's edge rather than an independent size |
+| Ring stroke | **1.5 px**, no fill | "A thin white ring" in the reference: the outline carries it. A filled disc reads as a splash |
+| Colour | The theme's `dot` colour (white on all three themes today), carried as a feature property | Styling-as-data per `CLAUDE.md` A4, so a future per-theme ring colour is a palette change, not a paint rewrite |
+| Curve applies to | **Both** scale and opacity | One `cubic-bezier(.16,1,.3,1)` transition on both properties, which is what the reference's CSS-shaped motion does. The curve is front-loaded, so the ring is faint for the back half — that is the intended blip, not a bug |
+| Fires for | Every stop **except the first** | Nothing has arrived at stop 0; the animation opens resting on it |
+
+The ring is in px because the stop marker it is measured against is. Invariant 4
+(sizes as a fraction of output height) is satisfied for both together or for
+neither — FV-12 converts the marker, and the ring follows it.
+
 ### Distance readout behaviour (FV-11)
 
 Corrected from an earlier draft — this is what the product owner asked for and

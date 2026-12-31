@@ -127,6 +127,13 @@ export class Player {
         bearing: frame.heading,
         transport: frame.transport,
       },
+      // The arrival ring derives its whole phase from where the timeline sits
+      // inside the dwell, so it is handed the segment rather than a trigger.
+      ring: {
+        stops: timeline.stops,
+        segment: frame.segment,
+        segmentT: frame.segmentT,
+      },
     });
 
     const pose = computeCamera(timeline, frame, this.camera, this.overview);

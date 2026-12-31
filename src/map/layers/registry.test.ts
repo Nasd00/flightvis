@@ -142,6 +142,7 @@ function sceneAt(tl: Timeline, timeMs: number): SceneState {
       activeIndex: frame.activeStopIndex,
     },
     vehicle: { coord: null, bearing: frame.heading, transport: frame.transport },
+    ring: { stops: tl.stops, segment: frame.segment, segmentT: frame.segmentT },
   };
 }
 
@@ -205,6 +206,7 @@ test('every layer is rebuilt in draw order after a reload', () => {
     'fv-route-glow',
     'fv-route-line',
     'fv-country-label',
+    'fv-arrival-ring',
     'fv-stop-dot',
     'fv-stop-label',
   ]);
@@ -307,7 +309,12 @@ test('scrubbing to a position renders the same scene as playing to it', () => {
   b.install();
   b.apply(sceneAt(tl, target));
 
-  for (const src of ['fv-route-done', 'fv-route-ahead', 'fv-stops']) {
+  for (const src of [
+    'fv-route-done',
+    'fv-route-ahead',
+    'fv-stops',
+    'fv-arrival-rings',
+  ]) {
     assert.deepEqual(played.collection(src), scrubbed.collection(src), src);
   }
 });
@@ -434,7 +441,7 @@ test('text-font is a single font, never a stack', () => {
 
 test('no layer module imports another layer module', () => {
   const dir = dirname(fileURLToPath(import.meta.url));
-  const siblings = ['route', 'stops', 'vehicle', 'country'];
+  const siblings = ['route', 'stops', 'vehicle', 'country', 'arrivalRing'];
 
   for (const name of siblings) {
     const source = readFileSync(join(dir, `${name}.ts`), 'utf8');
@@ -458,6 +465,7 @@ test('every layer module owns at least one source and exports one layer class', 
     (f) => f.endsWith('.ts') && !f.endsWith('.test.ts'),
   );
   assert.deepEqual(files.sort(), [
+    'arrivalRing.ts',
     'country.ts',
     'geojson.ts',
     'index.ts',
