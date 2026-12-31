@@ -31,3 +31,6 @@ uianitvibe.md
 # Reference footage (57MB, exceeds GitHub advisory limit)
 multidevsample.mp4
 __pycache__/
+
+# Agent worktrees live inside the repo; they are checkouts, not sources.
+.claude/worktrees/
