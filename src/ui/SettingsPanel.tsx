@@ -1,0 +1,132 @@
+/**
+ * The settings block at the foot of the editor panel: basemap, camera, length,
+ * and the export action.
+ *
+ * Every value here comes from a slice selector, so an edit to the itinerary
+ * does not re-render the map stage and a playing animation does not re-render
+ * any of this.
+ */
+
+import { CAMERA_MODES, type CameraMode } from '../anim/camera';
+import { isExportSupported } from '../anim/export';
+import { BASEMAPS, hasMapTiler } from '../map/basemaps';
+import { totalDistanceKm } from '../trip';
+import { useCanAnimate, useLegs } from '../store/derived';
+import { cancelExport, runExport, selectExporting, useExportStore } from '../store/export';
+import { MAX_DURATION_SEC, MIN_DURATION_SEC, usePlaybackStore } from '../store/playback';
+import { useStyleStore } from '../store/style';
+import { useTripStore } from '../store/trip';
+import { countRender } from './renderLog';
+
+export function SettingsPanel() {
+  countRender('SettingsPanel');
+
+  const basemapId = useStyleStore((s) => s.basemapId);
+  const setBasemap = useStyleStore((s) => s.setBasemap);
+  const cameraMode = useStyleStore((s) => s.cameraMode);
+  const setCameraMode = useStyleStore((s) => s.setCameraMode);
+
+  const durationSec = usePlaybackStore((s) => s.durationSec);
+  const setDurationSec = usePlaybackStore((s) => s.setDurationSec);
+
+  const stopCount = useTripStore((s) => s.stops.length);
+  const sortByDate = useTripStore((s) => s.sortByDate);
+  const legs = useLegs();
+
+  const pct = useExportStore((s) => s.pct);
+  const notice = useExportStore((s) => s.notice);
+  const exporting = useExportStore(selectExporting);
+  const canAnimate = useCanAnimate();
+
+  return (
+    <div className="fv-settings">
+      <div className="fv-row">
+        <label className="fv-field">
+          <span>Map style</span>
+          <select value={basemapId} onChange={(e) => setBasemap(e.target.value)}>
+            {BASEMAPS.filter((b) => hasMapTiler || b.raster).map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="fv-field">
+          <span>Camera</span>
+          <select
+            value={cameraMode}
+            onChange={(e) => setCameraMode(e.target.value as CameraMode)}
+            title={CAMERA_MODES.find((m) => m.id === cameraMode)?.hint}
+          >
+            {CAMERA_MODES.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <label className="fv-field">
+        <span>
+          Length <b>{durationSec}s</b>
+        </span>
+        <input
+          type="range"
+          min={MIN_DURATION_SEC}
+          max={MAX_DURATION_SEC}
+          step={1}
+          value={durationSec}
+          onChange={(e) => setDurationSec(Number(e.target.value))}
+        />
+      </label>
+
+      <div className="fv-actions">
+        <button
+          type="button"
+          className="fv-ghost"
+          disabled={stopCount < 2}
+          onClick={sortByDate}
+          title="Reorder dated stops by date"
+        >
+          Sort by date
+        </button>
+
+        {exporting ? (
+          <button type="button" className="fv-ghost" onClick={cancelExport}>
+            Cancel ({pct}%)
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="fv-primary"
+            disabled={!canAnimate || !isExportSupported()}
+            onClick={runExport}
+            title={
+              isExportSupported()
+                ? 'Render the animation to a video file'
+                : 'This browser cannot record video'
+            }
+          >
+            Export video
+          </button>
+        )}
+      </div>
+
+      {stopCount >= 2 && (
+        <p className="fv-summary">
+          {stopCount} stops · {legs.length} legs ·{' '}
+          {Math.round(totalDistanceKm(legs)).toLocaleString()} km
+        </p>
+      )}
+      {notice && <p className="fv-notice">{notice}</p>}
+      {!hasMapTiler && (
+        <p className="fv-hint">
+          Using keyless basemaps. Add <code>VITE_MAPTILER_KEY</code> to{' '}
+          <code>.env</code> for the full MapTiler style set.
+        </p>
+      )}
+    </div>
+  );
+}
