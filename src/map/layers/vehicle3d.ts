@@ -63,6 +63,8 @@ import {
   apexMeters,
   headProgress,
   isSurfaceLeg,
+  lateralYaw,
+  legOffsets,
   legSamples,
   mercator,
   setProjectionUniforms,
@@ -349,16 +351,33 @@ export interface LegArc {
   /** Unit vectors of the endpoints, for the great-circle heading. */
   a: Vec3;
   b: Vec3;
+  /** FV-42: the leg's lateral offset (`legOffsets`), 0 for a lone flight. */
+  offset: number;
 }
 
-export function legArc(from: LngLat, to: LngLat): LegArc {
-  const { km, samples } = legSamples(from, to);
+/** `offset` is the leg's FV-42 lateral offset, so the vehicle rides the same offset samples the ribbon is built from. */
+export function legArc(from: LngLat, to: LngLat, offset = 0): LegArc {
+  const { km, samples } = legSamples(from, to, offset);
   return {
     km,
     ecef: samples.map(([lng, lat, h]) => toEcef(lng, lat, h)),
     a: norm(toEcef(from[0], from[1], 0)),
     b: norm(toEcef(to[0], to[1], 0)),
+    offset,
   };
+}
+
+/**
+ * Heading along `arc` at `s` where the local vertical is `radial`: the great
+ * circle's tangent, yawed by an offset arc's `lateralYaw` (FV-42) so the nose
+ * follows the arc it rides. A lone flight takes the great-circle tangent unchanged.
+ */
+export function arcHeadingAt(arc: LegArc, radial: Vec3, s: number): Vec3 {
+  const h = arcHeading(arc, radial);
+  const yaw = lateralYaw(arc.km, arc.offset, s);
+  if (yaw === 0) return h;
+  // Positive yaw turns right: clockwise seen from above, i.e. negative about `radial`.
+  return norm(add(scale(h, Math.cos(yaw)), scale(cross(radial, h), -Math.sin(yaw))));
 }
 
 /** The arc's drawn point at fraction `s`: on the chord between the two samples either side, as the ribbon is. */
@@ -433,7 +452,7 @@ export function poseAt(arc: LegArc, s: number, turn?: { from: LegArc | Vec3; w: 
   const anchor = arcPointAt(arc, s);
   const radial = norm(anchor);
   // Great-circle heading: the tangent of the circle through A and B, here.
-  let horizontal = arcHeading(arc, radial);
+  let horizontal = arcHeadingAt(arc, radial, s);
   if (turn && turn.w < 1) {
     horizontal = blendHeading(arrivalHeadingOf(turn.from), horizontal, radial, turn.w);
   }
@@ -442,7 +461,7 @@ export function poseAt(arc: LegArc, s: number, turn?: { from: LegArc | Vec3; w: 
 
 /** The touchdown heading of an inbound leg: an arc's great-circle tangent at its end, or a road heading as given. */
 function arrivalHeadingOf(from: LegArc | Vec3): Vec3 {
-  return Array.isArray(from) ? from : arcHeading(from, from.b);
+  return Array.isArray(from) ? from : arcHeadingAt(from, from.b, 1);
 }
 
 /** Horizontal unit vector of compass bearing `deg` at `lng, lat`. */
@@ -921,6 +940,11 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
   private payload: Vehicle3DPayload = NO_VEHICLE_3D;
   private draws: VehicleDraw[] = [];
   private arcs = new Map<string, LegArc>();
+  private offsetCache: {
+    stops: Vehicle3DPayload['stops'];
+    paths: Vehicle3DPayload['paths'];
+    offsets: number[];
+  } | null = null;
   /** FV-45: the plane and the car are meshes; the other ground modes stay sprite cards. */
   private readonly meshes: Partial<Record<TransportMode, Mesh>> = { plane: buildPlaneMesh(), car: buildCarMesh() };
   private readonly maxMesh = Math.max(...Object.values(this.meshes).map((m) => m.count));
@@ -1045,14 +1069,27 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     const a = this.payload.stops[leg]?.coord;
     const b = this.payload.stops[leg + 1]?.coord;
     if (!a || !b) return null;
-    const key = `${a[0]},${a[1]};${b[0]},${b[1]}`;
+    const offset = this.offsetsFor()[leg] ?? 0;
+    const key = `${a[0]},${a[1]};${b[0]},${b[1]};${offset}`;
     let arc = this.arcs.get(key);
     if (!arc) {
       if (this.arcs.size > 512) this.arcs.clear();
-      arc = legArc(a, b);
+      arc = legArc(a, b, offset);
       this.arcs.set(key, arc);
     }
     return arc;
+  }
+
+  /** FV-42 lateral offsets of every leg, the arc layer's `legOffsets`, cached per stops/paths identity. */
+  private offsetsFor(): number[] {
+    const { stops, paths } = this.payload;
+    const c = this.offsetCache;
+    if (c && c.stops === stops && c.paths === paths) return c.offsets;
+    const legs: Array<[LngLat, LngLat]> = [];
+    for (let i = 0; i + 1 < stops.length; i++) legs.push([stops[i].coord, stops[i + 1].coord]);
+    const offsets = legOffsets(legs, paths);
+    this.offsetCache = { stops, paths, offsets };
+    return offsets;
   }
 
   /** The road of leg `leg`, when it is driven on the ground (FV-44). */
