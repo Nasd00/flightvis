@@ -1,5 +1,5 @@
 /**
- * Visited places: the dot and its name label.
+ * Visited places: the dot and its name pill (FV-12).
  *
  * One source, two layers, and a payload that changes only on arrival — three
  * numbers and a stop array the store hands over by reference. That makes it the
@@ -28,7 +28,8 @@ import {
   numberFrom,
   pointFeature,
 } from './geojson';
-import { LABEL_FONT, type RouteTheme } from './theme';
+import type { RouteTheme } from './theme';
+import { SpriteSet, normaliseCountry } from '../sprites';
 
 export const SRC_STOPS = 'fv-stops';
 export const LAYER_DOT = 'fv-stop-dot';
@@ -37,8 +38,6 @@ export const LAYER_LABEL = 'fv-stop-label';
 const DOT_RADIUS = 4.5;
 const DOT_RADIUS_ACTIVE = 7;
 const DOT_STROKE = 2.5;
-const LABEL_SIZE = 13;
-const LABEL_HALO = 1.8;
 
 export interface StopPayload {
   stops: Stop[];
@@ -53,10 +52,23 @@ export class StopLayer implements MapLayer<StopPayload> {
 
   private map: MLMap;
   private theme: RouteTheme;
+  private sprites: SpriteSet;
+  private last: StopPayload | undefined;
+  private onResize = () => {
+    // Pill size is a fraction of map height, so a resize or a dpr change
+    // invalidates every sprite. Ids encode both, so a re-sync swaps them.
+    if (this.last) this.update(this.last);
+  };
 
   constructor(map: MLMap, theme: RouteTheme) {
     this.map = map;
     this.theme = theme;
+    this.sprites = new SpriteSet({
+      hasImage: (id) => this.map.hasImage(id),
+      addImage: (id, img, opts) => this.map.addImage(id, img, opts),
+      removeImage: (id) => this.map.removeImage(id),
+    });
+    map.on('resize', this.onResize);
   }
 
   install(): void {
@@ -90,21 +102,12 @@ export class StopLayer implements MapLayer<StopPayload> {
         type: 'symbol',
         source: SRC_STOPS,
         layout: {
-          'text-field': ['get', 'label'],
-          // One font, never a stack. MapLibre joins a stack into a single
-          // comma-separated glyph URL and openmaptiles answers that combined
-          // name with a stub that fails to parse. See docs/SPEC.md §6.
-          'text-font': LABEL_FONT,
-          'text-size': numberFrom('textSize', LABEL_SIZE),
-          'text-offset': [0, -1.3],
-          'text-anchor': 'bottom',
-          'text-allow-overlap': false,
-          'text-ignore-placement': false,
-        },
-        paint: {
-          'text-color': colorFrom('labelColor', t.label),
-          'text-halo-color': colorFrom('labelHalo', t.labelHalo),
-          'text-halo-width': numberFrom('labelHaloWidth', LABEL_HALO),
+          'icon-image': ['get', 'pill'],
+          'icon-anchor': 'bottom',
+          'icon-allow-overlap': false,
+          'icon-ignore-placement': false,
+          // Lower keys are placed first, so the newest stop wins a collision.
+          'symbol-sort-key': ['*', -1, ['get', 'stopIndex']],
         },
       });
     }
@@ -125,22 +128,33 @@ export class StopLayer implements MapLayer<StopPayload> {
   update(payload: StopPayload): void {
     const t = this.theme;
     const { stops, visibleCount, activeIndex } = payload;
+    this.last = payload;
 
-    const features: Array<Feature<Point>> = stops
-      .slice(0, Math.max(0, visibleCount))
+    const shown = stops.slice(0, Math.max(0, visibleCount));
+    const canvas = this.map.getCanvas();
+    const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
+    const ids = this.sprites.sync(
+      shown.map((s) => ({
+        name: s.name,
+        countryCode: s.countryCode,
+        mapHeight: canvas.clientHeight,
+        mapWidth: canvas.clientWidth,
+        dpr,
+      })),
+    );
+
+    const features: Array<Feature<Point>> = shown
       .map((stop, i) =>
         pointFeature(stop.coord, {
           stopIndex: i,
           label: stop.name,
+          country: normaliseCountry(stop.countryCode) ?? null,
+          pill: ids[i],
           active: i === activeIndex,
           radius: i === activeIndex ? DOT_RADIUS_ACTIVE : DOT_RADIUS,
           strokeWidth: DOT_STROKE,
           color: t.dot,
           halo: t.dotHalo,
-          labelColor: t.label,
-          labelHalo: t.labelHalo,
-          labelHaloWidth: LABEL_HALO,
-          textSize: LABEL_SIZE,
         }),
       );
 
@@ -154,9 +168,11 @@ export class StopLayer implements MapLayer<StopPayload> {
 
   destroy(): void {
     const map = this.map;
+    map.off('resize', this.onResize);
     for (const id of [LAYER_LABEL, LAYER_DOT]) {
       if (map.getLayer(id)) map.removeLayer(id);
     }
     if (map.getSource(SRC_STOPS)) map.removeSource(SRC_STOPS);
+    this.sprites.clear();
   }
 }
