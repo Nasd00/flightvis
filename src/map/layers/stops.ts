@@ -255,6 +255,24 @@ export function pullbackProgress(poses: PullbackPoses | null, now: CameraPose): 
   return 0;
 }
 
+/**
+ * Per shown stop: true when a later shown stop is the same place (a revisit).
+ * Only the newest visit of a place gets a pill. Both visits were labelled
+ * before, and the placer, seeing two pills on one dot, pushed them to
+ * different sides: the same name twice, side by side, on every leg that kept
+ * the place in frame.
+ */
+export function revisitedLater(stops: ReadonlyArray<Pick<Stop, 'coord'>>, count: number): boolean[] {
+  const n = Math.min(stops.length, Math.max(0, count));
+  const out: boolean[] = [];
+  for (let i = 0; i < n; i++) {
+    let later = false;
+    for (let j = i + 1; j < n && !later; j++) later = distanceKm(stops[i].coord, stops[j].coord) < SAME_PLACE_KM;
+    out.push(later);
+  }
+  return out;
+}
+
 /** Scale and opacity multipliers for a pill at pull-back progress `p`; `endpoint`: first or last stop. */
 export function outroLabelStyle(p: number, endpoint: boolean): { scale: number; opacity: number } {
   const t = Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : 0;
@@ -491,11 +509,14 @@ export class StopLayer implements MapLayer<StopPayload> {
     const scale = labelScale(payload.arrivalAgeMs);
     const layout = this.layout(payload);
     const outroP = this.outroProgressNow(payload);
+    const revisited = revisitedLater(shown, shown.length);
 
     const features: Array<Feature<Point>> = shown.map((stop, i) => {
       const newest = i === shown.length - 1;
       const at = layout[i];
-      const o = outroLabelStyle(outroP, this.isEndpoint(i));
+      const style = outroLabelStyle(outroP, this.isEndpoint(i));
+      // An earlier visit of a place shown again later: no pill (`revisitedLater`).
+      const o = revisited[i] ? { ...style, opacity: 0 } : style;
       return pointFeature(stop.coord, {
         stopIndex: i,
         label: stop.name,
@@ -658,7 +679,9 @@ export class StopLayer implements MapLayer<StopPayload> {
     const grow = labelScale(scene.arrivalAgeMs);
     const outroP = clock && outroReached(stops, count) ? pullbackProgress(this.pullbackPoses(clock), pose) : 0;
     const labels: LabelInput[] = [];
+    const revisited = revisitedLater(stops, count);
     for (let i = 0; i < count; i++) {
+      if (revisited[i]) continue;
       const rank = count - 1 - i;
       const shrink = outroLabelStyle(outroP, this.isEndpoint(i)).scale;
       labels.push({ ...this.pillGeometry(i, pose, vp, (rank === 0 ? grow : 1) * shrink), id: i, rank, primary: rank <= 1 });
