@@ -7,8 +7,9 @@
  * label collision and occlusion behind the globe's horizon (see A1 in
  * `CLAUDE.md`); drawing them here would float them over the back of the globe.
  *
- * FV-10 and FV-11 fill this in. FV-04 only builds the seam and proves it
- * reaches the exported file.
+ * FV-04 built the seam; FV-10 made it a draw list that discovers its own
+ * elements (see `registry.ts`), so FV-11 and FV-25 each add one file under
+ * `elements/` and touch nothing else.
  */
 
 import type { FrameState, Timeline } from '../anim/timeline';
@@ -46,10 +47,29 @@ export interface HudSurface {
   height: number;
   /** Resolve a fraction of output height to device pixels. */
   h(fraction: number): number;
+  /** Round a pixel position to the device-pixel grid, for crisp edges. */
+  snap(px: number): number;
 }
 
+/**
+ * One thing the HUD draws.
+ *
+ * `draw` must be a pure function of `(surface, state)`: no clock, no state
+ * kept between calls, no reading the store. That is what makes the preview
+ * frame at `t` equal the export frame at `t` (invariant 2) — the two call it
+ * with the same state and get the same pixels.
+ *
+ * To add an element, add one file under `src/hud/elements/` whose default
+ * export is a `HudElement`. Nothing else needs to change.
+ */
 export interface HudElement {
+  /** Unique; also the tie-break when two elements share an `order`. */
   readonly id: string;
+  /**
+   * Paint order, low first. Default 0. Elements that should sit on top of
+   * everything — the watermark — use a high number.
+   */
+  readonly order?: number;
   draw(surface: HudSurface, state: HudFrameState): void;
 }
 

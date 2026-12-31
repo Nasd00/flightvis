@@ -1,37 +1,36 @@
 /**
- * The one HUD element FV-04 ships.
+ * The watermark: the one element on screen for the whole runtime.
  *
- * Its job is not to look good — it is to prove the seam. The reference keeps a
- * `MULT` watermark in the corner for its whole runtime (`docs/SPEC.md` § 1), so
- * a watermark is the honest trivial element: frame-independent, present in
- * every frame, and therefore the thing to grep an exported file for when asking
+ * The reference keeps a `MULT` watermark in the corner throughout
+ * (`docs/SPEC.md` § 1), so this is frame-independent and present in every
+ * frame — and therefore the thing to look for in an exported file when asking
  * "did the HUD canvas reach the video at all".
- *
- * FV-10 and FV-11 add the elements that actually carry information.
  */
 
 import { cornerAnchor, HUD_WATERMARK } from '../layout';
+import { drawHudText } from '../text';
 import type { HudElement, HudSurface } from '../types';
 
 export const WATERMARK_TEXT = 'FLIGHTVIS';
 
 export const watermark: HudElement = {
   id: 'watermark',
-  draw({ ctx, width, height, h }: HudSurface): void {
-    const size = h(HUD_WATERMARK.fontSize);
-    const { x, y } = cornerAnchor(width, height, 'bottom-right');
-
-    ctx.save();
-    ctx.font = `600 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-    ctx.letterSpacing = `${HUD_WATERMARK.tracking * size}px`;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'alphabetic';
-    // A dark shadow rather than a plate: the mark has to stay legible over
-    // bright satellite imagery without becoming a box in the corner.
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-    ctx.shadowBlur = size * 0.35;
-    ctx.fillStyle = `rgba(255, 255, 255, ${HUD_WATERMARK.opacity})`;
-    ctx.fillText(WATERMARK_TEXT, x, y);
-    ctx.restore();
+  // Over everything: a readout must never cover the mark.
+  order: 1000,
+  draw(surface: HudSurface): void {
+    const { x, y } = cornerAnchor(surface.width, surface.height, 'bottom-right');
+    drawHudText(surface, WATERMARK_TEXT, x, y, {
+      size: HUD_WATERMARK.fontSize,
+      weight: 600,
+      color: '#ffffff',
+      opacity: HUD_WATERMARK.opacity,
+      align: 'right',
+      tracking: HUD_WATERMARK.tracking,
+      // A dark shadow rather than a plate: the mark has to stay legible over
+      // bright satellite imagery without becoming a box in the corner.
+      shadow: { color: 'rgba(0, 0, 0, 0.45)', blur: 0.35 },
+    });
   },
 };
+
+export default watermark;
