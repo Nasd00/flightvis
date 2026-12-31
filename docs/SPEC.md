@@ -80,6 +80,14 @@ sampled frames hash identically. The map is therefore created with
 `fadeDuration: 0`; timeline-driven label fades are FV-12's, where they are
 sampled per frame from the easing curve in § 4 instead of from the clock.
 
+Its raster twin does the same thing: `raster-fade-duration` (default 300 ms)
+cross-fades a parent tile into its child as the child arrives. Re-measured after
+the rebase onto FV-02 by rendering the same `t` through the export walk and then
+the scrub path back to back. With the default, 2 of 10 sampled frames differed,
+on 0.1 to 0.9 % of pixels and almost all by 1 LSB. With `raster-fade-duration: 0`
+on every keyless basemap layer, 10 of 10 were bit-identical. Every raster layer
+`styleFor()` emits therefore carries `raster-fade-duration: 0`.
+
 ---
 
 ## 2 · Overlay typography
