@@ -11,43 +11,48 @@ python3 scripts/issues.py                   # validates the board; must print "d
 npm run build && npm test && npm run lint   # must be green before you start
 ```
 
-`main` is green: **251 tests passing**, CI green, deployable.
+`main` is green: **306 tests passing**, CI green, deployable.
 
 ---
 
-## Done (16 of 29)
+## Done (24 of 31) · tags `m0-foundations`, `m1-motion-feel`, `m3-output`
 
 | Issue | What landed | PR |
 |---|---|---|
-| FV-01 | CI, `CONTRIBUTING.md`, 50-stop perf fixture | `a9c1571` |
-| FV-05 | North-up camera | `cc3df7d` |
-| FV-03 | Layer registry | #29 |
-| FV-02 | Zustand slices; React off the 60 Hz path | #30 |
-| FV-04 | Composite canvas + WebCodecs encoder; `raster-fade-duration: 0` | #31 |
-| FV-07 | Per-leg colour, route weight scaled by height | #34 |
-| FV-08 | Arrival ring (pass 2 **not** signed off → FV-29) | #33 |
-| FV-18 | Trips, undo/redo, autosave; v1 upgrade verified | #35 |
-| FV-12 | Place pills with flags (sprite + symbol layer) | #36 |
-| FV-09 | Upcoming-route dotted line, default off | #41 |
-| FV-19 | Drag/keyboard reorder, inline rename (dnd-kit). Per-leg duration override dropped — superseded by auto pacing | #37 |
-| FV-06 | Preview 24 fps / export 60 fps | #43 |
-| FV-10 | HUD element registry; preview now feeds HUD state (`MapStage.tsx`) | #42 |
-| FV-14 | Settings panel ("More settings"); device prefs in `flightvis.prefs.v1` | #45 |
-| FV-13 | Vehicle as in-canvas symbol layer; visible in exports | #48 |
-| FV-27 | Auto pacing engine: T(d), f(t), no inter-flight dwells, continuous boundary zoom, `arrivalAgeMs` | #49 |
-| — | UI pass 2, editor (FV-18/19): fixed self-referential CSS tokens | #44 |
-| — | UI pass 2, map (FV-07/09/12 signed off; FV-08 not) | #46 |
+| FV-01..05 | CI, slices, layer registry, compositor + WebCodecs encoder, north-up camera | — / #29 #30 #31 |
+| FV-06 | Preview 24 / export 60 fps | #43 |
+| FV-07 / 08 / 09 / 12 | Route colour+weight, arrival ring, upcoming line, place pills | #34 #33 #41 #36 |
+| FV-10 / 11 | HUD registry; distance readout (keys on `arrivalAgeMs`) | #42 #50 |
+| FV-13 | Vehicle as in-canvas symbol layer | #48 |
+| FV-14 / 28 | Settings panel; Auto/Manual pacing control | #45 #51 |
+| FV-15 / 16 / 17 | Aspect + resolution presets; MP4/H.264 + quality; progress/ETA/cancel | #53 #56 #57 |
+| FV-18 / 19 | Trips, undo, autosave; reorder + inline rename | #35 #37 |
+| FV-27 | Auto pacing engine | #49 |
+| FV-29 / 30 | Ring contrast + height-relative markers + label fade; owner feedback (thicker ring, no flags, eased labels, larger text) | #52 #58 |
+| FV-31 | Distance-aware eased flight zoom calibrated to reference; 20 ms arrival hold | #59 |
+| UI pass 2 | Editor (#44), map (#46), on-video (#60), controls (#61) | |
 
 ## In flight
 
 | Issue | Branch / worktree |
 |---|---|
-| FV-15 aspect + resolution presets (P0, also fixes sizes keyed to viewport rather than output height) | `feat/fv-15-aspect-presets`, `../fv-15` |
-| FV-28 Auto/Manual control | `feat/fv-28-pacing-control`, `../fv-28` |
-| FV-11 distance readout (keys on `arrivalAgeMs`) | `feat/fv-11-distance-readout`, `../fv-11` |
-| FV-29 ring contrast, height-relative markers, label fade | `feat/fv-29-stop-markers`, `../fv-29` |
+| FV-26 elevated 3D arcs | `feat/fv-26-elevated-arcs`, `../fv-26` |
 
-Unblocked and waiting: FV-26 (arcs, awaiting owner go-ahead), FV-20, FV-21, FV-23, FV-24.
+Unblocked and waiting: FV-20, FV-21, FV-23, FV-24, FV-25.
+
+## Open owner questions
+
+- **Rest zoom at stops.** Reference rests at ≈ distance-zoom + 0.9; we rest at + 2.6. Matching it reframes every stop, intro and outro (FV-31 notes, SPEC §4).
+- **Arrival hold 20 ms** is ~1 frame at 60 fps — confirm or bump (`ARRIVAL_HOLD_MS`).
+
+## UI follow-ups not yet on the board
+
+- Distance readout overlaps the place pill early in the next flight (readout is screen-fixed; reference anchors near the stop).
+- Vehicle lies flat; standing it up broke scrub/play hash equality — needs a deterministic approach.
+- Full-route overview is crowded since FV-30's larger pills.
+- Quality preset not persisted; stop list cramped at 700 px tall with "More settings" open.
+- On-video pass (#60) skipped the five-basemap sweep, 9:16 export framing, 390 px and 3-point reference diff — owed.
+- Cold vs settled render differs in basemap tile detail (not our layers); tile pre-warming would close it.
 
 ## Board changes this session
 
