@@ -19,6 +19,13 @@ export const HUD_WATERMARK = {
   tracking: 0.08,
 } as const;
 
+/**
+ * The one HUD typeface. A system stack rather than a webfont: the preview and
+ * the export render in the same browser, so they resolve the same face, and
+ * nothing has to load before the first frame can be drawn.
+ */
+export const HUD_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+
 export function fractionOfHeight(height: number, fraction: number): number {
   return height * fraction;
 }
@@ -48,4 +55,18 @@ export function cornerAnchor(
     x: right ? width - inset : inset,
     y: bottom ? height - inset : inset,
   };
+}
+
+/**
+ * Round to the device-pixel grid.
+ *
+ * The HUD canvas is sized to the *output* in device pixels — the compositor
+ * gives it the map canvas's backing size, which already includes
+ * `devicePixelRatio`, or the export size — so one canvas unit is one device
+ * pixel and there is no separate DPR factor to multiply in. What is left is
+ * the grid: a 1 px rule at a fractional y smears across two rows. Use this
+ * for edges that must stay crisp, never for type sizes, which scale smoothly.
+ */
+export function snapToPixel(value: number): number {
+  return Math.round(value);
 }

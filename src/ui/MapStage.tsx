@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { getCompositor } from '../anim/compositor';
 import { Player } from '../anim/player';
 import { useMapInstance } from '../map/useMapInstance';
 import { clearFrame, writeFrame } from '../store/frame';
@@ -45,7 +46,12 @@ export function MapStage() {
     // player down; the effect below pushes every later change.
     const camera = selectCameraOptions(useStyleStore.getState());
     const instance = new Player(map, layers, camera, {
-      onFrame: (frame) => writeFrame(frame),
+      onFrame: (frame, timeline) => {
+        writeFrame(frame);
+        // The preview HUD samples the same state the exporter hands it, so the
+        // frame at t matches in both (invariant 2).
+        getCompositor(map).setHudState({ timeMs: frame.timeMs, frame, timeline });
+      },
       onEnd: () => setPlaying(false),
     });
     attachMap(map);
