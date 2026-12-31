@@ -221,8 +221,8 @@ their own work.
 
 ## Scope decisions already made
 
-- **No cumulative-statistics outro.** Declined by the product owner. The
-  reference has one; we are not building it.
+- **Closing statistics screen: yes (FV-35).** Originally declined; the product
+  owner reversed this on 2026-12-30 — places, per-mode trips, countries, km.
 - **North-up, always, by default.** Proven from the reference footage, not
   assumed — see `docs/SPEC.md`.
 - **Preview 24 fps, export 60 fps.** Two framerates, decoupled (FV-06).

@@ -85,7 +85,7 @@ When it fires, fix it by adding a `blocked_by` edge, or by splitting one issue o
 ## Standing decisions
 
 - **`main` is intentionally unprotected.** CI is advisory. Branch-per-issue plus a PR is the convention; a direct push is for unblocking everyone.
-- **No cumulative-statistics outro.** The reference has one; the product owner declined it.
+- **Closing statistics screen: yes (FV-35)** — reversed by the product owner on 2026-12-30 (it had been declined).
 - **North-up by default**, proven from the reference footage, not assumed.
 - Preview 24 fps, export 60 fps. No account, no server render. Music out of scope.
 - `src/geo/greatCircle.ts` and `src/anim/timeline.ts` are the verified pure core — do not modify.
