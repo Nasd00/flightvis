@@ -88,6 +88,8 @@ export function emptyDoc(doc: Partial<SavedTrip> = {}): SavedTrip {
     basemapId: doc.basemapId ?? '',
     durationSec: doc.durationSec ?? DEFAULT_DURATION_SEC,
     cameraMode: doc.cameraMode ?? DEFAULT_CAMERA_MODE,
+    // Optional (FV-07): carried through when present, absent in older saves.
+    ...(doc.routeWidth === undefined ? {} : { routeWidth: doc.routeWidth }),
   };
 }
 

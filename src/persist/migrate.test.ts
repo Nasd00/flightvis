@@ -122,3 +122,13 @@ test('the picker lists newest first', () => {
   );
   assert.equal(sortSummaries(summaries)[0].stopCount, 3);
 });
+
+import { coerceSavedTrip as coerceForHardening } from '../store/savedTrip';
+
+test('malformed stops are dropped instead of crashing boot', () => {
+  const good = { id: 'a', name: 'Tokyo', context: 'Japan', coord: [139, 35], mode: 'plane' };
+  const out = coerceForHardening({
+    stops: [good, null, { bad: 1 }, { name: 'x', coord: ['a', 1] }, { ...good, id: 'b', mode: 'jetpack' }],
+  });
+  assert.deepEqual(out.stops?.map((s) => [s.id, s.mode]), [['a', 'plane'], ['b', 'plane']]);
+});

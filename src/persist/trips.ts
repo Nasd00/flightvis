@@ -143,7 +143,10 @@ let suspended = false;
  * and would otherwise trigger a write on every press of the play button.
  */
 function writeNow(): void {
-  if (suspended) return;
+  // Before boot the history store is still empty: writing now would replace the
+  // saved undo stack with nothing before `bootTripLibrary` has read it back.
+  // Boot flushes once it has loaded, so an early edit is not lost.
+  if (suspended || !booted) return;
   const record = currentRecord();
 
   const docJson = JSON.stringify(record.doc);

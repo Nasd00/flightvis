@@ -83,10 +83,58 @@ export function toSavedTrip(state: SavedTrip): SavedTrip {
 export function parseSavedTrip(raw: string | null): Partial<SavedTrip> {
   if (!raw) return {};
   try {
-    return coerceSavedTrip(JSON.parse(raw));
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      keepUnreadable(raw);
+      return {};
+    }
+    return coerceSavedTrip(parsed);
   } catch {
+    keepUnreadable(raw);
     return {};
   }
+}
+
+/** Where text that could not be read is parked before autosave overwrites its key. */
+export const CORRUPT_KEY = 'flightvis.trip.v1.corrupt';
+
+/**
+ * Nothing should be silently wiped: the first autosave after a failed parse
+ * would replace the unreadable document with an empty one, so keep the raw text
+ * where it can be recovered by hand.
+ */
+function keepUnreadable(raw: string): void {
+  try {
+    globalThis.localStorage?.setItem(CORRUPT_KEY, raw);
+  } catch {
+    // Quota or private browsing; nothing more can be done.
+  }
+}
+
+const MODES = ['plane', 'train', 'car', 'boat', 'walk'];
+
+/** One stop, or none: a malformed entry is dropped rather than crashing boot. */
+function coerceStop(value: unknown): Stop[] {
+  if (typeof value !== 'object' || value === null) return [];
+  const s = value as Record<string, unknown>;
+  const c = s.coord;
+  if (
+    typeof s.name !== 'string' ||
+    !Array.isArray(c) ||
+    c.length < 2 ||
+    !Number.isFinite(c[0]) ||
+    !Number.isFinite(c[1])
+  ) {
+    return [];
+  }
+  return [
+    {
+      ...(s as unknown as Stop),
+      id: typeof s.id === 'string' && s.id ? s.id : `stop-${Math.random().toString(36).slice(2, 10)}`,
+      context: typeof s.context === 'string' ? s.context : '',
+      mode: MODES.includes(s.mode as string) ? (s.mode as Stop['mode']) : 'plane',
+    },
+  ];
 }
 
 /**
@@ -101,7 +149,7 @@ export function coerceSavedTrip(value: unknown): Partial<SavedTrip> {
 
   const saved = value as Partial<SavedTrip>;
   const out: Partial<SavedTrip> = {};
-  if (Array.isArray(saved.stops)) out.stops = saved.stops;
+  if (Array.isArray(saved.stops)) out.stops = saved.stops.flatMap(coerceStop);
   if (typeof saved.basemapId === 'string') out.basemapId = saved.basemapId;
   if (typeof saved.durationSec === 'number' && Number.isFinite(saved.durationSec)) {
     out.durationSec = saved.durationSec;
