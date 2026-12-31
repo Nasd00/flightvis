@@ -334,6 +334,13 @@ timeline, so they must produce identical geometry at equal `t`.
 
 - Keep the existing token set in `styles.css`; migrate to CSS custom properties
   on `:root` during FV-02 so three agents extend one scale rather than three.
+- Tokens in `:root` (`styles.css`): spacing `--sp-half/1/1h/2/2h/3/4/5/6` (2, 4,
+  6, 8, 10, 12, 16, 20, 24 px; 6 and 10 are the only half steps), icon-button
+  size `--icon-btn` (24 px), translucent fills `--fill-1..6`, `--line-soft`,
+  `--accent-wash(-strong)`. Rules use these, never raw px or rgba. Below 900 px
+  the panel scrolls as one column so the stop list is never squeezed out.
+- Reorder motion (dnd-kit's inline transition) is disabled under
+  `prefers-reduced-motion`.
 - Spacing on a 4 px grid. Radii: 6 px controls, 10 px panels, 999 px pills.
 - Every control reachable and operable by keyboard. Drag-and-drop always has a
   keyboard equivalent.
