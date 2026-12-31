@@ -61,7 +61,8 @@ import {
 } from '../sprites';
 import { fitLabel, fullNameBlend, hasShortForm, labelKey, quantizeBlend } from '../labelText';
 import { framingFor } from '../../anim/camera';
-import { statsBandTop, type TripStats } from '../../anim/stats';
+import { SAME_PLACE_KM, statsBandTop, type TripStats } from '../../anim/stats';
+import { distanceKm } from '../../geo/greatCircle';
 import { DISTANCE_READOUT } from '../../hud/elements/DistanceReadout';
 import {
   LABEL_ANCHORS,
@@ -219,6 +220,50 @@ function imageCapsuleWidth(map: MLMap, id: string | undefined, height: number): 
   return capsuleWidth(img.data.width / (img.pixelRatio || 1), height, map);
 }
 
+/**
+ * Pills through the closing pull-back (FV-40): every pill shrinks to `scale`
+ * of its size on top of the zoom scale, and intermediate pills (neither the
+ * trip's first nor its last stop) also fade to `intermediateOpacity` of their
+ * opacity, so the labels sit under the statistics instead of competing.
+ * `docs/SPEC.md` §4 "Closing screen".
+ */
+export const OUTRO_LABEL = { scale: 0.8, intermediateOpacity: 0.55 } as const;
+
+/** The camera poses that bound the closing pull-back. */
+export interface PullbackPoses {
+  /** At the start of the final dwell: the camera rests here until the pull-back. */
+  start: CameraPose;
+  /** On the final frame. */
+  end: CameraPose;
+}
+
+/**
+ * Progress through the closing pull-back at camera pose `now`, 0..1, read off
+ * the camera itself: the pitch eases from its resting tilt to top-down on the
+ * same curve as the zoom and centre (`camera.ts` outro), so `1 − pitch / start
+ * pitch` *is* the eased progress. Falls back to the zoom when the camera has
+ * no tilt to lose, and is 0 when the ending does not pull back at all
+ * (`endingZoomOut` off, overview, orbit). A pure function of the poses, which
+ * are pure functions of timeline time.
+ */
+export function pullbackProgress(poses: PullbackPoses | null, now: CameraPose): number {
+  if (!poses) return 0;
+  const { start, end } = poses;
+  const clamp01 = (x: number) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0);
+  if (start.pitch - end.pitch > 0.5) return clamp01((start.pitch - now.pitch) / (start.pitch - end.pitch));
+  if (start.zoom - end.zoom > 0.05) return clamp01((start.zoom - now.zoom) / (start.zoom - end.zoom));
+  return 0;
+}
+
+/** Scale and opacity multipliers for a pill at pull-back progress `p`; `endpoint`: first or last stop. */
+export function outroLabelStyle(p: number, endpoint: boolean): { scale: number; opacity: number } {
+  const t = Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : 0;
+  return {
+    scale: 1 - (1 - OUTRO_LABEL.scale) * t,
+    opacity: endpoint ? 1 : 1 - (1 - OUTRO_LABEL.intermediateOpacity) * t,
+  };
+}
+
 /** Every stop reached: the closing statistics are on their way in. */
 function outroReached(stops: readonly Stop[], visibleCount: number): boolean {
   return stops.length > 1 && visibleCount >= stops.length;
@@ -264,6 +309,12 @@ export class StopLayer implements MapLayer<StopPayload> {
   private widths = new Map<string, number>();
   /** What the source was last given, so an unchanged placement writes nothing. */
   private written = '';
+  /** Pull-back bounding poses, memoised per clock epoch and trip (FV-40). */
+  private pullback: { epoch: object | null; stops: Stop[] | undefined; poses: PullbackPoses | null } = {
+    epoch: null,
+    stops: undefined,
+    poses: null,
+  };
   /** Knot decisions, valid for one clock epoch, stop list and canvas size. */
   private memo: { epoch: object | null; stops: Stop[] | undefined; key: string; at: Map<number, Map<number, LabelPlacement>> } = {
     epoch: null,
@@ -439,10 +490,12 @@ export class StopLayer implements MapLayer<StopPayload> {
     const fade = fadeOf(payload);
     const scale = labelScale(payload.arrivalAgeMs);
     const layout = this.layout(payload);
+    const outroP = this.outroProgressNow(payload);
 
     const features: Array<Feature<Point>> = shown.map((stop, i) => {
       const newest = i === shown.length - 1;
       const at = layout[i];
+      const o = outroLabelStyle(outroP, this.isEndpoint(i));
       return pointFeature(stop.coord, {
         stopIndex: i,
         label: stop.name,
@@ -450,11 +503,11 @@ export class StopLayer implements MapLayer<StopPayload> {
         active: i === activeIndex,
         radius: i === activeIndex ? dotActive : dot,
         strokeWidth: stroke,
-        labelOpacity: (newest ? fade : 1) * at.opacity * at.anchors[0].share,
-        labelOpacity2: at.anchors[1] ? (newest ? fade : 1) * at.opacity * at.anchors[1].share : 0,
+        labelOpacity: (newest ? fade : 1) * o.opacity * at.opacity * at.anchors[0].share,
+        labelOpacity2: at.anchors[1] ? (newest ? fade : 1) * o.opacity * at.opacity * at.anchors[1].share : 0,
         anchor: at.anchors[0].anchor,
         anchor2: (at.anchors[1] ?? at.anchors[0]).anchor,
-        labelScale: newest ? scale : 1,
+        labelScale: (newest ? scale : 1) * o.scale,
         color: t.dot,
         halo: t.dotHalo,
       });
@@ -509,9 +562,11 @@ export class StopLayer implements MapLayer<StopPayload> {
     const pose: CameraPose = { center: [c.lng, c.lat], zoom: map.getZoom(), bearing: map.getBearing?.() ?? 0, pitch: map.getPitch?.() ?? 0 };
     const vp: Viewport = { width: W, height: H, fovDeg: this.fovDeg() };
     const grow = labelScale(payload.arrivalAgeMs);
+    const outroP = this.outroProgressNow(payload);
     return shown.map((_, i) => {
       const d = withRecency(swapBetween(d0.get(i), d1.get(i), u), i);
-      const g = this.pillGeometry(i, pose, vp, i === shown.length - 1 ? grow : 1);
+      const shrink = outroLabelStyle(outroP, this.isEndpoint(i)).scale;
+      const g = this.pillGeometry(i, pose, vp, (i === shown.length - 1 ? grow : 1) * shrink);
       return {
         opacity: d.opacity,
         anchors: d.anchors.map((a) => ({ anchor: a.anchor, share: a.share * clipGuard(capsuleRect(g, a.anchor), { width: W, height: H }) })),
@@ -601,10 +656,12 @@ export class StopLayer implements MapLayer<StopPayload> {
     const pose = scene.pose;
     const vp: Viewport = { width: W, height: H, fovDeg: this.fovDeg() };
     const grow = labelScale(scene.arrivalAgeMs);
+    const outroP = clock && outroReached(stops, count) ? pullbackProgress(this.pullbackPoses(clock), pose) : 0;
     const labels: LabelInput[] = [];
     for (let i = 0; i < count; i++) {
       const rank = count - 1 - i;
-      labels.push({ ...this.pillGeometry(i, pose, vp, rank === 0 ? grow : 1), id: i, rank, primary: rank <= 1 });
+      const shrink = outroLabelStyle(outroP, this.isEndpoint(i)).scale;
+      labels.push({ ...this.pillGeometry(i, pose, vp, (rank === 0 ? grow : 1) * shrink), id: i, rank, primary: rank <= 1 });
     }
 
     const obstacles: Obstacle[] = [];
@@ -625,6 +682,46 @@ export class StopLayer implements MapLayer<StopPayload> {
       }),
     );
     return { labels, obstacles };
+  }
+
+  /**
+   * At the trip's first or last place (a revisit of either counts, since only
+   * one of two pills on the same spot is shown): its pill shrinks but does not
+   * fade in the outro.
+   */
+  private isEndpoint(i: number): boolean {
+    const stops = this.last?.stops ?? [];
+    const at = stops[i];
+    if (!at || stops.length === 0) return false;
+    const near = (s: Stop) => distanceKm(s.coord, at.coord) < SAME_PLACE_KM;
+    return near(stops[0]) || near(stops[stops.length - 1]);
+  }
+
+  /**
+   * Camera poses at the start of the final dwell and on the final frame, from
+   * the player's pure timeline access. Memoised per clock epoch and trip.
+   */
+  private pullbackPoses(clock: PlacementClock): PullbackPoses | null {
+    const stops = this.last?.stops;
+    if (this.pullback.epoch === clock.epoch && this.pullback.stops === stops) return this.pullback.poses;
+    const b = clock.boundaries;
+    let poses: PullbackPoses | null = null;
+    if (b.length >= 3) {
+      const start = clock.sceneAt(b[b.length - 2])?.pose;
+      const end = clock.sceneAt(b[b.length - 1])?.pose;
+      if (start && end) poses = { start, end };
+    }
+    this.pullback = { epoch: clock.epoch, stops, poses };
+    return poses;
+  }
+
+  /** Pull-back progress at the payload's timeline position; 0 off the timeline or before the last stop. */
+  private outroProgressNow(payload: StopPayload): number {
+    const clock = payload.clock;
+    const stops = this.last?.stops ?? [];
+    if (!clock || !outroReached(stops, payload.visibleCount)) return 0;
+    const now = clock.sceneAt(clock.timeMs)?.pose;
+    return now ? pullbackProgress(this.pullbackPoses(clock), now) : 0;
   }
 
   /** Stop `i`'s dot and capsule on screen under `pose`, its pill grown by `grow`. */
