@@ -10,7 +10,7 @@ python3 scripts/issues.py                   # validates the board; must print "d
 npm run build && npm test && npm run lint   # must be green before you start
 ```
 
-`main` is green: **553 tests passing**, CI green, deployable.
+`main` is green: **551 tests passing**, CI green, deployable.
 
 ---
 
@@ -53,9 +53,21 @@ npm run build && npm test && npm run lint   # must be green before you start
 | FV-23 | 3D terrain, opt-in `VITE_TERRAIN=on` (off by default) | #106 |
 | FV-24 | Shareable trip links | #94 |
 
+## Late additions (end of third session)
+
+- **#109** duplicate labels, real cause: revisited places drew two pills on one dot. Earlier
+  visit's pill hidden once the place is shown again. Merged.
+- **#110** owner camera experiment, merged: **FV-50 padding removed** (auto flights are plain
+  `flightDurationMs`), and the next leg's zoom blends in late (`lateBlend`, smootherstep from 65 %
+  of leg distance to landing; `ANTICIPATION_LATE_START`). Owner to judge on :5173. Remaining: on
+  long-haul legs the late zoom still overlaps a small second pan peak at 0.75–0.9; leaving a
+  close-in stop still zooms out during the early pan peak.
+- **PR #108 (FV-51) now conflicts in intent** with #110 (it adds dwell; owner just removed
+  padding). Do not merge as is — rebase onto #110 or close, per the owner.
+
 ## In flight when stopped — resume here
 
-1. **PR #108 FV-51** (adaptive arrival dwell, zoom accel cap, departure framing) — **done, CI to check, not merged.**
+1. **PR #108 FV-51** (adaptive arrival dwell, zoom accel cap, departure framing) — **done, not merged; see the #110 note above first.**
    Review its owner questions in the PR (3 levels/s rate, 1.5 s cap, 30 levels/s² accel cap,
    Pittsburgh→CMU departs closer). Merge first; FV-25 and FV-44 wait on it.
 2. **FV-42 #80** offset reciprocal arcs — agent stopped before any change; worktree `../fv-42`
