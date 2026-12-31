@@ -192,6 +192,7 @@ export class Player {
         stops: timeline.stops,
         segment: frame.segment,
         segmentT: frame.segmentT,
+        arrivalAgeMs: frame.arrivalAgeMs,
       },
     });
 

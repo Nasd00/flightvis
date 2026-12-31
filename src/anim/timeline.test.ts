@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildTimeline, sampleFrame } from './timeline';
+import { autoEase, buildTimeline, flightDurationMs, sampleFrame } from './timeline';
 import { buildLegs, type Stop } from '../trip';
 
 const stop = (name: string, coord: [number, number]): Stop => ({
@@ -125,4 +125,130 @@ test('an empty trip yields no frames rather than throwing', () => {
   const tl = buildTimeline([], [], OPTS);
   assert.equal(tl.segments.length, 0);
   assert.equal(sampleFrame(tl, 0), null);
+});
+
+/* ---------------------------------------------------- auto pacing (FV-27) */
+
+const AUTO = { totalMs: 30_000, dwellMs: 900, pacing: 'auto' as const };
+
+function autoTimeline(stops: Stop[] = STOPS) {
+  return buildTimeline(stops, buildLegs(stops), AUTO);
+}
+
+const travelDurations = (stops: Stop[]) =>
+  autoTimeline(stops)
+    .segments.filter((s) => s.kind === 'travel')
+    .map((s) => s.durationMs);
+
+test('auto flight duration: T(0)=1 s, T(20000)=3 s, clamped beyond both ends', () => {
+  assert.equal(flightDurationMs(0), 1000);
+  assert.equal(flightDurationMs(20_000), 3000);
+  assert.equal(flightDurationMs(40_000), 3000);
+  assert.equal(flightDurationMs(-50), 1000);
+  assert.ok(Math.abs(flightDurationMs(5000) - 2000) < 1e-9, 'T(5000) = 1 + 2·0.5');
+  // Monotonic: longer is never shorter.
+  let prev = 0;
+  for (let d = 0; d <= 21_000; d += 250) {
+    const ms = flightDurationMs(d);
+    assert.ok(ms >= prev);
+    prev = ms;
+  }
+});
+
+test('auto easing: f(0)=0, f(1)=1, f\'(0)=0.5, f\'(0.5)≈1.285, monotonic', () => {
+  assert.equal(autoEase(0), 0);
+  assert.equal(autoEase(1), 1);
+  const h = 1e-6;
+  const slope = (t: number) => (autoEase(t + h) - autoEase(t - h)) / (2 * h);
+  assert.ok(Math.abs((autoEase(h) - autoEase(0)) / h - 0.5) < 1e-4, "f'(0)");
+  assert.ok(Math.abs((autoEase(1) - autoEase(1 - h)) / h - 0.5) < 1e-4, "f'(1)");
+  assert.ok(Math.abs(slope(0.5) - (0.5 + Math.PI / 4)) < 1e-6, "f'(0.5)");
+  assert.ok(Math.abs(slope(0.5) - 1.285) < 0.001);
+  // The velocity table in the issue: 10% -> 74%, 25% -> 106%.
+  assert.ok(Math.abs(slope(0.1) - 0.74) < 0.005);
+  assert.ok(Math.abs(slope(0.25) - 1.06) < 0.005);
+  for (let t = 0; t < 1; t += 0.01) assert.ok(autoEase(t + 0.01) > autoEase(t));
+});
+
+test('auto pacing: intro dwell, back-to-back flights, outro dwell', () => {
+  const tl = autoTimeline();
+  assert.deepEqual(
+    tl.segments.map((s) => s.kind),
+    ['dwell', 'travel', 'travel', 'travel', 'dwell'],
+  );
+  let cursor = 0;
+  for (const seg of tl.segments) {
+    assert.equal(seg.startMs, cursor, 'contiguous');
+    cursor += seg.durationMs;
+  }
+  const legs = buildLegs(STOPS);
+  const expected = 900 + legs.reduce((s, l) => s + flightDurationMs(l.distanceKm), 0) + 900;
+  assert.ok(Math.abs(tl.totalMs - expected) < 1e-9, 'total = intro + ΣT(d) + outro');
+  assert.notEqual(Math.round(tl.totalMs), AUTO.totalMs, 'totalMs option is ignored');
+});
+
+test('auto pacing: adding or removing a stop leaves every other flight unchanged', () => {
+  const base = travelDurations(STOPS);
+  const appended = travelDurations([...STOPS, stop('Reykjavik', [-21.9426, 64.1466])]);
+  assert.deepEqual(appended.slice(0, base.length), base);
+
+  // Insert a stop in the middle: the two legs it splits change, no others.
+  const inserted = [STOPS[0], STOPS[1], stop('Kuala Lumpur', [101.6869, 3.139]), ...STOPS.slice(2)];
+  const mid = travelDurations(inserted);
+  assert.equal(mid[0], base[0]);
+  assert.deepEqual(mid.slice(3), base.slice(2));
+
+  const removed = travelDurations(STOPS.slice(0, 3));
+  assert.deepEqual(removed, base.slice(0, 2));
+});
+
+test('auto pacing: no rest between flights, position continuous at every boundary', () => {
+  const tl = autoTimeline();
+  const travel = tl.segments.filter((s) => s.kind === 'travel');
+  for (const seg of travel.slice(1)) {
+    const before = sampleFrame(tl, seg.startMs - 0.5)!;
+    const after = sampleFrame(tl, seg.startMs + 0.5)!;
+    assert.equal(before.atRest, false);
+    assert.equal(after.atRest, false);
+    const stopCoord = tl.stops[seg.stopIndex].coord;
+    for (const f of [before, after]) {
+      assert.ok(Math.abs(f.position[0] - stopCoord[0]) < 0.05);
+      assert.ok(Math.abs(f.position[1] - stopCoord[1]) < 0.05);
+    }
+  }
+});
+
+test('auto pacing: the flight uses f(t), not smoothstep', () => {
+  const tl = autoTimeline();
+  const seg = tl.segments[1];
+  const frame = sampleFrame(tl, seg.startMs + seg.durationMs * 0.1)!;
+  const leg = tl.legs[0];
+  assert.ok(Math.abs(frame.distanceKm - leg.distanceKm * autoEase(0.1)) < 1e-6);
+});
+
+test('pacing defaults to manual and manual is unchanged', () => {
+  const a = buildTimeline(STOPS, buildLegs(STOPS), OPTS);
+  const b = buildTimeline(STOPS, buildLegs(STOPS), { ...OPTS, pacing: 'manual' });
+  assert.equal(a.pacing, 'manual');
+  assert.deepEqual(a.segments, b.segments);
+  for (let t = 0; t <= a.totalMs; t += 137) {
+    assert.deepEqual(sampleFrame(a, t), sampleFrame(b, t));
+  }
+});
+
+test('arrivalAgeMs: null before the first landing, then time since the last one', () => {
+  for (const tl of [makeTimeline(), autoTimeline()]) {
+    assert.equal(sampleFrame(tl, 0)!.arrivalAgeMs, null);
+    assert.equal(sampleFrame(tl, tl.segments[1].startMs + 10)!.arrivalAgeMs, null, 'first leg');
+
+    const legs = tl.segments.filter((s) => s.kind === 'travel');
+    legs.forEach((leg, i) => {
+      const landed = leg.startMs + leg.durationMs;
+      for (const dt of [0, 100, 519]) {
+        const f = sampleFrame(tl, landed + dt)!;
+        assert.equal(f.segment.stopIndex, i + 1, `${tl.pacing}: arrived-at stop`);
+        assert.ok(f.arrivalAgeMs !== null && Math.abs(f.arrivalAgeMs - dt) < 1e-6);
+      }
+    });
+  }
 });

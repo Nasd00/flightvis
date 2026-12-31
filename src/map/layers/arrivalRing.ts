@@ -14,15 +14,17 @@
  * **The phase is a pure function of timeline position** (`CLAUDE.md` invariant
  * 1). There is no "fire on arrival" trigger and nothing remembers that a ring
  * has played: every frame asks `ringAt()` where the ring is *right now*, given
- * the dwell segment and how far into it the timeline sits. So scrubbing
- * backwards replays the ring, scrubbing to 300 ms past an arrival shows the
- * same pixels playback showed at that instant, and the exporter — which calls
- * the very same `applyFrame` — captures it frame for frame.
+ * how long ago — in timeline milliseconds — the traveller landed
+ * (`FrameState.arrivalAgeMs`). So scrubbing backwards replays the ring,
+ * scrubbing to 300 ms past an arrival shows the same pixels playback showed at
+ * that instant, and the exporter — which calls the very same `applyFrame` —
+ * captures it frame for frame.
  *
- * "Fires once per arrival" falls out of that rather than being enforced: a
- * dwell segment starts exactly once per arrival, so the window
- * `[arrival, arrival + 520 ms)` occurs once per stop, and nothing retriggers
- * while the dwell continues.
+ * "Fires once per arrival" falls out of that rather than being enforced: each
+ * stop is landed on exactly once, so the window `[arrival, arrival + 520 ms)`
+ * occurs once per stop. Under manual pacing that window sits inside the dwell;
+ * under auto pacing (FV-27), with no dwell between flights, it plays over the
+ * start of the next flight.
  *
  * Values are `docs/SPEC.md` §4. Do not improvise them here.
  */
@@ -132,6 +134,14 @@ export interface ArrivalRingPayload {
   segment: ArrivalSegment | null;
   /** 0..1 within that segment, straight from `sampleFrame`. */
   segmentT: number;
+  /**
+   * `FrameState.arrivalAgeMs`: timeline ms since the traveller landed on
+   * `segment.stopIndex`, or `null`. When present it is the ring's age, which is
+   * what lets the ring play over the start of the next flight under auto
+   * pacing, where no dwell separates arrival from departure. Omitted, the age
+   * falls back to the dwell-derived `msSinceArrival`.
+   */
+  arrivalAgeMs?: number | null;
 }
 
 /** Nothing has just arrived. A module constant, so the manager dedupes it. */
@@ -180,8 +190,13 @@ export function msSinceArrival(
  */
 export function ringAt(payload: ArrivalRingPayload): ArrivalRing | null {
   const { segment, segmentT, stops } = payload;
-  const elapsed = msSinceArrival(segment, segmentT);
-  if (segment === null || elapsed === null || elapsed >= ARRIVAL_RING_MS) return null;
+  const elapsed =
+    payload.arrivalAgeMs === undefined
+      ? msSinceArrival(segment, segmentT)
+      : payload.arrivalAgeMs;
+  if (segment === null || elapsed === null || elapsed < 0 || elapsed >= ARRIVAL_RING_MS) {
+    return null;
+  }
 
   const stopIndex = segment.stopIndex;
   const coord = stops[stopIndex]?.coord;
