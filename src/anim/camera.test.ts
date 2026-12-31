@@ -26,6 +26,8 @@ import {
   SHORT_HOP_KM,
   SHORT_HOP_MAX_ZOOM_IN,
   framingFor,
+  outroFrame,
+  OUTRO_MAX_ZOOM_OUT,
   REFERENCE_SHORT_SIDE,
   TALL_FRAME_PITCH_SCALE,
   zoomForDistance,
@@ -33,7 +35,7 @@ import {
   type CameraOptions,
   type OverviewFrame,
 } from './camera';
-import { buildTimeline, sampleFrame, type Segment, type Timeline } from './timeline';
+import { buildTimeline, OUTRO_MS, sampleFrame, type Segment, type Timeline } from './timeline';
 import { bearingDelta } from '../geo/greatCircle';
 import { buildLegs, type Stop } from '../trip';
 
@@ -464,9 +466,11 @@ test('the overview, already fitted to the viewport, is not offset twice', () => 
   const opts = { ...options('overview'), viewport: VERTICAL };
   const pose = poseAt(tl, at(travels(tl)[0], 0.5), opts);
   assert.ok(Math.abs(pose.zoom - OVERVIEW.zoom) < 1e-12);
-  // ...and the outro lands on it exactly.
+  // ...and the closing shot (FV-35), composed in reference zoom for the
+  // viewport's aspect, gets the offset exactly once.
   const end = poseAt(tl, tl.totalMs, { ...DEFAULT_CAMERA, viewport: VERTICAL });
-  assert.ok(Math.abs(end.zoom - OVERVIEW.zoom) < 1e-9);
+  const closing = outroFrame(tl, VERTICAL.width / VERTICAL.height)!;
+  assert.ok(Math.abs(end.zoom - (closing.zoom + framingFor(VERTICAL).zoomOffset)) < 1e-9);
 });
 
 test('framing stays continuous in both pacing modes', () => {
@@ -604,7 +608,9 @@ test('pull-back is calibrated to the reference footage', () => {
 
 test('the zoom profile is eased: no faster than ~1 level per 100 ms anywhere', () => {
   for (const pacing of BOTH) {
-    const tl = paced(MIXED, pacing);
+    // With the closing window the app ships (FV-35): the pull-back to a
+    // whole-hemisphere view is paced over the outro, not a bare 900 ms dwell.
+    const tl = buildTimeline(MIXED, buildLegs(MIXED), { ...OPTS, pacing, outroMs: OUTRO_MS });
     // The intro's globe-to-stop descent covers ~6 levels in one dwell; since
     // FV-32 eases it with smootherstep (jerk-free hand-over) its peak rate is
     // 1.875x the mean rather than smoothstep's 1.5x, so it gets 0.22.
@@ -786,3 +792,128 @@ test('home zoom: C0 and C1 at every boundary on medium and short-hop trips, both
     }
   }
 });
+
+/* ------------------------------------------- closing screen (FV-35) */
+
+const outroTimeline = (stops: Stop[], pacing: 'manual' | 'auto') =>
+  buildTimeline(stops, buildLegs(stops), { ...OPTS, pacing, outroMs: OUTRO_MS });
+
+/** A world trip: far too wide to frame whole. */
+const WORLD = [
+  stop('Tokyo', [139.6917, 35.6895]),
+  stop('Singapore', [103.8198, 1.3521]),
+  stop('Dubai', [55.2708, 25.2048]),
+  stop('Paris', [2.3522, 48.8566]),
+  stop('New York', [-74.006, 40.7128]),
+  stop('Tokyo again', [139.6917, 35.6895]),
+];
+
+test('closing: the outro window lengthens the final dwell in both pacing modes', () => {
+  const manual = outroTimeline(STOPS, 'manual');
+  assert.ok(Math.abs(manual.totalMs - OPTS.totalMs) < 1e-6, 'manual keeps its total');
+  assert.equal(manual.segments.at(-1)!.durationMs, OPTS.dwellMs + OUTRO_MS);
+  const bare = paced(STOPS, 'auto');
+  const auto = outroTimeline(STOPS, 'auto');
+  assert.ok(Math.abs(auto.totalMs - (bare.totalMs + OUTRO_MS)) < 1e-6, 'auto adds it to the sum');
+});
+
+test('closing: a world trip clamps at the max zoom-out; a compact one never zooms in', () => {
+  for (const aspect of [16 / 9, 9 / 16]) {
+    const world = outroFrame(outroTimeline(WORLD, 'auto'), aspect)!;
+    assert.equal(world.zoom, OUTRO_MAX_ZOOM_OUT, `${aspect}: world trip pinned to the floor`);
+    const tl = outroTimeline(REF_MEDIUM, 'auto');
+    const compact = outroFrame(tl, aspect)!;
+    assert.ok(compact.zoom > OUTRO_MAX_ZOOM_OUT);
+    assert.ok(compact.zoom <= boundaryZoom(tl, tl.stops.length - 1) + 1e-12, 'only ever pulls back');
+  }
+  // A transcontinental trip lands between the two, and a tall frame, which
+  // is narrower, pulls back further to hold the same places.
+  const mixed = outroTimeline(MIXED, 'auto');
+  const wide = outroFrame(mixed, 16 / 9)!.zoom;
+  const tall = outroFrame(mixed, 9 / 16)!.zoom;
+  assert.ok(tall <= wide, `9:16 ${tall} vs 16:9 ${wide}`);
+});
+
+test('closing: the camera ends on the closing frame — zoom, top-down, anchor lifted above the band', () => {
+  for (const viewport of [LANDSCAPE, VERTICAL]) {
+    const tl = outroTimeline(MIXED, 'auto');
+    const end = poseAt(tl, tl.totalMs, { ...DEFAULT_CAMERA, viewport });
+    const f = outroFrame(tl, viewport.width / viewport.height)!;
+    assert.ok(Math.abs(end.zoom - (f.zoom + framingFor(viewport).zoomOffset)) < 1e-9);
+    assert.equal(end.pitch, 0);
+    assert.ok(f.lift > 0, 'anchor above frame centre, clear of the statistics');
+    // The centre sits due south of the anchor (north-up), by the lift.
+    assert.ok(end.center[1] < f.anchor[1]);
+  }
+});
+
+test('closing: the camera slows to a stop — velocity → 0 on the final frame, both pacings', () => {
+  const frameMs = 1000 / 60;
+  for (const stops of [MIXED, REF_MEDIUM, WORLD]) {
+    for (const pacing of BOTH) {
+      const tl = outroTimeline(stops, pacing);
+      const last = tl.segments.at(-1)!;
+      let peakZ = 0;
+      let peakC = 0;
+      let prev = poseAt(tl, last.startMs, DEFAULT_CAMERA);
+      for (let t = last.startMs + frameMs; t <= tl.totalMs; t += frameMs) {
+        const p = poseAt(tl, t, DEFAULT_CAMERA);
+        peakZ = Math.max(peakZ, Math.abs(p.zoom - prev.zoom));
+        peakC = Math.max(peakC, distanceKmLL(p.center, prev.center));
+        prev = p;
+      }
+      const a = poseAt(tl, tl.totalMs - frameMs, DEFAULT_CAMERA);
+      const b = poseAt(tl, tl.totalMs, DEFAULT_CAMERA);
+      const dz = Math.abs(b.zoom - a.zoom);
+      const dc = distanceKmLL(a.center, b.center);
+      const label = `${stops.length} stops ${pacing}`;
+      assert.ok(peakZ > 1e-3, `${label}: it does pull back`);
+      assert.ok(dz < 0.002 * peakZ, `${label}: zoom still moving ${dz} (peak ${peakZ})`);
+      assert.ok(dc <= 0.01 * peakC + 1e-6, `${label}: centre still moving ${dc} km (peak ${peakC})`);
+      assert.ok(Math.abs(b.pitch - a.pitch) < 0.002, `${label}: pitch still moving`);
+    }
+  }
+});
+
+test('closing: C1 at the join — the last flight hands over without a jolt', () => {
+  const h = 1000 / 120;
+  for (const stops of [MIXED, REF_MEDIUM]) {
+    for (const pacing of BOTH) {
+      const tl = outroTimeline(stops, pacing);
+      const j = tl.segments.at(-1)!.startMs;
+      const v = (t0: number) => distanceKmLL(poseAt(tl, t0, DEFAULT_CAMERA).center, poseAt(tl, t0 + h, DEFAULT_CAMERA).center);
+      const before = v(j - h);
+      const after = v(j);
+      // Centre speed carries across the join (the damper sees one target).
+      assert.ok(Math.abs(after - before) <= 0.25 * Math.max(before, after) + 1e-3, `${pacing}: ${before} → ${after} km/frame`);
+    }
+  }
+});
+
+test('closing: endingZoomOut off holds the last stop', () => {
+  const tl = outroTimeline(MIXED, 'auto');
+  const opts = { ...DEFAULT_CAMERA, endingZoomOut: false };
+  const last = tl.segments.at(-1)!;
+  const a = poseAt(tl, last.startMs + 400, opts);
+  const b = poseAt(tl, tl.totalMs, opts);
+  assert.ok(Math.abs(a.zoom - b.zoom) < 1e-12);
+  assert.equal(b.pitch, DEFAULT_CAMERA.pitch);
+});
+
+test('closing: scrubbing to the end equals playing to it', () => {
+  const tl = outroTimeline(WORLD, 'auto');
+  const last = tl.segments.at(-1)!;
+  const ts: number[] = [];
+  for (let t = last.startMs; t <= tl.totalMs; t += 37) ts.push(t);
+  const forward = ts.map((t) => poseAt(tl, t, DEFAULT_CAMERA));
+  const backward = [...ts].reverse().map((t) => poseAt(tl, t, DEFAULT_CAMERA)).reverse();
+  assert.deepEqual(forward, backward);
+});
+
+function distanceKmLL(a: [number, number], b: [number, number]): number {
+  const r = Math.PI / 180;
+  const h =
+    Math.sin(((b[1] - a[1]) * r) / 2) ** 2 +
+    Math.cos(a[1] * r) * Math.cos(b[1] * r) * Math.sin(((b[0] - a[0]) * r) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}

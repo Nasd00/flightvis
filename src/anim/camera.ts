@@ -18,8 +18,16 @@
  * rotates while the camera is resting at a stop.
  */
 
-import { bearing, bearingDelta, type LngLat } from '../geo/greatCircle';
-import { cameraPathFor, sampleCameraPath, type PathZooms } from './cameraPath';
+import {
+  bearing,
+  bearingDelta,
+  distanceKm,
+  EARTH_RADIUS_KM,
+  interpolate,
+  type LngLat,
+} from '../geo/greatCircle';
+import { cameraPathFor, outroEase, sampleCameraPath, type PathZooms } from './cameraPath';
+import { outroAnchor, placesOf, statsBandTop, tripStats } from './stats';
 import { flightT, type FrameState, type Timeline } from './timeline';
 
 export type CameraMode = 'follow' | 'heading' | 'overview' | 'orbit';
@@ -35,7 +43,10 @@ export interface CameraOptions {
   mode: CameraMode;
   /** Zoom out from space on the first stop. */
   startingZoomIn: boolean;
-  /** Pull back to the full route at the end. */
+  /**
+   * Close on the trip's centre of gravity (FV-35): pull back over the final
+   * dwell and slow to a stop on the closing composition (`outroFrame`).
+   */
   endingZoomOut: boolean;
   /** Camera tilt in degrees at cruise. */
   pitch: number;
@@ -339,11 +350,199 @@ const PATH_ZOOMS = (timeline: Timeline): PathZooms => ({
 
 /**
  * Framing centre at `frame`: the decoupled camera path (`cameraPath.ts`), not
- * the aircraft. Precomputed once per timeline.
+ * the aircraft. Precomputed once per timeline. With `outro`, the path's final
+ * dwell glides to the closing anchor (FV-35).
  */
-export function cameraCenter(timeline: Timeline, frame: FrameState): LngLat {
+export function cameraCenter(timeline: Timeline, frame: FrameState, outro = false): LngLat {
   if (timeline.stops.length === 0) return frame.position;
-  return sampleCameraPath(cameraPathFor(timeline, PATH_ZOOMS(timeline)), frame.timeMs);
+  const anchor = outro ? closingAnchor(timeline) : null;
+  return sampleCameraPath(cameraPathFor(timeline, PATH_ZOOMS(timeline), anchor), frame.timeMs);
+}
+
+/* ------------------------------------------------------------------ *
+ * Closing composition (FV-35). `docs/SPEC.md` §4 "Closing screen".
+ * ------------------------------------------------------------------ */
+
+/**
+ * The widest the closing shot may pull back, in reference-frame zoom: the
+ * floor on `outroFrame().zoom`. At 2.0 the globe's diameter is ~1.05× the
+ * frame's short side at 40° latitude (0.8× at the equator) — a whole
+ * hemisphere, not a marble. A trip wider than that is framed on its anchor
+ * and lets the outliers go.
+ */
+export const OUTRO_MAX_ZOOM_OUT = 2.0;
+
+/**
+ * The part of the frame the visited places are fitted into, fractions of
+ * output height (`top`, `clearance`) and width (`side`). The bottom edge is
+ * the top of the statistics band (`statsBandTop`) less `clearance`; `top`
+ * leaves room for the place pills, which stand above their dots.
+ */
+export const OUTRO_FRAME = { top: 0.15, side: 0.11, clearance: 0.05 } as const;
+
+/** The closing composition, in reference-frame zoom. */
+export interface OutroFrame {
+  /** The point composed around (`closingAnchor`). */
+  anchor: LngLat;
+  /** Tightest zoom that frames every stop, clamped to `[OUTRO_MAX_ZOOM_OUT, start]`. */
+  zoom: number;
+  /** How far above frame centre the anchor sits, fraction of output height. */
+  lift: number;
+}
+
+/** Aspect the camera composes for when no viewport is given: the reference's 16:9. */
+const REFERENCE_ASPECT = 16 / 9;
+
+const aspectOf = (viewport?: Viewport): number =>
+  viewport && viewport.width > 0 && viewport.height > 0
+    ? viewport.width / viewport.height
+    : REFERENCE_ASPECT;
+
+/** Globe radius on screen, reference-frame px, at zoom `z` centred on `lat` (MapLibre globe). */
+function globeRadiusPx(zoom: number, lat: number): number {
+  return (512 * 2 ** zoom) / (2 * Math.PI * Math.cos((clamp(lat, -85, 85) * Math.PI) / 180));
+}
+
+/** The fitting window at `aspect`, in reference-frame px about the anchor. */
+interface OutroWindow {
+  halfW: number;
+  halfH: number;
+  /** Anchor height above frame centre, fraction of output height. */
+  lift: number;
+}
+
+function outroWindow(timeline: Timeline, aspect: number): OutroWindow {
+  const W = REFERENCE_SHORT_SIDE * Math.max(1, aspect);
+  const H = REFERENCE_SHORT_SIDE / Math.min(1, aspect);
+  const bottom = statsBandTop(tripStats(timeline.stops, timeline.legs), aspect) - OUTRO_FRAME.clearance;
+  const top = Math.min(OUTRO_FRAME.top, bottom - 0.1);
+  return {
+    halfW: (0.5 - OUTRO_FRAME.side) * W,
+    halfH: ((bottom - top) / 2) * H,
+    lift: 0.5 - (top + bottom) / 2,
+  };
+}
+
+/**
+ * Stop offsets from `anchor` on the globe's orthographic projection, in globe
+ * radii (x east, y north). Past the horizon counts as the rim, which no zoom
+ * can fit.
+ */
+function offsets(timeline: Timeline, anchor: LngLat): Array<{ x: number; y: number; hidden: boolean }> {
+  return timeline.stops.map((s) => {
+    const raw = distanceKm(anchor, s.coord) / EARTH_RADIUS_KM;
+    const d = Math.min(Math.PI / 2, raw);
+    if (d < 1e-9) return { x: 0, y: 0, hidden: false };
+    const b = (bearing(anchor, s.coord) * Math.PI) / 180;
+    return { x: Math.sin(d) * Math.sin(b), y: Math.sin(d) * Math.cos(b), hidden: raw >= Math.PI / 2 };
+  });
+}
+
+/** Tightest zoom that holds every stop inside `win` about `anchor` (unclamped). */
+function fitZoom(timeline: Timeline, anchor: LngLat, win: OutroWindow): number {
+  let mx = 0;
+  let my = 0;
+  for (const o of offsets(timeline, anchor)) {
+    mx = Math.max(mx, Math.abs(o.x));
+    my = Math.max(my, Math.abs(o.y));
+  }
+  if (mx === 0 && my === 0) return Infinity;
+  const radius = Math.min(mx > 0 ? win.halfW / mx : Infinity, my > 0 ? win.halfH / my : Infinity);
+  const cosLat = Math.cos((clamp(anchor[1], -85, 85) * Math.PI) / 180);
+  return Math.log2((radius * 2 * Math.PI * cosLat) / 512);
+}
+
+/** How many stops land inside `win` about `anchor` at `zoom`. */
+function stopsInside(timeline: Timeline, anchor: LngLat, win: OutroWindow, zoom: number): number {
+  const r = globeRadiusPx(zoom, anchor[1]);
+  return offsets(timeline, anchor).filter(
+    (o) => !o.hidden && Math.abs(o.x) * r <= win.halfW && Math.abs(o.y) * r <= win.halfH,
+  ).length;
+}
+
+/** Steps toward each place tried when the trip is too wide to frame whole. */
+const ANCHOR_STEPS = [0.25, 0.5, 0.75] as const;
+
+const anchorCache = new WeakMap<Timeline, LngLat | null>();
+
+/**
+ * The point the closing shot is composed around, aspect-independent (so the
+ * camera path, cached per timeline, can glide to it).
+ *
+ * `outroAnchor` — the visit-weighted centroid pulled toward the most-visited
+ * place — unless, at 16:9, the trip is too wide to frame whole even at
+ * `OUTRO_MAX_ZOOM_OUT`. Then the anchor may step a quarter, half or three
+ * quarters of the way toward a visited place if that captures more places;
+ * ties keep the smallest step, so it moves only when it gains a place.
+ */
+export function closingAnchor(timeline: Timeline): LngLat | null {
+  const hit = anchorCache.get(timeline);
+  if (hit !== undefined) return hit;
+  let anchor = outroAnchor(timeline.stops);
+  if (anchor && timeline.segments.length > 1) {
+    const win = outroWindow(timeline, REFERENCE_ASPECT);
+    if (fitZoom(timeline, anchor, win) < OUTRO_MAX_ZOOM_OUT) {
+      const base = anchor;
+      let best = stopsInside(timeline, base, win, OUTRO_MAX_ZOOM_OUT);
+      for (const step of ANCHOR_STEPS) {
+        for (const p of placesOf(timeline.stops)) {
+          const c = interpolate(base, p.coord, step);
+          const n = stopsInside(timeline, c, win, OUTRO_MAX_ZOOM_OUT);
+          if (n > best) {
+            best = n;
+            anchor = c;
+          }
+        }
+      }
+    }
+  }
+  anchorCache.set(timeline, anchor);
+  return anchor;
+}
+
+const outroCache = new WeakMap<Timeline, Map<number, OutroFrame | null>>();
+
+/**
+ * The closing composition for `timeline` at `aspect` (width / height).
+ *
+ * The anchor is `closingAnchor`, lifted to the middle of the fitting window —
+ * the frame above the statistics band — and the zoom is the tightest at which
+ * every stop lands inside that window, measured on the globe's orthographic
+ * projection about the anchor. Clamped below by `OUTRO_MAX_ZOOM_OUT` and above
+ * by the zoom the last stop rests at, so the ending only ever pulls back.
+ * Cached per timeline and aspect.
+ */
+export function outroFrame(timeline: Timeline, aspect: number = REFERENCE_ASPECT): OutroFrame | null {
+  let byAspect = outroCache.get(timeline);
+  if (!byAspect) {
+    byAspect = new Map();
+    outroCache.set(timeline, byAspect);
+  }
+  const hit = byAspect.get(aspect);
+  if (hit !== undefined) return hit;
+
+  const anchor = closingAnchor(timeline);
+  let frame: OutroFrame | null = null;
+  if (anchor) {
+    const win = outroWindow(timeline, aspect);
+    const start = boundaryZoom(timeline, timeline.stops.length - 1);
+    const zoom = Math.min(start, Math.max(OUTRO_MAX_ZOOM_OUT, fitZoom(timeline, anchor, win)));
+    frame = { anchor, zoom, lift: win.lift };
+  }
+  byAspect.set(aspect, frame);
+  return frame;
+}
+
+/** The point `km` from `from` on initial course `course` (degrees). */
+function destination(from: LngLat, course: number, km: number): LngLat {
+  const d = km / EARTH_RADIUS_KM;
+  const b = (course * Math.PI) / 180;
+  const p1 = (from[1] * Math.PI) / 180;
+  const l1 = (from[0] * Math.PI) / 180;
+  const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(b));
+  const l2 =
+    l1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+  return [(l2 * 180) / Math.PI, (p2 * 180) / Math.PI];
 }
 
 /**
@@ -426,8 +625,9 @@ function referencePose(
   options: CameraOptions,
   overview: OverviewFrame | null,
 ): CameraPose {
+  const closing = options.endingZoomOut && options.mode !== 'overview' && options.mode !== 'orbit';
   const base: CameraPose = {
-    center: cameraCenter(timeline, frame),
+    center: cameraCenter(timeline, frame, closing),
     zoom: zoomFor(timeline, frame),
     // North-up everywhere but `heading` mode; `orbit` adds its own turn below.
     bearing: options.mode === 'heading' ? headingBearing(timeline, frame) : 0,
@@ -461,26 +661,30 @@ function referencePose(
     return { ...base, zoom: wide + (base.zoom - wide) * t, pitch: options.pitch * t };
   }
 
-  // Outro: pull back to the whole route once the last stop is reached. The
-  // bearing is deliberately left alone — unwinding it here would rotate the
-  // camera through the final dwell, which is exactly what FV-05 removes.
+  // Outro (FV-35): over the final dwell, pull back to the closing composition
+  // and slow to a stop on the last frame. The centre is already gliding to the
+  // closing anchor on the camera path; here the zoom eases to the closing
+  // zoom, the pitch to top-down, and the centre is offset screen-down so the
+  // anchor rises above the statistics band. Everything rides `outroEase`, so
+  // velocity is zero at both ends. The bearing is deliberately left alone —
+  // unwinding it here would rotate the camera through the final dwell, which
+  // is exactly what FV-05 removes.
   const last = timeline.segments[timeline.segments.length - 1];
-  if (
-    options.endingZoomOut &&
-    overview &&
-    frame.segment === last &&
-    last.kind === 'dwell'
-  ) {
-    const t = introOutroT(frame.segmentT);
-    return {
-      ...base,
-      center: [
-        base.center[0] + (overview.center[0] - base.center[0]) * t,
-        base.center[1] + (overview.center[1] - base.center[1]) * t,
-      ],
-      zoom: base.zoom + (overview.zoom - base.zoom) * t,
-      pitch: options.pitch * (1 - t),
-    };
+  if (closing && frame.segment === last && last.kind === 'dwell' && timeline.segments.length > 1) {
+    const end = outroFrame(timeline, aspectOf(options.viewport));
+    if (end) {
+      const t = outroEase(frame.segmentT);
+      const zoom = base.zoom + (end.zoom - base.zoom) * t;
+      const H = REFERENCE_SHORT_SIDE / Math.min(1, aspectOf(options.viewport));
+      const lat = base.center[1];
+      const angle = Math.asin(clamp((end.lift * H) / globeRadiusPx(zoom, lat), -1, 1));
+      return {
+        ...base,
+        center: destination(base.center, base.bearing + 180, angle * EARTH_RADIUS_KM * t),
+        zoom,
+        pitch: options.pitch * (1 - t),
+      };
+    }
   }
 
   return base;

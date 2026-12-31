@@ -23,6 +23,14 @@
  *    falls off as ω⁻⁴, so the result is C² and smoother; sampling it with a
  *    Catmull-Rom spline keeps it C¹ between samples.
  *
+ * 4. **Closing keyframe (FV-35).** Through the final dwell the target glides
+ *    from the last stop's anchor to the closing anchor (`stats.ts`
+ *    `outroAnchor`) on `outroEase`, which leaves the last flight at rest and
+ *    arrives at rest on the final frame. It goes through the same damper, so
+ *    the join with the last flight is as smooth as any other, and the
+ *    backward pass starts from rest at the end: zero velocity on the last
+ *    frame.
+ *
  * All of it is a pure function of the timeline, computed once and cached per
  * timeline object; each frame is a table lookup. Scrubbing to `t` and playing
  * to `t` read the same table, so hard invariant 1 holds by construction.
@@ -70,6 +78,19 @@ export const FRAME_HOLD = 0.5;
 export function frameSpanKm(zoom: number, lat: number): number {
   const kmPerPx = (2 * Math.PI * EARTH_RADIUS_KM * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** zoom);
   return kmPerPx * 800;
+}
+
+/**
+ * Progress through the closing pull-back (FV-35), for centre, zoom and pitch
+ * alike: `smootherstep(1 − (1 − t)²)`. Zero velocity and acceleration at both
+ * ends, like every other join, but front-loaded: the time warp moves the peak
+ * speed to t ≈ 0.29 and leaves a long, decelerating tail, so the camera is
+ * visibly *slowing to a stop* while the statistics appear.
+ */
+export function outroEase(t: number): number {
+  const x = Math.min(1, Math.max(0, t));
+  const r = 1 - x;
+  return smootherstep(1 - r * r);
 }
 
 /** The zoom the path is framed for at each stop and on each leg. */
@@ -175,9 +196,16 @@ function targetAt(
   anchors: ReturnType<typeof cameraAnchors>,
   segIndex: number,
   timeMs: number,
+  outro: LngLat | null,
 ): Vec3 {
   const seg = timeline.segments[segIndex];
-  if (seg.kind === 'dwell') return toVec3(anchors.stopsAt[seg.stopIndex]);
+  if (seg.kind === 'dwell') {
+    const at = toVec3(anchors.stopsAt[seg.stopIndex]);
+    const final = segIndex === timeline.segments.length - 1 && segIndex > 0;
+    if (!outro || !final || seg.durationMs <= 0) return at;
+    const u = (timeMs - seg.startMs) / seg.durationMs;
+    return slerpVec(at, toVec3(outro), outroEase(u));
+  }
   const i = seg.legIndex;
   const leg = timeline.legs[i];
   const hold = seg.holdMs ?? 0;
@@ -220,7 +248,15 @@ function damp(a: Float64Array, alpha: number, reverse: boolean): void {
   }
 }
 
-export function buildCameraPath(timeline: Timeline, zooms: PathZooms): CameraPath {
+/**
+ * `outro`: the closing anchor the final dwell glides to (FV-35), or `null`
+ * for a camera that stays on the last stop.
+ */
+export function buildCameraPath(
+  timeline: Timeline,
+  zooms: PathZooms,
+  outro: LngLat | null = null,
+): CameraPath {
   const n = Math.max(2, Math.ceil(timeline.totalMs / PATH_STEP_MS) + 1);
   const x = new Float64Array(n);
   const y = new Float64Array(n);
@@ -235,7 +271,7 @@ export function buildCameraPath(timeline: Timeline, zooms: PathZooms): CameraPat
   for (let i = 0; i < n; i++) {
     const t = Math.min(i * PATH_STEP_MS, timeline.totalMs);
     while (k < segs.length - 1 && t >= segs[k + 1].startMs) k++;
-    const [vx, vy, vz] = targetAt(timeline, anchors, k, t);
+    const [vx, vy, vz] = targetAt(timeline, anchors, k, t, outro);
     x[i] = vx;
     y[i] = vy;
     z[i] = vz;
@@ -271,14 +307,28 @@ export function sampleCameraPath(path: CameraPath, timeMs: number): LngLat {
   return toLngLat(catmull(path.x, i, u), catmull(path.y, i, u), catmull(path.z, i, u));
 }
 
-const cache = new WeakMap<Timeline, CameraPath>();
+const cache = new WeakMap<Timeline, { plain?: CameraPath; outro?: CameraPath }>();
 
-/** `buildCameraPath`, memoised per timeline object. */
-export function cameraPathFor(timeline: Timeline, zooms: PathZooms): CameraPath {
-  let path = cache.get(timeline);
+/**
+ * `buildCameraPath`, memoised per timeline object — one path with the closing
+ * keyframe and one without, since `endingZoomOut` can be toggled. `outro` is
+ * a pure function of the timeline's stops, so the timeline is a sound key.
+ */
+export function cameraPathFor(
+  timeline: Timeline,
+  zooms: PathZooms,
+  outro: LngLat | null = null,
+): CameraPath {
+  let entry = cache.get(timeline);
+  if (!entry) {
+    entry = {};
+    cache.set(timeline, entry);
+  }
+  const key = outro ? 'outro' : 'plain';
+  let path = entry[key];
   if (!path) {
-    path = buildCameraPath(timeline, zooms);
-    cache.set(timeline, path);
+    path = buildCameraPath(timeline, zooms, outro);
+    entry[key] = path;
   }
   return path;
 }
