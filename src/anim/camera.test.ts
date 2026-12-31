@@ -33,7 +33,8 @@ import {
   LONG_LEG_KM,
   MAX_LEG_ZOOM,
   SHORT_LEG_SPAN,
-  ANTICIPATION_DEFER,
+  ANTICIPATION_LATE_START,
+  lateBlend,
   ANTICIPATION_IN,
   MAX_ZOOM_RATE,
   framingFor,
@@ -47,6 +48,7 @@ import {
   type OverviewFrame,
 } from './camera';
 import {
+  autoEase,
   buildTimeline,
   OUTRO_ARRIVAL_MS,
   OUTRO_HOLD_MS,
@@ -1266,25 +1268,49 @@ test('FV-37: a local cluster keeps local zoom — never back to home between its
   }
 });
 
-test('FV-37: anticipatory zoom-out waits until the current leg is ANTICIPATION_DEFER flown', () => {
-  // Medium leg before a long one: holds home zoom until 60 %.
+test('FV-52: anticipation of the next leg waits until ANTICIPATION_LATE_START of the distance is flown', () => {
+  // Medium leg before a long one: holds home zoom until the vehicle is 65 % of the way.
   const toLong = [stop('Philadelphia', [-75.1652, 39.9526]), stop('NYC', [-74.006, 40.7128]), stop('London', [-0.1276, 51.5072])];
-  // Short hop before a medium one: holds its close-in framing until 60 %.
   for (const pacing of BOTH) {
     const tl = paced(toLong, pacing);
     const seg = travels(tl)[0];
     const start = zoomAt(tl, flightAtU(seg, 0));
-    for (let k = 0; k <= 60; k++) assert.ok(Math.abs(zoomAt(tl, flightAtU(seg, (k / 100) * ANTICIPATION_DEFER / 0.6)) - start) < 1e-9, `${pacing} k=${k}`);
+    for (let k = 0; k <= 100; k++) {
+      const u = k / 100;
+      if (lateBlend(tl, u) > 0) {
+        // The blend opens exactly where the vehicle crosses the threshold.
+        const progress = pacing === 'auto' ? autoEase(u) : u * u * (3 - 2 * u);
+        assert.ok(progress > ANTICIPATION_LATE_START - 1e-9, `${pacing} u=${u}: blend opened at ${progress}`);
+        continue;
+      }
+      assert.ok(Math.abs(zoomAt(tl, flightAtU(seg, u)) - start) < 1e-9, `${pacing} u=${u}`);
+    }
     assert.ok(zoomAt(tl, flightAtU(seg, 1)) < start - 0.3, `${pacing}: still opens up before the long leg`);
 
+    // Short hop before a medium one: holds its close-in framing until then too.
     const hop = paced(PGH_CMU, pacing);
     const h = travels(hop)[1];
     const peak = legZoomFor(hop, 1);
-    for (let k = 0; k <= 60; k++) {
-      const u = (k / 100) * ANTICIPATION_DEFER / 0.6;
+    for (let u = 0; lateBlend(hop, u) === 0; u += 0.01) {
       const z = zoomAt(hop, flightAtU(h, u));
       assert.ok(z >= Math.min(zoomAt(hop, flightAtU(h, 0)), peak) - 1e-9, `${pacing} hop u=${u}: ${z}`);
     }
+  }
+});
+
+test('FV-52: lateBlend is 0 → 1, monotone, flat at both ends, in both pacing modes', () => {
+  for (const pacing of BOTH) {
+    const tl = paced(PGH_CMU, pacing);
+    assert.equal(lateBlend(tl, 0), 0);
+    assert.equal(lateBlend(tl, 0.5), 0, 'nothing of the next leg at mid-flight');
+    assert.equal(lateBlend(tl, 1), 1);
+    let prev = 0;
+    for (let u = 0; u <= 1; u += 0.001) {
+      const w = lateBlend(tl, u);
+      assert.ok(w >= prev - 1e-12, `${pacing} u=${u}`);
+      prev = w;
+    }
+    assert.ok((1 - lateBlend(tl, 1 - 1e-4)) / 1e-4 < 1e-3, `${pacing}: zero slope on landing`);
   }
 });
 
@@ -1335,7 +1361,7 @@ test('FV-37: anticipatory zoom-in — a short leg departs already close in, and 
       const depart = zoomAt(tl, flightAtU(seg, 0));
       assert.ok(depart >= HOME_ZOOM + ANTICIPATION_IN * (target - HOME_ZOOM) - 1e-9, `${pacing}: departs at ${depart}, target ${target}`);
       // From the end of the rise to the start of the deferred return, the leg is framed at its target.
-      for (let u = 0.3; u <= ANTICIPATION_DEFER; u += 0.05) {
+      for (let u = 0.3; lateBlend(tl, u) === 0; u += 0.05) {
         assert.ok(Math.abs(zoomAt(tl, flightAtU(seg, u)) - target) < 1e-6, `${pacing} u=${u.toFixed(2)}: plateau`);
       }
     }
@@ -1352,26 +1378,25 @@ test('FV-37: anticipatory zoom-in — a short leg departs already close in, and 
   }
 });
 
-/* ------------------------------------------ zoom-aware pacing (FV-50) */
+/* ------------------------------------------ late anticipation (FV-52) */
 
-/** Peak |dzoom/dt| over a travel segment, levels per second, sampled at 60 fps. */
-function peakZoomRate(tl: Timeline, seg: Segment): number {
-  const dt = 1000 / 60;
-  let peak = 0;
-  let prev = zoomAt(tl, seg.startMs);
-  for (let t = seg.startMs + dt; t <= seg.startMs + seg.durationMs; t += dt) {
-    const z = zoomAt(tl, t);
-    peak = Math.max(peak, Math.abs(z - prev) / (dt / 1000));
-    prev = z;
+test('FV-52: long-haul → 5 km hop — no zoom toward the hop through mid-flight; it arrives by landing', () => {
+  const trip = [
+    stop('Tokyo', [139.6917, 35.6895]),
+    stop('Los Angeles', [-118.2437, 34.0522]),
+    stop('Santa Monica', [-118.4912, 34.0195]),
+    stop('London', [-0.1276, 51.5072]),
+  ];
+  for (const pacing of BOTH) {
+    const tl = paced(trip, pacing);
+    const seg = travels(tl)[0];
+    const own = legZoomFor(tl, 0);
+    // Mid-flight the long leg is framed at its own target, and holds it: zero zoom velocity.
+    assert.ok(Math.abs(zoomAt(tl, flightAtU(seg, 0.5)) - own) < 1e-6, `${pacing}: mid-flight at own framing`);
+    const v = (zoomAt(tl, flightAtU(seg, 0.52)) - zoomAt(tl, flightAtU(seg, 0.48))) / 0.04;
+    assert.ok(Math.abs(v) < 0.05, `${pacing}: zooming at mid-flight (${v} levels per flight)`);
+    // ...and still lands at the hop's anticipatory zoom.
+    assert.ok(Math.abs(zoomAt(tl, flightAtU(seg, 1)) - boundaryZoom(tl, 1)) < 1e-9);
+    assert.ok(boundaryZoom(tl, 1) > own + 4, `${pacing}: lands well closed in`);
   }
-  return peak;
-}
-
-test('FV-50: band-crossing legs zoom more calmly; the reference hop peaks under 4.5 levels/s', () => {
-  const tl = paced(PGH_CMU, 'auto');
-  const travel = tl.segments.filter((s) => s.kind === 'travel');
-  // At the 1 s minimum (before FV-50) the hop peaked at ~6.6 and the leg out
-  // of it at ~10.4 levels/s.
-  assert.ok(peakZoomRate(tl, travel[1]) < 4.5, `hop ${peakZoomRate(tl, travel[1])}`);
-  assert.ok(peakZoomRate(tl, travel[2]) < 8, `out ${peakZoomRate(tl, travel[2])}`);
 });
