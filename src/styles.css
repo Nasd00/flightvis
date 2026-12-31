@@ -1,6 +1,7 @@
 /* FlightVis — dark editor chrome floating over a full-bleed globe. */
 
 :root {
+  /* -- Colour ------------------------------------------------------------ */
   --bg: #070b16;
   --panel: rgba(14, 19, 34, 0.9);
   --panel-solid: #10162a;
@@ -10,7 +11,50 @@
   --accent: #ffb020;
   --accent-ink: #231600;
   --danger: #ff6b6b;
-  --radius: 12px;
+
+  /* Translucent fills, lightest to heaviest. Every piece of chrome that sits
+     on the panel picks one of these rather than inventing another alpha. */
+  --fill-1: var(--fill-1);
+  --fill-2: var(--fill-2);
+  --fill-3: var(--fill-3);
+  --fill-4: var(--fill-4);
+  --fill-5: var(--fill-5);
+  --fill-6: var(--fill-6);
+  --line-soft: var(--line-soft);
+  --accent-wash: var(--accent-wash);
+  --accent-wash-strong: var(--accent-wash-strong);
+
+  /* -- Spacing ----------------------------------------------------------- */
+  /* 4 px grid (docs/SPEC.md §5). New spacing comes from these steps. */
+  --sp-half: 2px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  /* The editor panel's gutter, off-grid since before the token set existed. */
+  --gutter: 18px;
+
+  /* -- Radii ------------------------------------------------------------- */
+  /* docs/SPEC.md §5 fixes three: controls, panels, pills. */
+  --radius-control: 6px;
+  --radius-panel: 10px;
+  --radius-pill: 999px;
+
+  /* -- Type -------------------------------------------------------------- */
+  --fs-app-title: 19px;
+  --fs-control-icon: 14px;
+  --fs-body: 13.5px;
+  --fs-button: 13px;
+  --fs-note: 12.5px;
+  --fs-control-sm: 12px;
+  --fs-meta: 11.5px;
+  --fs-caption: 11px;
+  --fs-code: 10.5px;
+
+  /* -- Elevation and layout ---------------------------------------------- */
+  --shadow-pop: 0 18px 40px rgba(0, 0, 0, 0.5);
   --panel-w: 376px;
   --bar-h: 72px;
 
@@ -46,17 +90,17 @@ body { background: var(--bg); overflow: hidden; }
   position: absolute;
   top: 50%; left: calc(var(--panel-w) + 50%);
   transform: translate(-50%, -50%);
-  display: grid; gap: 4px; justify-items: center;
+  display: grid; gap: var(--sp-1); justify-items: center;
   padding: 14px 20px;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-panel);
   backdrop-filter: blur(12px);
-  font-size: 14px;
+  font-size: var(--fs-control-icon);
   z-index: 3;
 }
 .fv-boot-error { border-color: var(--danger); max-width: 420px; text-align: center; }
-.fv-boot-error span { color: var(--muted); font-size: 12.5px; }
+.fv-boot-error span { color: var(--muted); font-size: var(--fs-note); }
 
 /* ---------------------------------------------------------------- panel -- */
 
@@ -72,28 +116,28 @@ body { background: var(--bg); overflow: hidden; }
   z-index: 2;
 }
 
-.fv-head { padding: 18px 18px 10px; }
+.fv-head { padding: var(--gutter) var(--gutter) 10px; }
 .fv-head h1 {
   margin: 0;
-  font-size: 19px;
+  font-size: var(--fs-app-title);
   letter-spacing: -0.01em;
 }
-.fv-head p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+.fv-head p { margin: var(--sp-1) 0 0; font-size: var(--fs-note); color: var(--muted); }
 
 /* --------------------------------------------------------------- search -- */
 
-.fv-search { position: relative; padding: 0 18px 12px; }
+.fv-search { position: relative; padding: 0 var(--gutter) var(--sp-3); }
 
 .fv-input,
 select,
 input[type='date'] {
   padding: 9px 11px;
   font: inherit;
-  font-size: 13.5px;
+  font-size: var(--fs-body);
   color: var(--text);
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--fill-1);
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
 }
 .fv-input,
 .fv-field select { width: 100%; }
@@ -110,7 +154,7 @@ input:focus-visible {
   position: absolute;
   right: 30px; top: 13px;
   width: 13px; height: 13px;
-  border: 2px solid rgba(255, 255, 255, 0.25);
+  border: 2px solid var(--fill-6);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: fv-spin 0.7s linear infinite;
@@ -119,13 +163,13 @@ input:focus-visible {
 
 .fv-results {
   position: absolute;
-  left: 18px; right: 18px; top: calc(100% - 4px);
-  margin: 0; padding: 4px;
+  left: var(--gutter); right: var(--gutter); top: calc(100% - var(--sp-1));
+  margin: 0; padding: var(--sp-1);
   list-style: none;
   background: var(--panel-solid);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-pop);
   max-height: 300px;
   overflow-y: auto;
   z-index: 5;
@@ -133,51 +177,51 @@ input:focus-visible {
 .fv-result {
   display: block;
   width: 100%;
-  padding: 8px 10px;
+  padding: var(--sp-2) 10px;
   text-align: left;
   background: none;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   color: inherit;
   cursor: pointer;
   font: inherit;
 }
-.fv-result.is-active { background: rgba(255, 176, 32, 0.16); }
-.fv-result-name { display: block; font-size: 13.5px; }
-.fv-result-context { display: block; font-size: 11.5px; color: var(--muted); }
-.fv-result-empty { padding: 10px; font-size: 12.5px; color: var(--muted); }
+.fv-result.is-active { background: var(--accent-wash-strong); }
+.fv-result-name { display: block; font-size: var(--fs-body); }
+.fv-result-context { display: block; font-size: var(--fs-meta); color: var(--muted); }
+.fv-result-empty { padding: 10px; font-size: var(--fs-note); color: var(--muted); }
 
 /* ---------------------------------------------------------------- stops -- */
 
-.fv-panel-scroll { flex: 1; overflow-y: auto; padding: 0 18px; }
+.fv-panel-scroll { flex: 1; overflow-y: auto; padding: 0 var(--gutter); }
 
 .fv-empty {
   margin: 10px 2px;
-  font-size: 12.5px;
+  font-size: var(--fs-note);
   line-height: 1.55;
   color: var(--muted);
 }
 
 .fv-stops { margin: 0; padding: 0; list-style: none; }
 
-.fv-stop { border-radius: 10px; }
-.fv-stop.is-active { background: rgba(255, 176, 32, 0.1); }
+.fv-stop { border-radius: var(--radius-panel); }
+.fv-stop.is-active { background: var(--accent-wash); }
 
 .fv-leg {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
   padding: 2px 0 2px 13px;
   margin-left: 11px;
-  border-left: 2px dashed rgba(255, 255, 255, 0.2);
+  border-left: 2px dashed var(--line-soft);
 }
 .fv-mode {
   width: auto;
   padding: 2px 6px;
-  font-size: 11px;
-  border-radius: 6px;
+  font-size: var(--fs-caption);
+  border-radius: var(--radius-control);
 }
-.fv-leg-dist { font-size: 11px; color: var(--muted); }
+.fv-leg-dist { font-size: var(--fs-caption); color: var(--muted); }
 
 /*
  * Grid rather than a flex row: a date input has a large intrinsic minimum
@@ -191,7 +235,7 @@ input:focus-visible {
     'idx name actions'
     'idx date date';
   align-items: center;
-  gap: 4px 8px;
+  gap: var(--sp-1) var(--sp-2);
   padding: 6px;
 }
 
@@ -201,9 +245,9 @@ input:focus-visible {
   display: grid;
   place-items: center;
   width: 22px; height: 22px;
-  font-size: 11px;
+  font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--fill-4);
   border-radius: 50%;
 }
 .fv-stop.is-active .fv-stop-index { background: var(--accent); color: var(--accent-ink); }
@@ -222,15 +266,15 @@ input:focus-visible {
 .fv-stop-main:hover .fv-stop-name { color: var(--accent); }
 .fv-stop-name,
 .fv-stop-context { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fv-stop-name { font-size: 13.5px; }
-.fv-stop-context { font-size: 11px; color: var(--muted); }
+.fv-stop-name { font-size: var(--fs-body); }
+.fv-stop-context { font-size: var(--fs-caption); color: var(--muted); }
 
 .fv-date {
   grid-area: date;
   justify-self: start;
   width: auto;
   padding: 2px 6px;
-  font-size: 11px;
+  font-size: var(--fs-caption);
   color: var(--muted);
   background: transparent;
   border-color: transparent;
@@ -238,27 +282,27 @@ input:focus-visible {
 .fv-date:hover,
 .fv-date:focus { color: var(--text); border-color: var(--border); }
 
-.fv-stop-actions { grid-area: actions; align-self: start; display: flex; gap: 2px; }
+.fv-stop-actions { grid-area: actions; align-self: start; display: flex; gap: var(--sp-half); }
 .fv-stop-actions button {
   width: 22px; height: 22px;
   display: grid;
   place-items: center;
-  font-size: 12px;
+  font-size: var(--fs-control-sm);
   line-height: 1;
   color: var(--muted);
   background: none;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   cursor: pointer;
 }
-.fv-stop-actions button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+.fv-stop-actions button:hover:not(:disabled) { background: var(--fill-5); color: var(--text); }
 .fv-stop-actions button:disabled { opacity: 0.3; cursor: default; }
 .fv-remove:hover:not(:disabled) { color: var(--danger) !important; }
 
 /* ------------------------------------------------------------- settings -- */
 
 .fv-settings {
-  padding: 14px 18px 16px;
+  padding: 14px var(--gutter) var(--sp-4);
   border-top: 1px solid var(--border);
   display: grid;
   gap: 10px;
@@ -266,9 +310,9 @@ input:focus-visible {
 
 .fv-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
-.fv-field { display: grid; gap: 4px; }
+.fv-field { display: grid; gap: var(--sp-1); }
 .fv-field > span {
-  font-size: 11px;
+  font-size: var(--fs-caption);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
@@ -277,16 +321,16 @@ input:focus-visible {
 
 input[type='range'] { width: 100%; accent-color: var(--accent); }
 
-.fv-actions { display: flex; gap: 8px; }
+.fv-actions { display: flex; gap: var(--sp-2); }
 
 .fv-primary,
 .fv-ghost {
   flex: 1;
   padding: 9px 12px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-button);
   font-weight: 600;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   cursor: pointer;
 }
 .fv-primary {
@@ -296,7 +340,7 @@ input[type='range'] { width: 100%; accent-color: var(--accent); }
 }
 .fv-ghost {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--fill-2);
   border: 1px solid var(--border);
 }
 .fv-primary:disabled,
@@ -304,13 +348,13 @@ input[type='range'] { width: 100%; accent-color: var(--accent); }
 
 .fv-summary,
 .fv-notice,
-.fv-hint { margin: 0; font-size: 11.5px; color: var(--muted); }
+.fv-hint { margin: 0; font-size: var(--fs-meta); color: var(--muted); }
 .fv-notice { color: var(--accent); }
 .fv-hint code {
   padding: 1px 4px;
-  font-size: 10.5px;
-  background: rgba(255, 255, 255, 0.09);
-  border-radius: 4px;
+  font-size: var(--fs-code);
+  background: var(--fill-3);
+  border-radius: var(--radius-control);
 }
 
 /* ---------------------------------------------------------------- bar ---- */
@@ -330,7 +374,7 @@ input[type='range'] { width: 100%; accent-color: var(--accent); }
   align-items: center;
   gap: 14px;
   height: 100%;
-  padding: 0 18px;
+  padding: 0 var(--gutter);
 }
 
 .fv-play {
@@ -338,7 +382,7 @@ input[type='range'] { width: 100%; accent-color: var(--accent); }
   width: 42px; height: 42px;
   display: grid;
   place-items: center;
-  font-size: 14px;
+  font-size: var(--fs-control-icon);
   color: var(--accent-ink);
   background: var(--accent);
   border: 0;
@@ -347,13 +391,13 @@ input[type='range'] { width: 100%; accent-color: var(--accent); }
 }
 .fv-play:disabled { opacity: 0.35; cursor: default; }
 
-.fv-scrub { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.fv-scrub { flex: 1; min-width: 0; display: grid; gap: var(--sp-half); }
 
 .fv-readout {
   display: flex;
   align-items: baseline;
-  gap: 12px;
-  font-size: 11.5px;
+  gap: var(--sp-3);
+  font-size: var(--fs-meta);
   color: var(--muted);
 }
 .fv-clock { font-variant-numeric: tabular-nums; }
@@ -368,7 +412,7 @@ input[type='range'] { width: 100%; accent-color: var(--accent); }
 .fv-dist { font-variant-numeric: tabular-nums; }
 
 .fv-speed { flex: none; }
-.fv-speed select { width: auto; padding: 5px 7px; font-size: 12px; }
+.fv-speed select { width: auto; padding: 5px 7px; font-size: var(--fs-control-sm); }
 .fv-bar .fv-ghost { flex: none; }
 
 /* ------------------------------------------------------------- vehicle --- */
