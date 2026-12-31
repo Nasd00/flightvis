@@ -64,5 +64,7 @@ export function applyDocument(doc: SavedTrip, history: HistoryState): void {
   // leak into the next, and the default for an old save is off (FV-09).
   useStyleStore.getState().setShowUpcomingRoute(full.showUpcomingRoute ?? false);
   usePlaybackStore.getState().setDurationSec(clampDuration(full.durationSec));
+  // Absent means manual: a trip saved before FV-28 keeps its fixed length.
+  usePlaybackStore.setState({ pacing: full.pacing ?? 'manual' });
   useHistoryStore.getState().load(history);
 }
