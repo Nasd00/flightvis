@@ -247,7 +247,7 @@ pitch.** There is no bearing rotation anywhere.
 """),
 
     issue("FV-06", "Decouple preview framerate from export framerate",
-          "M1 Motion feel", "B", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-02"], body="""
+          "M1 Motion feel", "B", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-02", "FV-03"], body="""
 **Objective** — Preview should stay responsive while editing; the exported file
 should be smooth. These are different budgets and should not share a number.
 
@@ -272,7 +272,7 @@ intensive like 24fps".
 """),
 
     issue("FV-07", "Route line weight and per-leg colour",
-          "M1 Motion feel", "A", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-03"], body="""
+          "M1 Motion feel", "A", "P1", extra_labels=["from-user-feedback"], blocked_by=["FV-03", "FV-02"], body="""
 **Objective** — Routes currently read as thin and uniform. The reference uses a
 distinct saturated hue per leg at a noticeably heavier weight, building a
 coloured web as the trip accumulates.
@@ -297,7 +297,7 @@ we could maybe create a settings tab for the thickness".
 - A leg keeps its colour when a stop is reordered or renamed.
 - Line weight is adjustable and persists.
 
-**Touches** — `src/map/layers/RouteLayer.ts`, `src/map/palette.ts` (new), `src/store/style.ts`
+**Touches** — `src/map/layers/route.ts`, `src/map/palette.ts` (new), `src/store/style.ts`
 """),
 
     issue("FV-08", "Arrival ring animation",
@@ -323,7 +323,7 @@ the Washington D.C. marker.
 - The ring appears in exported frames.
 - No ring on the first stop's initial dwell (nothing has arrived yet).
 
-**Touches** — `src/map/layers/StopLayer.ts`
+**Touches** — `src/map/layers/stops.ts`
 """),
 
     issue("FV-09", "Toggle for the upcoming-route dotted line, default off",
@@ -346,7 +346,7 @@ this on and off, defaulted to off".
 - With it off, no `setData` calls are made for the ahead source.
 - Setting persists across reload.
 
-**Touches** — `src/map/layers/RouteLayer.ts`, `src/store/style.ts`
+**Touches** — `src/map/layers/route.ts`, `src/store/style.ts`
 """),
 
     # ---------------------------------------------------------------- M2 --
@@ -424,7 +424,7 @@ white name, soft shadow. Marker is a white dot below it.
 - Renaming a stop updates its pill without a full style reload.
 - No sprite leak: adding and removing 50 stops leaves the image registry at its starting size.
 
-**Touches** — `src/map/layers/StopLayer.ts`, `src/map/sprites/**` (new)
+**Touches** — `src/map/layers/stops.ts`, `src/map/sprites/**` (new)
 """),
 
     issue("FV-13", "Move the vehicle into the map canvas with 3D sprites",
@@ -447,7 +447,7 @@ frames show the trail terminating at an empty tip.
 - All five transport modes have artwork at 1× and 2× DPR.
 - Hidden during dwell, as today.
 
-**Touches** — `src/map/layers/VehicleLayer.ts`, `public/transports/**` (new)
+**Touches** — `src/map/layers/vehicle.ts`, `public/transports/**` (new)
 """),
 
     issue("FV-14", "Settings panel",
@@ -478,7 +478,7 @@ the thickness", plus a toggle for the dotted upcoming-route line.
     # ---------------------------------------------------------------- M3 --
 
     issue("FV-15", "Aspect ratio and resolution presets",
-          "M3 Output", "B", "P0", blocked_by=["FV-04", "FV-06"], body="""
+          "M3 Output", "B", "P0", blocked_by=["FV-04", "FV-06", "FV-05"], body="""
 **Objective** — Output is currently whatever size the window happens to be —
 one captured file measured 4096×2497. For a tool whose purpose is shareable
 clips, and whose dominant format is vertical, this is the biggest product gap
@@ -681,7 +681,7 @@ account and no backend.
 """),
 
     issue("FV-25", "Intro sequence and country titles",
-          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15"], body="""
+          "M5 Beyond", "B", "P3", blocked_by=["FV-10", "FV-15", "FV-05"], body="""
 **Objective** — The reference opens with a globe-to-first-stop descent and
 announces each new country. We have an unstyled zoom and no titles.
 
@@ -720,7 +720,7 @@ def validate():
 
     collisions = concurrent_write_collisions()
     assert not collisions, (
-        "two issues scheduled in the same wave write the same file:\n  "
+        "two issues that can run concurrently write the same file:\n  "
         + "\n  ".join(f"{a} <-> {b}: {', '.join(sorted(f))}" for a, b, f in collisions)
         + "\nAdd a blocked_by edge to serialise them, or move one of them to its "
           "own file. Agent lanes do not prevent this on their own."
@@ -746,6 +746,20 @@ def waves():
     return out
 
 
+def ancestors(fv, memo=None):
+    """Everything `fv` transitively waits on."""
+    memo = {} if memo is None else memo
+    if fv in memo:
+        return memo[fv]
+    memo[fv] = set()
+    direct = {i["fv"]: set(i["blocked_by"]) for i in ISSUES}[fv]
+    out = set(direct)
+    for d in direct:
+        out |= ancestors(d, memo)
+    memo[fv] = out
+    return out
+
+
 def concurrent_write_collisions():
     """
     The invariant that actually prevents merge conflicts.
@@ -754,18 +768,53 @@ def concurrent_write_collisions():
     but they are too coarse to prevent conflicts on their own: a third of this
     board legitimately spans a layer boundary, because a feature needs both its
     renderer and its store slice. What matters is narrower — no two issues that
-    can run at the same time may write the same file. Anything that would is
-    either serialised with a blocked_by edge or split onto its own file.
+    can run at the same time may write the same file.
+
+    "At the same time" is defined by the dependency graph, not by wave cohorts.
+    Work is dispatched the moment an issue's dependencies merge, so two issues
+    are concurrent unless one transitively waits on the other. Checking wave
+    cohorts instead would quietly pass a pair that the dispatcher is free to
+    run together — which is exactly how FV-02 and FV-07 nearly ended up
+    writing `src/store/style.ts` at once.
     """
     by_fv = {i["fv"]: touches(i) for i in ISSUES}
+    order = [i["fv"] for i in ISSUES]
     hits = []
-    for wave in waves():
-        for n, a in enumerate(wave):
-            for b in wave[n + 1:]:
-                shared = by_fv[a] & by_fv[b]
-                if shared:
-                    hits.append((a, b, shared))
+    for n, a in enumerate(order):
+        for b in order[n + 1:]:
+            if b in ancestors(a) or a in ancestors(b):
+                continue  # strictly ordered, cannot overlap
+            shared = {
+                f"{x} ~ {y}" if x != y else x
+                for x in by_fv[a] for y in by_fv[b] if paths_overlap(x, y)
+            }
+            if shared:
+                hits.append((a, b, shared))
     return hits
+
+
+def paths_overlap(a, b):
+    """
+    Whether two declared paths can touch the same file.
+
+    Plain string equality is not enough, and the gap is not academic: an issue
+    that declares `src/store/**` and one that declares `src/store/style.ts`
+    collide outright, yet share no common string. Directory globs are expanded
+    to prefixes so that case is caught.
+    """
+    def norm(p):
+        p = p.rstrip("/")
+        for suffix in ("/**", "/*", "**", "*"):
+            if p.endswith(suffix):
+                return p[: -len(suffix)].rstrip("/"), True
+        return p, False
+
+    (pa, glob_a), (pb, glob_b) = norm(a), norm(b)
+    if glob_a and pb.startswith(pa):
+        return True
+    if glob_b and pa.startswith(pb):
+        return True
+    return pa == pb
 
 
 if __name__ == "__main__":
