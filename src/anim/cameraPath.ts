@@ -32,6 +32,15 @@
  *    backward pass starts from rest at the end: zero velocity on the last
  *    frame.
  *
+ * 5. **Roads (FV-45).** On a car leg the vehicle follows its road
+ *    (`timeline.paths`, FV-44), but the camera does not chase every bend: the
+ *    tracking point, its lead along the leg and the leg's mid-flight anchor are
+ *    read off a heavily smoothed copy of the road (`roadTrack`) — a Gaussian
+ *    average over `ROAD_SMOOTH_SIGMA` of the leg's length — at the same
+ *    distance fraction the car is at. The window narrows to nothing at both
+ *    ends, so the track still starts and ends on the stops. Flights (and
+ *    every other mode) take the great-circle code path unchanged.
+ *
  * All of it is a pure function of the timeline, computed once and cached per
  * timeline object; each frame is a table lookup. Scrubbing to `t` and playing
  * to `t` read the same table, so hard invariant 1 holds by construction.
@@ -42,6 +51,7 @@
  */
 
 import { distanceKm, EARTH_RADIUS_KM, interpolate, type LngLat } from '../geo/greatCircle';
+import type { LegPath } from '../geo/legPath';
 import { autoEase, outroPullbackT, type Timeline } from './timeline';
 
 /** Internal sampling step of the precomputed path, ms. */
@@ -71,6 +81,20 @@ export const LEAD_LEG_FRACTION = 0.25;
  * departure and arrival and never outruns the frame widening.
  */
 export const FRAME_HOLD = 0.5;
+
+/**
+ * FV-45: σ of the Gaussian that smooths a road for the camera, as a fraction
+ * of the leg's road length. The kernel spans ±2σ, so each tracked point
+ * averages the middle ~half of the road around it: the general trajectory,
+ * not each turn.
+ */
+export const ROAD_SMOOTH_SIGMA = 0.12;
+
+/** FV-45: samples of the smoothed road table (`roadTrack`), ends included. */
+export const ROAD_TRACK_SAMPLES = 129;
+
+/** FV-45: kernel taps per smoothed sample. */
+const ROAD_KERNEL_TAPS = 33;
 
 /**
  * Ground span of the reference frame's short side (800 CSS px, 512 px tiles)
@@ -149,6 +173,68 @@ function smootherstep(t: number): number {
 }
 
 /**
+ * FV-45: a heavily smoothed copy of a road, as unit vectors at
+ * `ROAD_TRACK_SAMPLES` evenly spaced distance fractions. Sample `s` is the
+ * Gaussian-weighted mean of `path.pointAt` over `s ± 2σ`, σ =
+ * `ROAD_SMOOTH_SIGMA` of the leg, the road held at its ends beyond them. That
+ * mean starts and ends a little inside the road, so the offset at each end is
+ * added back and faded out over the kernel's reach (smootherstep over 2σ):
+ * the track starts and ends exactly on the road's ends (the stops, after
+ * `anchorPath`) without ever following its bends.
+ */
+export function roadTrack(path: LegPath): Vec3[] {
+  const n = ROAD_TRACK_SAMPLES - 1;
+  const half = (ROAD_KERNEL_TAPS - 1) / 2;
+  const sigma = ROAD_SMOOTH_SIGMA;
+  const mean = (s: number): Vec3 => {
+    const acc: Vec3 = [0, 0, 0];
+    for (let k = -half; k <= half; k++) {
+      const x = (2 * k) / half; // in σ, −2 … 2
+      const w = Math.exp(-0.5 * x * x);
+      const p = toVec3(path.pointAt(s + x * sigma));
+      acc[0] += w * p[0];
+      acc[1] += w * p[1];
+      acc[2] += w * p[2];
+    }
+    return acc;
+  };
+  const unit = (v: Vec3): Vec3 => {
+    const len = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0] / len, v[1] / len, v[2] / len];
+  };
+  const startOff = sub(toVec3(path.pointAt(0)), unit(mean(0)));
+  const endOff = sub(toVec3(path.pointAt(1)), unit(mean(1)));
+  const out: Vec3[] = [];
+  for (let i = 0; i <= n; i++) {
+    const s = i / n;
+    const m = unit(mean(s));
+    const a = 1 - smootherstep(s / (2 * sigma));
+    const b = 1 - smootherstep((1 - s) / (2 * sigma));
+    out.push(unit([
+      m[0] + a * startOff[0] + b * endOff[0],
+      m[1] + a * startOff[1] + b * endOff[1],
+      m[2] + a * startOff[2] + b * endOff[2],
+    ]));
+  }
+  return out;
+}
+
+/** The smoothed road (`roadTrack`) at distance fraction `s`, clamped. */
+function trackAt(track: readonly Vec3[], s: number): Vec3 {
+  const n = track.length - 1;
+  const x = Math.min(1, Math.max(0, s)) * n;
+  const i = Math.min(Math.floor(x), n - 1);
+  return slerpVec(track[i], track[i + 1], x - i);
+}
+
+/** FV-45: the road a car leg is driven along, or `null` for every other leg. */
+function roadOf(timeline: Timeline, legIndex: number): LegPath | null {
+  const path = timeline.paths?.[legIndex];
+  const leg = timeline.legs[legIndex];
+  return leg?.transport.mode === 'car' && path?.kind === 'surface' && path.lengthKm > 1e-6 ? path : null;
+}
+
+/**
  * The anchors the camera is planned around: each stop's framing centre (the
  * stop, nudged toward the next stop for lead room) and each leg's mid-flight
  * framing centre (just past the leg's midpoint).
@@ -171,12 +257,19 @@ export function cameraAnchors(timeline: Timeline, zooms: PathZooms) {
       LEAD_LEG_FRACTION * leg.distanceKm,
     );
   });
-  const legsAt = legs.map((leg, i) =>
-    leg.distanceKm > 1e-6
+  const tracks = legs.map((_, i) => {
+    const road = roadOf(timeline, i);
+    return road ? { track: roadTrack(road), km: road.lengthKm } : null;
+  });
+  const legsAt = legs.map((leg, i) => {
+    const road = tracks[i];
+    // FV-45: a drive's mid-leg anchor sits on its smoothed road.
+    if (road) return toLngLat(...trackAt(road.track, 0.5 + legLead[i] / road.km));
+    return leg.distanceKm > 1e-6
       ? interpolate(leg.from.coord, leg.to.coord, 0.5 + legLead[i] / leg.distanceKm)
-      : leg.from.coord,
-  );
-  return { stopsAt, legsAt, legLead };
+      : leg.from.coord;
+  });
+  return { stopsAt, legsAt, legLead, tracks };
 }
 
 /**
@@ -216,11 +309,15 @@ function targetAt(
   const f = timeline.pacing === 'auto' ? autoEase(u) : smoothstep(u);
   const from = leg.from.coord;
   const to = leg.to.coord;
-  const v = toVec3(interpolate(from, to, f));
+  const road = anchors.tracks[i];
+  // FV-45: on a drive, `f` is the car's distance fraction along its road
+  // (`FrameState.pathS`); the camera tracks the smoothed road at that fraction.
+  const v = road ? trackAt(road.track, f) : toVec3(interpolate(from, to, f));
   const dep = sub(toVec3(anchors.stopsAt[i]), toVec3(from));
   const arr = sub(toVec3(anchors.stopsAt[i + 1]), toVec3(to));
-  const along =
-    leg.distanceKm > 1e-6
+  const along = road
+    ? sub(trackAt(road.track, f + anchors.legLead[i] / road.km), v)
+    : leg.distanceKm > 1e-6
       ? sub(toVec3(interpolate(from, to, f + anchors.legLead[i] / leg.distanceKm)), v)
       : ([0, 0, 0] as Vec3);
   const w = smootherstep(u);
