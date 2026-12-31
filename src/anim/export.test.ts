@@ -175,3 +175,86 @@ test('rendering the frame at exportPixelRatio gives a canvas of exactly the outp
 test('a stage too small to fit has no frame', () => {
   assert.deepEqual(fitFrame(20, 20, { width: 1920, height: 1080 }, 16), { width: 0, height: 0 });
 });
+
+/* ---- FV-17: progress, ETA, cancel ---- */
+
+import { createProgressTracker, ETA_WARMUP_FRAMES, formatDuration } from './export';
+
+function clock(start = 1000) {
+  let t = start;
+  return { now: () => t, advance: (ms: number) => (t += ms) };
+}
+
+test('progress tracker reports fraction and frame counts', () => {
+  const c = clock();
+  const track = createProgressTracker(200, c.now);
+  c.advance(50);
+  const info = track(50);
+  assert.equal(info.frame, 50);
+  assert.equal(info.fraction, 0.25);
+  assert.equal(info.elapsedMs, 50);
+});
+
+test('no ETA until the warm-up frames are in', () => {
+  const c = clock();
+  const track = createProgressTracker(100, c.now);
+  for (let i = 1; i < ETA_WARMUP_FRAMES; i++) {
+    c.advance(100);
+    assert.equal(track(i).etaMs, null);
+  }
+  c.advance(100);
+  assert.equal(track(ETA_WARMUP_FRAMES).etaMs, (100 - ETA_WARMUP_FRAMES) * 100);
+});
+
+test('ETA is within 20% at 10% progress on a steady render', () => {
+  const c = clock();
+  const track = createProgressTracker(1000, c.now);
+  let info = track(0);
+  for (let i = 1; i <= 100; i++) {
+    c.advance(120);
+    info = track(i);
+  }
+  const actual = 900 * 120;
+  assert.ok(Math.abs(info.etaMs! - actual) / actual < 0.2);
+});
+
+test('ETA stays within 20% when frame cost varies (slow tile stretch)', () => {
+  const c = clock();
+  const total = 1000;
+  const cost = (i: number) => (i % 50 < 5 ? 400 : 100 + (i % 7) * 10); // bursty
+  const track = createProgressTracker(total, c.now);
+  let info = track(0);
+  for (let i = 1; i <= 100; i++) {
+    const ms = cost(i - 1);
+    c.advance(ms);
+    info = track(i);
+  }
+  let rest = 0;
+  for (let i = 100; i < total; i++) rest += cost(i);
+  assert.ok(Math.abs(info.etaMs! - rest) / rest < 0.2, `eta ${info.etaMs} vs ${rest}`);
+});
+
+test('ETA follows a change in rate rather than the first frames forever', () => {
+  const c = clock();
+  const track = createProgressTracker(1000, c.now);
+  let info = track(0);
+  for (let i = 1; i <= 100; i++) { c.advance(50); info = track(i); }
+  for (let i = 101; i <= 400; i++) { c.advance(200); info = track(i); }
+  assert.ok(info.msPerFrame! > 180 && info.msPerFrame! < 205);
+});
+
+test('ETA reaches zero at the end', () => {
+  const c = clock();
+  const track = createProgressTracker(10, c.now);
+  let info = track(0);
+  for (let i = 1; i <= 10; i++) { c.advance(10); info = track(i); }
+  assert.equal(info.etaMs, 0);
+  assert.equal(info.fraction, 1);
+});
+
+test('formatDuration rounds up and pads', () => {
+  assert.equal(formatDuration(0), '0:00');
+  assert.equal(formatDuration(400), '0:01');
+  assert.equal(formatDuration(83_000), '1:23');
+  assert.equal(formatDuration(3_725_000), '1:02:05');
+});
