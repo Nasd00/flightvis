@@ -1,0 +1,4 @@
+/* Search results (FV-21). Tokens only; nothing here redefines the scale. */
+
+.fv-result-heading { padding-bottom: 0; }
+.fv-results > .fv-result { cursor: pointer; }
