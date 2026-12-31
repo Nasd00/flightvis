@@ -13,7 +13,7 @@
 
 import type { Map as MLMap } from 'maplibre-gl';
 import { create } from 'zustand';
-import type { Player } from '../anim/player';
+import { clampPreviewFps, PREVIEW_FPS, type Player } from '../anim/player';
 import type { LngLat } from '../geo/greatCircle';
 import { clearFrame, flushFrame } from './frame';
 import { loadSavedTrip } from './savedTrip';
@@ -26,10 +26,13 @@ export interface PlaybackState {
   playing: boolean;
   speed: number;
   durationSec: number;
+  /** Preview sampling rate. Independent of the export rate. */
+  previewFps: number;
   mapReady: boolean;
   setPlaying: (playing: boolean) => void;
   setSpeed: (speed: number) => void;
   setDurationSec: (seconds: number) => void;
+  setPreviewFps: (fps: number) => void;
   setMapReady: (ready: boolean) => void;
 }
 
@@ -44,19 +47,30 @@ export const usePlaybackStore = create<PlaybackState>()((set) => ({
   playing: false,
   speed: 1,
   durationSec: clampDuration(loadSavedTrip().durationSec ?? 30),
+  previewFps: PREVIEW_FPS,
   mapReady: false,
 
   setPlaying: (playing) => set({ playing }),
   setSpeed: (speed) => set({ speed }),
   setDurationSec: (seconds) => set({ durationSec: clampDuration(seconds) }),
+  setPreviewFps: (fps) => set({ previewFps: clampPreviewFps(fps) }),
   setMapReady: (mapReady) => set({ mapReady }),
 }));
 
 let player: Player | null = null;
 let map: MLMap | null = null;
 
+let unsubscribePreviewFps: (() => void) | null = null;
+
 export function attachPlayer(next: Player | null): void {
+  unsubscribePreviewFps?.();
+  unsubscribePreviewFps = null;
   player = next;
+  if (!next) return;
+  next.setPreviewFps(usePlaybackStore.getState().previewFps);
+  unsubscribePreviewFps = usePlaybackStore.subscribe((s, prev) => {
+    if (s.previewFps !== prev.previewFps) next.setPreviewFps(s.previewFps);
+  });
 }
 
 export function attachMap(next: MLMap | null): void {

@@ -10,20 +10,26 @@ import { downloadBlob, exportVideo } from '../anim/export';
 import { getMap, getPlayer, showFullRoute, usePlaybackStore } from './playback';
 import { getTimeline } from './derived';
 
-export const EXPORT_FPS = 30;
+export const EXPORT_FPS = 60;
+export const EXPORT_FPS_OPTIONS = [24, 30, 60];
 export const EXPORT_BITRATE_MBPS = 12;
 
 export interface ExportState {
   /** Percent complete, or null when no export is running. */
   pct: number | null;
+  /** Export frame rate. Independent of the preview rate. */
+  fps: number;
   notice: string | null;
+  setFps: (fps: number) => void;
   setPct: (pct: number | null) => void;
   setNotice: (notice: string | null) => void;
 }
 
 export const useExportStore = create<ExportState>()((set) => ({
   pct: null,
+  fps: EXPORT_FPS,
   notice: null,
+  setFps: (fps) => set({ fps: Number.isFinite(fps) && fps > 0 ? Math.round(fps) : EXPORT_FPS }),
   setPct: (pct) => set({ pct }),
   setNotice: (notice) => set({ notice }),
 }));
@@ -59,7 +65,7 @@ export async function runExport(): Promise<void> {
 
   try {
     const result = await exportVideo(map, player, timeline, {
-      fps: EXPORT_FPS,
+      fps: useExportStore.getState().fps,
       bitrateMbps: EXPORT_BITRATE_MBPS,
       signal: controller.signal,
       onProgress: (f) => setPct(Math.round(f * 100)),
