@@ -63,6 +63,14 @@ titles (all deps merged; it writes `camera.ts`, so build on FV-32/35/36's model)
 
 ## Agent tooling
 
+**CPU budget (owner, 2026-12-31 — M4 MacBook Air throttles).** One Vite per agent at most, one
+headless Chrome across agents, launched with `--use-angle=metal` — **never SwiftShader**
+(one instance hit ~800 % CPU). No watchers, no redundant builds, ≤2 agents doing browser work
+at once. Agents kill their own Vite/Chrome before reporting. Leftovers from agents lost across
+session or account switches: `scripts/cleanup-agents.sh` (dry run) / `--kill` / `--stale`
+(>3 h old). A local SessionStart + Stop hook runs `--stale` automatically; it never touches the
+main checkout's Vite (:5173) or non-headless Chrome.
+
 Real headless Chrome drives the app for verification: `playwright-core` with
 `executablePath` pointed at `/Applications/Google Chrome.app` (WebGL works).
 Do **not** symlink `node_modules` into a worktree — Vite then 403s MapLibre's
