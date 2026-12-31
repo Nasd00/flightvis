@@ -34,6 +34,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { TRANSPORTS, type Stop, type TransportMode } from '../trip';
 import { distanceKm } from '../geo/greatCircle';
 import { useTripStore } from '../store/trip';
+import { legRouteState, routeKey, PATH_PROVIDERS, useRoutesStore } from '../store/routes';
 import { focusStop } from '../store/playback';
 import { useActiveStopHighlight } from './useActiveStop';
 import { countRender } from './renderLog';
@@ -107,7 +108,18 @@ function StopRow({ stop, index: i, count, prev, editing, onEdit }: RowProps) {
   const renameStop = useTripStore((s) => s.renameStop);
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: stop.id });
-  const legKm = prev ? distanceKm(prev.coord, stop.coord) : null;
+  const routeProvider = useRoutesStore((s) => s.providerId);
+  const key =
+    prev && PATH_PROVIDERS[stop.mode] === 'road'
+      ? routeKey(prev.coord, stop.coord, stop.mode, routeProvider)
+      : null;
+  const route = useRoutesStore((s) => (key ? s.entries[key] : undefined));
+  const routeState = legRouteState(route, key);
+  const legKm = !prev
+    ? null
+    : route?.status === 'ok'
+      ? route.lengthKm
+      : distanceKm(prev.coord, stop.coord);
 
   return (
     <li
@@ -131,6 +143,23 @@ function StopRow({ stop, index: i, count, prev, editing, onEdit }: RowProps) {
             ))}
           </select>
           <span className="fv-leg-dist">{formatKm(legKm)}</span>
+          {routeState === 'pending' && (
+            <span className="fv-leg-dist" role="status" data-route-state="pending">
+              Finding driving route…
+            </span>
+          )}
+          {routeState === 'failed' && route?.status === 'failed' && (
+            <span
+              className="fv-leg-dist"
+              role="status"
+              data-route-state="failed"
+              title={route.message}
+            >
+              {route.reason === 'unavailable'
+                ? 'Routing unavailable — showing straight line'
+                : 'No driving route — showing straight line'}
+            </span>
+          )}
         </div>
       )}
 
