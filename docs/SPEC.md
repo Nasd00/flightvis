@@ -561,3 +561,27 @@ Request `&lang=en` for Latin names.
 Use a single font in `text-font`, not a stack: MapLibre comma-joins the array
 into one glyph URL, and `['Noto Sans Bold','Open Sans Bold','sans-serif']`
 returns a 2,725-byte stub where `['Open Sans Bold']` alone returns 80,025 bytes.
+
+## 7 · Road routing (FV-43)
+
+Car legs follow roads; every other mode is a great circle until it gets a
+provider (`PATH_PROVIDERS` in `src/store/routes.ts`). Values live in `ROUTING`
+(`src/geo/routing.ts`) and here.
+
+| Value | Setting | Why |
+|---|---|---|
+| Provider (keyless) | FOSSGIS OSRM `routing.openstreetmap.de/routed-car` | CORS `*`, no key |
+| Provider (keyed) | Mapbox Directions when `VITE_MAPBOX_TOKEN` is set | OSRM-shaped, same validator |
+| Simplification | Douglas–Peucker, tolerance = **1/2000 of the leg's routed length**, in a local km projection | Pittsburgh → State College: 3,369 → 127 points, 110 m tolerance; bends stay recognisable |
+| Max waypoint snap | **5 km** | FOSSGIS answers `Ok` for New York → London by snapping New York to Portugal (5,529 km) |
+| Length plausibility | routed ≥ **0.95 ×** great circle, ≤ **4 ×** great circle **+ 50 km** | Shorter is impossible; far longer is a wrong snap |
+| Debounce | **600 ms** after the last stop change | One request per leg change |
+| Spacing | ≥ **1 s** between requests, one at a time | FOSSGIS fair use |
+| Cache | `flightvis.routes.v1`, keyed `provider\|mode\|from\|to` (6 dp), **300** entries, open trip never evicted | Reload and export work offline |
+
+Validated by content: `code: "Ok"`, non-empty geometry, snap distance, length
+ratio. A `NoRoute`, a far snap or an implausible length is a **no-route**
+verdict (persisted); a network error or 5xx is **unavailable** (not persisted,
+retried on the next change). Either way the leg draws as a surface great circle
+flagged `approximate`, and the stop list says "No driving route — showing
+straight line". Export is disabled while any car leg is pending.
