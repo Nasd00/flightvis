@@ -367,6 +367,16 @@ input:focus-visible {
 }
 .fv-stop-actions button:hover:not(:disabled) { background: var(--fill-5); color: var(--text); }
 .fv-stop-actions button:disabled { opacity: 0.3; cursor: default; }
+.fv-stop-actions .fv-grip { cursor: grab; touch-action: none; }
+.fv-stop-actions .fv-grip:active { cursor: grabbing; }
+.fv-stop.is-dragging { background: var(--panel-solid); box-shadow: 0 0 0 1px var(--border); position: relative; z-index: 1; }
+.fv-stop-edit {
+  grid-area: name;
+  min-width: 0;
+  width: 100%;
+  padding: 2px 6px;
+  font-size: var(--fs-body);
+}
 .fv-remove:hover:not(:disabled) { color: var(--danger) !important; }
 
 /* ------------------------------------------------------------- settings -- */
