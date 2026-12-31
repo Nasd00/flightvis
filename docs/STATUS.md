@@ -11,38 +11,43 @@ python3 scripts/issues.py                   # validates the board; must print "d
 npm run build && npm test && npm run lint   # must be green before you start
 ```
 
-`main` is green: **178 tests passing**, CI green, deployable.
+`main` is green: **251 tests passing**, CI green, deployable.
 
 ---
 
-## Done (8 of 28)
+## Done (16 of 29)
 
 | Issue | What landed | PR |
 |---|---|---|
-| **FV-01** | CI, `CONTRIBUTING.md`, 50-stop perf fixture | `a9c1571` |
-| **FV-05** | North-up camera; no in-flight or dwell rotation | `cc3df7d` |
-| **FV-03** | Layer registry, data-driven styling | #29 |
-| **FV-02** | Four Zustand slices; React off the 60 Hz path | #30 |
-| **FV-04** | Composite canvas + WebCodecs encoder. Re-verified after rebase: 30 s @ 30 fps → `nb_read_frames=900`, `duration=30.000000`. Also set `raster-fade-duration: 0` (a second wall-clock fade) → preview/export hash 10/10 | #31 |
-| **FV-07** | Per-leg colour + route weight (scaled by canvas height / 1080, persisted) | #34 |
-| **FV-08** | Arrival ring; forward vs backward scrub identical at 14 offsets | #33 |
-| **FV-18** | Multiple trips, undo/redo, autosave. v1 → library upgrade verified byte-identical in real Chrome; fixed undo-lost-on-reload, null-stop crash, corrupt-save overwrite | #35 |
+| FV-01 | CI, `CONTRIBUTING.md`, 50-stop perf fixture | `a9c1571` |
+| FV-05 | North-up camera | `cc3df7d` |
+| FV-03 | Layer registry | #29 |
+| FV-02 | Zustand slices; React off the 60 Hz path | #30 |
+| FV-04 | Composite canvas + WebCodecs encoder; `raster-fade-duration: 0` | #31 |
+| FV-07 | Per-leg colour, route weight scaled by height | #34 |
+| FV-08 | Arrival ring (pass 2 **not** signed off → FV-29) | #33 |
+| FV-18 | Trips, undo/redo, autosave; v1 upgrade verified | #35 |
+| FV-12 | Place pills with flags (sprite + symbol layer) | #36 |
+| FV-09 | Upcoming-route dotted line, default off | #41 |
+| FV-19 | Drag/keyboard reorder, inline rename (dnd-kit). Per-leg duration override dropped — superseded by auto pacing | #37 |
+| FV-06 | Preview 24 fps / export 60 fps | #43 |
+| FV-10 | HUD element registry; preview now feeds HUD state (`MapStage.tsx`) | #42 |
+| FV-14 | Settings panel ("More settings"); device prefs in `flightvis.prefs.v1` | #45 |
+| FV-13 | Vehicle as in-canvas symbol layer; visible in exports | #48 |
+| FV-27 | Auto pacing engine: T(d), f(t), no inter-flight dwells, continuous boundary zoom, `arrivalAgeMs` | #49 |
+| — | UI pass 2, editor (FV-18/19): fixed self-referential CSS tokens | #44 |
+| — | UI pass 2, map (FV-07/09/12 signed off; FV-08 not) | #46 |
 
-All four needs-ui-pass issues above still owe their pass 2 (see loose ends).
+## In flight
 
-## In flight (2026-12-30, second session)
+| Issue | Branch / worktree |
+|---|---|
+| FV-15 aspect + resolution presets (P0, also fixes sizes keyed to viewport rather than output height) | `feat/fv-15-aspect-presets`, `../fv-15` |
+| FV-28 Auto/Manual control | `feat/fv-28-pacing-control`, `../fv-28` |
+| FV-11 distance readout (keys on `arrivalAgeMs`) | `feat/fv-11-distance-readout`, `../fv-11` |
+| FV-29 ring contrast, height-relative markers, label fade | `feat/fv-29-stop-markers`, `../fv-29` |
 
-| Issue | Branch | State |
-|---|---|---|
-| FV-12 place pills | `feat/fv-12-place-pills` | PR #36, pass 1 done |
-| FV-10 HUD renderer | `feat/fv-10-hud-renderer` | agent working |
-| FV-13 vehicle in canvas | `feat/fv-13-vehicle-in-canvas` | agent working |
-| FV-06 fps split | `feat/fv-06-fps-split` | agent working |
-| FV-09 upcoming-line toggle | `feat/fv-09-upcoming-line-toggle` | agent working |
-| FV-19 reorder + inline edit | `feat/fv-19-reorder-inline-edit` | agent working |
-| FV-27 auto pacing | `feat/fv-27-auto-pacing` | dispatching |
-
-Worktrees for these are siblings of the repo: `../fv-NN`.
+Unblocked and waiting: FV-26 (arcs, awaiting owner go-ahead), FV-20, FV-21, FV-23, FV-24.
 
 ## Board changes this session
 
