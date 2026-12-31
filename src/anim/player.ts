@@ -7,7 +7,7 @@
  */
 
 import { LngLatBounds, type Map as MLMap } from 'maplibre-gl';
-import type { RouteLayers } from '../map/layers';
+import type { RouteLayers, SceneLabelClock } from '../map/layers';
 import { computeCamera, type CameraOptions, type OverviewFrame } from './camera';
 import { sampleFrame, type FrameState, type Timeline } from './timeline';
 
@@ -101,11 +101,34 @@ export class Player {
     this.timeline = timeline;
     this.overview = timeline ? this.computeOverview(timeline) : null;
     this.timeMs = Math.min(this.timeMs, timeline?.totalMs ?? 0);
+    this.labelEpoch = {};
   }
 
   setCamera(camera: CameraOptions): void {
     this.camera = camera;
     if (this.timeline) this.overview = this.computeOverview(this.timeline);
+    this.labelEpoch = {};
+  }
+
+  /** Renewed whenever `sceneAt` below would answer differently: label placement caches on it. */
+  private labelEpoch: object = {};
+
+  /**
+   * FV-39: label placement decides at fixed timeline knots, so it needs the
+   * scene at instants other than this frame's. Both calls are the same pure
+   * functions `applyFrame` uses.
+   */
+  private labelClock(timeline: Timeline, timeMs: number): SceneLabelClock {
+    return {
+      timeMs,
+      boundaries: timeline.segments.map((s) => s.startMs).concat(timeline.totalMs),
+      epoch: this.labelEpoch,
+      at: (t: number) => {
+        const frame = sampleFrame(timeline, t);
+        if (!frame) return null;
+        return { frame, pose: computeCamera(timeline, frame, this.camera, this.overview) };
+      },
+    };
   }
 
   setSpeed(speed: number): void {
@@ -201,6 +224,7 @@ export class Player {
       // Region boundary highlights (FV-46) precompute their crossings per
       // timeline and look up the active one by position.
       regions: { timeline, timeMs: frame.timeMs },
+      labels: this.labelClock(timeline, timeMs),
     });
 
     const pose = computeCamera(timeline, frame, this.camera, this.overview);
