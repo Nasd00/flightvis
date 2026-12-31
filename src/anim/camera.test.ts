@@ -21,7 +21,10 @@ import {
   boundaryZoom,
   computeCamera,
   flightPeakZoom,
-  flightPullback,
+  HOME_ZOOM,
+  legTargetZoom,
+  SHORT_HOP_KM,
+  SHORT_HOP_MAX_ZOOM_IN,
   framingFor,
   REFERENCE_SHORT_SIDE,
   TALL_FRAME_PITCH_SCALE,
@@ -358,16 +361,15 @@ test('auto pacing: flights meet at one shared boundary zoom', () => {
     assert.ok(Math.abs(start - shared) < 1e-9);
     assert.ok(Math.abs(end - shared) < 1e-6);
   }
-  // Endpoints: one neighbour, so the intro/outro rest zoom is unchanged.
-  const first = clampRest(zoomForDistance(tl.legs[0].distanceKm));
-  const last = clampRest(zoomForDistance(tl.legs.at(-1)!.distanceKm));
-  assert.equal(boundaryZoom(tl, 0), first);
-  assert.equal(boundaryZoom(tl, tl.stops.length - 1), last);
+  // Endpoints: the missing neighbour takes the other's target, so the intro
+  // and outro rest on exactly what the first / last leg needs.
+  const H = HOME_ZOOM;
+  const firstT = legTargetZoom(tl.legs[0].distanceKm);
+  const lastT = legTargetZoom(tl.legs.at(-1)!.distanceKm);
+  assert.equal(boundaryZoom(tl, 0), firstT);
+  assert.equal(boundaryZoom(tl, tl.stops.length - 1), lastT);
+  assert.ok(H > 0);
 });
-
-function clampRest(cruise: number): number {
-  return Math.min(12, Math.max(2.5, cruise + 2.6));
-}
 
 test('auto pacing: mid-flight still pulls back, never zooms in past the ends', () => {
   const tl = autoTimeline();
@@ -381,7 +383,7 @@ test('auto pacing: mid-flight still pulls back, never zooms in past the ends', (
         assert.ok(z <= Math.max(a, b) + 1e-9);
       }
       const mid = autoPose(tl, seg.startMs + seg.durationMs / 2, DEFAULT_CAMERA).zoom;
-      const peak = flightPeakZoom(tl.legs[seg.legIndex].distanceKm);
+      const peak = legTargetZoom(tl.legs[seg.legIndex].distanceKm);
       if (peak < Math.min(a, b)) assert.ok(mid < Math.min(a, b), 'pulls back mid-leg');
     });
 });
@@ -549,7 +551,9 @@ test('peak zoom-out is monotone in distance', () => {
       const seg = travels(tl)[0];
       let min = Infinity;
       for (let k = 0; k <= 100; k++) min = Math.min(min, zoomAt(tl, at(seg, k / 100)));
-      assert.ok(min < widest, `${pacing}: ${km} km frames wider than shorter flights`);
+      // Legs that fit at home zoom all fly at it; wider legs strictly widen.
+      if (km > 400) assert.ok(min < widest, `${pacing}: ${km} km frames wider than shorter flights`);
+      else assert.ok(min <= widest + 1e-9, `${pacing}: ${km} km frames closer than shorter flights`);
       widest = min;
     }
   }
@@ -571,7 +575,7 @@ test('a ~100 km hop pulls back less than one zoom level, in any company', () => 
       }
     }
   }
-  assert.ok(flightPullback(100) < 1);
+  assert.equal(legTargetZoom(100), HOME_ZOOM, 'a 100 km hop flies at home zoom');
 });
 
 test('pull-back is calibrated to the reference footage', () => {
@@ -601,11 +605,184 @@ test('pull-back is calibrated to the reference footage', () => {
 test('the zoom profile is eased: no faster than ~1 level per 100 ms anywhere', () => {
   for (const pacing of BOTH) {
     const tl = paced(MIXED, pacing);
+    // The intro's globe-to-stop descent covers ~6 levels in one dwell; since
+    // FV-32 eases it with smootherstep (jerk-free hand-over) its peak rate is
+    // 1.875x the mean rather than smoothstep's 1.5x, so it gets 0.22.
+    const introEnd = tl.segments[0].durationMs;
     let prev = zoomAt(tl, 0);
     for (let t = 1000 / 60; t <= tl.totalMs; t += 1000 / 60) {
       const z = zoomAt(tl, t);
-      assert.ok(Math.abs(z - prev) < 0.2, `${pacing} @${t.toFixed(0)}ms: ${Math.abs(z - prev)}`);
+      const cap = t <= introEnd ? 0.22 : 0.2;
+      assert.ok(Math.abs(z - prev) < cap, `${pacing} @${t.toFixed(0)}ms: ${Math.abs(z - prev)}`);
       prev = z;
+    }
+  }
+});
+
+/* ------------------------------------------------- home zoom (FV-32) */
+
+/** The reference's medium section: legs of 312, 161 and 221 km. */
+const REF_MEDIUM = [
+  stop('State College', [-77.86, 40.7934]),
+  stop('UVA', [-78.508, 38.0336]),
+  stop('DC', [-77.0369, 38.9072]),
+  stop('State College 2', [-77.86, 40.7934]),
+];
+
+/** Mostly medium legs (110–380 km) with one 60 km hop. */
+const MEDIUM_TRIP = [
+  ...REF_MEDIUM,
+  stop('Pittsburgh', [-79.9959, 40.4406]), // ~200 km
+  stop('Cleveland', [-81.6944, 41.4993]), // ~185 km
+  stop('Akron', [-81.519, 41.0814]), // ~50 km
+  stop('Columbus', [-82.9988, 39.9612]), // ~175 km
+  stop('Cincinnati', [-84.512, 39.1031]), // ~160 km
+];
+
+/** Every instant strictly inside a flight or a between-flight dwell. */
+function flyingSamples(tl: Timeline, stepMs = 1000 / 120): number[] {
+  const first = tl.segments[0];
+  const last = tl.segments.at(-1)!;
+  const from = first.kind === 'dwell' ? first.startMs + first.durationMs : 0;
+  const to = last.kind === 'dwell' ? last.startMs : tl.totalMs;
+  const out: number[] = [];
+  for (let t = from; t < to; t += stepMs) out.push(t);
+  return out;
+}
+
+const CHASE: CameraMode[] = ['follow', 'heading', 'orbit'];
+const ORBIT_OFFSET = (mode: CameraMode) => (mode === 'orbit' ? -0.3 : 0);
+
+test('home zoom: legs that fit are flown at it, wider legs ask for exactly their fit', () => {
+  assert.equal(legTargetZoom(161), HOME_ZOOM);
+  assert.equal(legTargetZoom(312), HOME_ZOOM);
+  assert.equal(legTargetZoom(SHORT_HOP_KM), HOME_ZOOM);
+  assert.equal(legTargetZoom(3630), flightPeakZoom(3630));
+  assert.ok(legTargetZoom(3630) < HOME_ZOOM - 2.5);
+  assert.equal(legTargetZoom(440), HOME_ZOOM, "legs up to ~450 km fit at home zoom");
+  assert.ok(legTargetZoom(460) < HOME_ZOOM);
+  // Continuous and non-increasing in distance.
+  let prev = Infinity;
+  for (let km = 0.5; km <= 20_000; km *= 1.01) {
+    const z = legTargetZoom(km);
+    assert.ok(z <= prev + 1e-12, `${km} km`);
+    if (prev !== Infinity) assert.ok(prev - z < 0.02, `jump at ${km} km`);
+    prev = z;
+  }
+  assert.equal(legTargetZoom(1), HOME_ZOOM + SHORT_HOP_MAX_ZOOM_IN, 'zoom-in is capped');
+});
+
+test('home zoom: on a trip of mostly medium legs zoom stays within ±0.15 of Z_home, every chase mode, both pacings, 16:9 and 9:16', () => {
+  for (const stops of [REF_MEDIUM, MEDIUM_TRIP]) {
+    for (const pacing of BOTH) {
+      const tl = paced(stops, pacing);
+      for (const mode of CHASE) {
+        for (const viewport of [undefined, LANDSCAPE, VERTICAL]) {
+          const opts = { ...options(mode), viewport };
+          const home = HOME_ZOOM + ORBIT_OFFSET(mode) + framingFor(viewport).zoomOffset;
+          let worst = 0;
+          for (const t of flyingSamples(tl)) worst = Math.max(worst, Math.abs(zoomAt(tl, t, opts) - home));
+          assert.ok(worst <= 0.15, `${stops.length} stops ${pacing}/${mode}/${viewport?.width ?? 'ref'}: ${worst}`);
+        }
+      }
+    }
+  }
+});
+
+test('home zoom: a hop zooms in only below SHORT_HOP_KM, and closes in around it', () => {
+  // Medium, hop, medium, along the equator.
+  const deg = (km: number) => km / 111.195;
+  const trip = (hopKm: number) => [
+    stop('A', [0, 0]),
+    stop('B', [deg(200), 0]),
+    stop('C', [deg(200 + hopKm), 0]),
+    stop('D', [deg(400 + hopKm), 0]),
+  ];
+  for (const pacing of BOTH) {
+    for (const km of [SHORT_HOP_KM * 1.05, 80, 150]) {
+      const tl = paced(trip(km), pacing);
+      for (const t of flyingSamples(tl)) assert.ok(zoomAt(tl, t) <= HOME_ZOOM + 1e-9, `${km} km zoomed in`);
+    }
+    for (const km of [30, 10, 3]) {
+      const tl = paced(trip(km), pacing);
+      const hop = travels(tl)[1];
+      const target = legTargetZoom(tl.legs[1].distanceKm);
+      const half = (target + HOME_ZOOM) / 2;
+      // Closes in half-way before the hop, peaks on it, lands half-way home.
+      assert.ok(Math.abs(zoomAt(tl, hop.startMs) - half) < 1e-9, `${km} km: arrival before the hop`);
+      assert.ok(Math.abs(zoomAt(tl, at(hop, 0.5)) - target) < 0.01, `${km} km: peak on the hop`);
+      assert.ok(target > HOME_ZOOM, `${km} km zooms in`);
+      // ...and is back at home by the end of the medium leg that follows.
+      assert.ok(Math.abs(zoomAt(tl, at(travels(tl)[2], 1)) - HOME_ZOOM) < 1e-6);
+    }
+  }
+});
+
+test('home zoom: a long leg zooms out and returns', () => {
+  const trip = [
+    stop('Philadelphia', [-75.1652, 39.9526]),
+    stop('NYC', [-74.006, 40.7128]), // ~130 km
+    stop('London', [-0.1276, 51.5072]), // ~5,570 km
+    stop('Paris', [2.3522, 48.8566]), // ~340 km
+    stop('Brussels', [4.3517, 50.8503]), // ~265 km
+  ];
+  for (const pacing of BOTH) {
+    const tl = paced(trip, pacing);
+    const [, long, after, last] = travels(tl);
+    let widest = Infinity;
+    for (let k = 0; k <= 100; k++) widest = Math.min(widest, zoomAt(tl, at(long, k / 100)));
+    assert.ok(widest < HOME_ZOOM - 2.5, `${pacing}: widest ${widest}`);
+    assert.ok(Math.abs(widest - legTargetZoom(tl.legs[1].distanceKm)) < 0.05, `${pacing}: frames the leg exactly`);
+    // Back at home by the end of the leg after the long one, and held there.
+    assert.ok(Math.abs(zoomAt(tl, at(after, 1)) - HOME_ZOOM) < 1e-6);
+    for (let k = 0; k <= 20; k++) assert.ok(Math.abs(zoomAt(tl, at(last, k / 20)) - HOME_ZOOM) < 1e-9);
+  }
+});
+
+test('home zoom: anticipation — a short hop between long flights never zooms in then out', () => {
+  const trip = [
+    stop('Tokyo', [139.6917, 35.6895]),
+    stop('Paris', [2.3522, 48.8566]),
+    stop('Reims', [4.0317, 49.2583]), // ~130 km
+    stop('New York', [-74.006, 40.7128]),
+  ];
+  for (const pacing of BOTH) {
+    const tl = paced(trip, pacing);
+    const hop = travels(tl)[1];
+    const a = zoomAt(tl, at(hop, 0));
+    const b = zoomAt(tl, at(hop, 1));
+    for (let k = 0; k <= 50; k++) {
+      const z = zoomAt(tl, at(hop, k / 50));
+      assert.ok(z <= Math.max(a, b) + 1e-9, `${pacing}: zoomed in mid-hop (${z} > ${Math.max(a, b)})`);
+    }
+    assert.ok(Math.max(a, b) < HOME_ZOOM - 1, `${pacing}: stays wide across the hop`);
+  }
+  // Two long legs back to back: the stop between them stays at the less wide.
+  const tl = paced(STOPS, 'auto');
+  for (let k = 1; k < tl.stops.length - 1; k++) {
+    const I = legTargetZoom(tl.legs[k - 1].distanceKm);
+    const O = legTargetZoom(tl.legs[k].distanceKm);
+    assert.ok(Math.abs(boundaryZoom(tl, k) - Math.max(I, O)) < 1e-9, `stop ${k}`);
+  }
+});
+
+test('home zoom: C0 and C1 at every boundary on medium and short-hop trips, both pacings', () => {
+  const h = 0.5;
+  const deg = (km: number) => km / 111.195;
+  const hops = [stop('A', [0, 0]), stop('B', [deg(200), 0]), stop('C', [deg(205), 0]), stop('D', [deg(210), 0]), stop('E', [deg(4000), 0])];
+  for (const stops of [MEDIUM_TRIP, hops]) {
+    for (const pacing of BOTH) {
+      const tl = paced(stops, pacing);
+      for (const mode of CHASE) {
+        const opts = options(mode);
+        for (const b of joins(tl)) {
+          const z = (t: number) => zoomAt(tl, t, opts);
+          assert.ok(Math.abs(z(b + 1e-6) - z(b - 1e-6)) < 1e-5, `${pacing}/${mode} @${b}: C0`);
+          const left = (z(b - 1e-6) - z(b - h)) / h;
+          const right = (z(b + h) - z(b + 1e-6)) / h;
+          assert.ok(Math.abs(left) < 2e-4 && Math.abs(right) < 2e-4, `${pacing}/${mode} @${b}: ${left} | ${right}`);
+        }
+      }
     }
   }
 });
