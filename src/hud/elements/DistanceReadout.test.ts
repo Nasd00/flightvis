@@ -84,6 +84,12 @@ test('auto: no dwell between flights, yet the readout still appears', () => {
   assert.ok(f.startMs + AUTO_HOLD_MS >= f.startMs);
 });
 
+test('auto: the readout is gone before mid-flight of the next leg', () => {
+  const tl = buildTimeline(STOPS, legs, { totalMs: 30_000, dwellMs: 900, pacing: 'auto' });
+  const f = tl.segments.find((s) => s.kind === 'travel' && s.legIndex === 1)!;
+  assert.equal(distanceReadoutAt(stateAt(tl, f.startMs + f.durationMs * 0.5)), null);
+});
+
 test('scrubbing is a pure function of time', () => {
   const tl = buildTimeline(STOPS, legs, { totalMs: 30_000, dwellMs: 900, pacing: 'auto' });
   const a = distanceReadoutAt(stateAt(tl, 7000));
