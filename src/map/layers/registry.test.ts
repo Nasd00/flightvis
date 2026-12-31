@@ -246,6 +246,7 @@ test('every layer is rebuilt in draw order after a reload', () => {
 
   assert.deepEqual([...map.layers.keys()], before);
   assert.deepEqual(before, [
+    'fv-region-fill',
     'fv-region-glow',
     'fv-region-line',
     'fv-route-glow',

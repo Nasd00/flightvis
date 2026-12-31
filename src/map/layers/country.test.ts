@@ -10,10 +10,13 @@ import { buildRegionSet, highlightAt, type Region, type Topology } from '../regi
 import {
   BOUNDARY_FILES,
   CountryLayer,
+  LAYER_REGION_FILL,
   LAYER_REGION_GLOW,
   LAYER_REGION_LINE,
   REGION_STROKE,
   SRC_REGION,
+  SRC_REGION_FILL,
+  fillOf,
   loadRegionSets,
   outlineOf,
   setRegionSets,
@@ -25,7 +28,7 @@ import { THEMES } from './theme';
 
 class FakeMap {
   sources = new Map<string, { data: unknown; writes: number }>();
-  layers: Array<{ id: string; paint: Record<string, unknown> }> = [];
+  layers: Array<{ id: string; paint: Record<string, unknown>; layout?: Record<string, unknown> }> = [];
   height = 1080;
   getCanvas() {
     return { clientHeight: this.height };
@@ -46,8 +49,8 @@ class FakeMap {
   getLayer(id: string) {
     return this.layers.find((l) => l.id === id);
   }
-  addLayer(spec: { id: string; paint?: Record<string, unknown> }, before?: string) {
-    const layer = { id: spec.id, paint: { ...(spec.paint ?? {}) } };
+  addLayer(spec: { id: string; paint?: Record<string, unknown>; layout?: Record<string, unknown> }, before?: string) {
+    const layer = { id: spec.id, paint: { ...(spec.paint ?? {}) }, layout: spec.layout };
     const at = before ? this.layers.findIndex((l) => l.id === before) : -1;
     if (at >= 0) this.layers.splice(at, 0, layer);
     else this.layers.push(layer);
@@ -113,13 +116,13 @@ test('boundary files are validated by content: an HTML 200 disables only its tie
 
 /* ---------------------------------------------------------------- layer */
 
-test('outline layers install beneath every other overlay, above the basemap', () => {
+test('highlight layers install fill → glow → line, beneath every other overlay, above the basemap', () => {
   const map = new FakeMap();
   map.addLayer({ id: 'basemap' });
   map.addLayer({ id: 'fv-route-arcs' });
   new CountryLayer(map.asMap(), THEMES.dark).install();
   assert.deepEqual(map.layers.map((l) => l.id), [
-    'basemap', LAYER_REGION_GLOW, LAYER_REGION_LINE, 'fv-route-arcs', 'fv-country-label',
+    'basemap', LAYER_REGION_FILL, LAYER_REGION_GLOW, LAYER_REGION_LINE, 'fv-route-arcs', 'fv-country-label',
   ]);
 });
 
@@ -139,9 +142,13 @@ test('highlight draws in the leg colour, fades by timeline time, and writes geom
     const p = at(t);
     if (!prev || !layer.samePayload(prev, p)) layer.update(p);
     prev = p;
-    opacities.push(map.paint(LAYER_REGION_LINE, 'line-opacity') as number);
+    const line = map.paint(LAYER_REGION_LINE, 'line-opacity') as number;
+    opacities.push(line);
+    // The fill rides the outline's envelope exactly: same in / hold / out.
+    assert.equal(map.paint(LAYER_REGION_FILL, 'fill-opacity'), line * REGION_STROKE.fillOpacity);
     if (t > b.startMs + 300 && t < b.startMs + 700) {
       assert.equal(map.paint(LAYER_REGION_LINE, 'line-color'), legColor(b.legIndex));
+      assert.equal(map.paint(LAYER_REGION_FILL, 'fill-color'), legColor(b.legIndex));
       assert.equal(map.paint(LAYER_REGION_LINE, 'line-opacity'), 1);
     }
   }
@@ -150,6 +157,7 @@ test('highlight draws in the leg colour, fades by timeline time, and writes geom
   assert.ok(Math.max(...opacities) === 1);
   // B in, then out: two geometry writes (outline, then empty), not one per frame.
   assert.equal(map.sources.get(SRC_REGION)!.writes, 2);
+  assert.equal(map.sources.get(SRC_REGION_FILL)!.writes, 2);
   // Glow sits under the line at a fixed fraction of its opacity.
   assert.equal(map.paint(LAYER_REGION_GLOW, 'line-opacity'), 0);
 });
@@ -164,14 +172,17 @@ test('stroke widths are fractions of output height', () => {
     const hl = layer.tableFor(at(0).regions).highlights[0];
     layer.update(at(hl.startMs + 400));
     widths.push(map.paint(LAYER_REGION_LINE, 'line-width') as number);
+    assert.equal(map.paint(LAYER_REGION_LINE, 'line-width'), REGION_STROKE.line * h);
     assert.equal(map.paint(LAYER_REGION_GLOW, 'line-width'), REGION_STROKE.glow * h);
   }
   assert.ok(Math.abs(widths[1] / widths[0] - 3) < 1e-9);
+  // FV-49: 2–3× FV-46's 2/1080 line.
+  assert.ok(REGION_STROKE.line >= 4 / 1080 && REGION_STROKE.line <= 6 / 1080);
 });
 
 test('scrubbing to t draws exactly what playing forwards to t drew (preview = export)', () => {
   const snapshot = (map: FakeMap) =>
-    JSON.stringify([map.layers, map.sources.get(SRC_REGION)!.data]);
+    JSON.stringify([map.layers, map.sources.get(SRC_REGION)!.data, map.sources.get(SRC_REGION_FILL)!.data]);
   const played = new FakeMap();
   const player = new CountryLayer(played.asMap(), THEMES.dark);
   player.install();
@@ -192,7 +203,10 @@ test('scrubbing to t draws exactly what playing forwards to t drew (preview = ex
     const expectVisible = highlightAt(layer.tableFor(at(t).regions), t) !== null;
     const got = snapshot(map);
     if (expectVisible) assert.equal(got, seen.get(t));
-    else assert.equal(JSON.parse(got)[1].features.length, 0);
+    else {
+      assert.equal(JSON.parse(got)[1].features.length, 0);
+      assert.equal(JSON.parse(got)[2].features.length, 0);
+    }
   }
 });
 
@@ -218,4 +232,27 @@ test('the antimeridian cut in Natural Earth polygons is not drawn as a border', 
     }
   }
   assert.equal(lines.flat().length, 5);
+});
+
+test('the fill is the region polygon itself, holes included, under rounded outlines', () => {
+  const ring = (w: number, e: number): LngLat[] => [[w, -5], [e, -5], [e, 5], [w, 5], [w, -5]];
+  const r: Region = { tier: 'state', id: 'X-1', name: 'X', polygons: [[ring(0, 10), ring(4, 6)]] };
+  const f = fillOf(r);
+  assert.equal(f.geometry.type, 'MultiPolygon');
+  assert.deepEqual(f.geometry.coordinates, r.polygons);
+  assert.equal(f.properties!.tier, 'state');
+  const map = new FakeMap();
+  new CountryLayer(map.asMap(), THEMES.dark).install();
+  for (const id of [LAYER_REGION_LINE, LAYER_REGION_GLOW]) {
+    assert.deepEqual(map.getLayer(id)!.layout, { 'line-join': 'round', 'line-cap': 'round' });
+  }
+});
+
+test('destroy removes the fill layer and source too', () => {
+  const map = new FakeMap();
+  const layer = new CountryLayer(map.asMap(), THEMES.dark);
+  layer.install();
+  layer.destroy();
+  assert.deepEqual(map.layers, []);
+  assert.equal(map.sources.size, 0);
 });

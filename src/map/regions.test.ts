@@ -148,6 +148,15 @@ test('tier selection follows the zoom hierarchy', () => {
   assert.deepEqual(selectTiers(mixed, (t) => (t < 2500 ? 3 : 7)).map((c) => c.region.id), ['Y']);
 });
 
+test('admin-1 is the finest tier: short hops at street zoom highlight the state (no city tier)', () => {
+  // A < 100 km hop flies far above `stateMinZoom`; it still resolves to the
+  // state/province it enters, and there is no third tier to pick.
+  for (const z of [7.2, 9, 12, 16]) assert.equal(tierForZoom(z), 'state');
+  assert.ok(!('cityMinZoom' in REGION_HIGHLIGHT), 'city-tier constant removed');
+  const both = [crossing('country', 'US', 1000), crossing('state', 'US-OH', 1000)];
+  assert.deepEqual(selectTiers(both, () => 12).map((c) => c.region.id), ['US-OH']);
+});
+
 test('both tiers through findCrossings: the zoom picks one', () => {
   const states = buildRegionSet('state', [
     box('state', 'A-1', 0, -5, 10, 5),
