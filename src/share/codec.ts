@@ -34,8 +34,13 @@ export interface SharedTrip {
   doc: SavedTrip;
 }
 
-/** `[name, context, lng, lat, mode, date?, countryCode?]` — trailing optionals elided. */
-type WireStop = [string, string, number, number, number, (string | 0)?, string?];
+/**
+ * `[name, context, lng, lat, mode, date?, countryCode?, shortName?]` — trailing
+ * optionals elided, an absent one before a present one written as `0`. The
+ * 8th slot (FV-47) is new; links made before it simply lack it and decode as
+ * "no override".
+ */
+type WireStop = [string, string, number, number, number, (string | 0)?, (string | 0)?, string?];
 
 interface WireTrip {
   n?: string;
@@ -56,14 +61,15 @@ function toWireStop(stop: Stop): WireStop {
     stop.coord[1],
     Math.max(0, MODES.indexOf(stop.mode)),
   ];
-  if (stop.countryCode !== undefined) out.push(stop.date ?? 0, stop.countryCode);
-  else if (stop.date !== undefined) out.push(stop.date);
+  const tail: Array<string | 0 | undefined> = [stop.date, stop.countryCode, stop.shortName || undefined];
+  while (tail.length && tail[tail.length - 1] === undefined) tail.pop();
+  for (const v of tail) out.push(v ?? 0);
   return out;
 }
 
 function fromWireStop(value: unknown): unknown {
   if (!Array.isArray(value)) return null;
-  const [name, context, lng, lat, mode, date, countryCode] = value as unknown[];
+  const [name, context, lng, lat, mode, date, countryCode, shortName] = value as unknown[];
   return {
     id: newStopId(),
     name,
@@ -72,6 +78,7 @@ function fromWireStop(value: unknown): unknown {
     mode: MODES[typeof mode === 'number' ? mode : -1] ?? 'plane',
     ...(typeof date === 'string' ? { date } : {}),
     ...(typeof countryCode === 'string' ? { countryCode } : {}),
+    ...(typeof shortName === 'string' && shortName.trim() ? { shortName } : {}),
   };
 }
 
