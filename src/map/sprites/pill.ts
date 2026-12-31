@@ -29,7 +29,7 @@ export const PILL = {
   maxWidthOfMap: 0.5,
 } as const;
 
-export const PILL_BG = 'rgba(28, 22, 18, 0.55)';
+export const PILL_BG = 'rgba(28, 22, 18, 0.68)';
 export const PILL_BORDER = 'rgba(255, 255, 255, 0.14)';
 export const PILL_TEXT = '#ffffff';
 export const PILL_TEXT_SHADOW = 'rgba(0, 0, 0, 0.35)';
@@ -179,7 +179,15 @@ export function renderPill(spec: PillSpec): PillImage {
 
   const probe = makeCanvas(4, 4).ctx;
   probe.font = font;
-  const flagW = hasFlag ? (emoji ? Math.round(m.flagSize * 1.2) : Math.round(m.flagSize * 1.5)) : 0;
+  // Measured, not guessed: the emoji advance is wider than the glyph is tall,
+  // and a guessed width left a gap about twice the SPEC's flag-to-name gap.
+  probe.font = `${m.flagSize}px sans-serif`;
+  const flagW = hasFlag
+    ? emoji
+      ? Math.ceil(probe.measureText(flagEmoji(code as string)).width)
+      : Math.round(m.flagSize * 1.5)
+    : 0;
+  probe.font = font;
   const lead = hasFlag ? flagW + m.flagGap : 0;
   const textMax = m.maxWidth - 2 * m.padX - lead;
   const text = fitText(probe, spec.name, Math.max(m.fontSize, textMax));
