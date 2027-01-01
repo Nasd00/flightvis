@@ -39,25 +39,13 @@ import { useTripStore } from '../store/trip';
 import { legRouteState, routeKey, PATH_PROVIDERS, useRoutesStore } from '../store/routes';
 import { focusStop } from '../store/playback';
 import { useActiveStopHighlight } from './useActiveStop';
+import { Icon } from './icons';
+import { formatKm } from './panelLogic';
+import { SEARCH_INPUT_ID } from './SearchBox';
 import { countRender } from './renderLog';
+import './stopList.css';
 
 const MODES = Object.values(TRANSPORTS);
-
-function formatKm(km: number): string {
-  return km >= 1000
-    ? `${Math.round(km / 100) / 10}k km`
-    : `${Math.round(km)} km`;
-}
-
-function Icon({ d }: { d: string }) {
-  return (
-    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" fill="currentColor">
-      <path d={d} />
-    </svg>
-  );
-}
-const GRIP = 'M3 2h2v2H3zM7 2h2v2H7zM3 5h2v2H3zM7 5h2v2H7zM3 8h2v2H3zM7 8h2v2H7z';
-const PENCIL = 'M1.5 8.8 7.8 2.5l1.7 1.7-6.3 6.3H1.5zM8.5 1.8l.9-.9a.7.7 0 0 1 1 0l.7.7a.7.7 0 0 1 0 1l-.9.9z';
 
 /**
  * Inline stop editor: the name, and beside it the short label pills show from
@@ -86,7 +74,6 @@ function StopEditor({
   return (
     <span
       className="fv-stop-editor"
-      style={{ gridArea: 'name', display: 'flex', flexDirection: 'column', gap: 'var(--sp-half)', minWidth: 0 }}
       onBlur={(e) => {
         // Moving between the two fields is not "done".
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) finish(true);
@@ -98,7 +85,7 @@ function StopEditor({
       }}
     >
       <input
-        className="fv-stop-edit"
+        className="fv-input fv-input-sm"
         value={name}
         aria-label={`Name of stop ${index + 1}`}
         autoFocus
@@ -106,8 +93,7 @@ function StopEditor({
         onChange={(e) => setName(e.target.value)}
       />
       <input
-        className="fv-stop-edit"
-        style={{ fontSize: 'var(--fs-caption)' }}
+        className="fv-input fv-input-sm"
         value={short}
         placeholder={derivedShortName(name.trim() || stop.name)}
         aria-label={`Short label for stop ${index + 1} (empty: automatic)`}
@@ -156,7 +142,7 @@ function StopRow({ stop, index: i, count, prev, editing, onEdit }: RowProps) {
       {legKm !== null && (
         <div className="fv-leg">
           <select
-            className="fv-mode"
+            className="fv-select fv-select-sm fv-mode"
             aria-label={`How you travelled to ${stop.name}`}
             value={stop.mode}
             onChange={(e) => updateStop(i, { mode: e.target.value as TransportMode })}
@@ -169,13 +155,14 @@ function StopRow({ stop, index: i, count, prev, editing, onEdit }: RowProps) {
           </select>
           <span className="fv-leg-dist">{formatKm(legKm)}</span>
           {routeState === 'pending' && (
-            <span className="fv-leg-dist" role="status" data-route-state="pending">
+            <span className="fv-leg-status" role="status" data-route-state="pending">
+              <span className="fv-spinner" aria-hidden="true" />
               Finding driving route…
             </span>
           )}
           {routeState === 'failed' && route?.status === 'failed' && (
             <span
-              className="fv-leg-dist"
+              className="fv-leg-status fv-leg-failed"
               role="status"
               data-route-state="failed"
               title={route.message}
@@ -193,77 +180,94 @@ function StopRow({ stop, index: i, count, prev, editing, onEdit }: RowProps) {
           {i + 1}
         </span>
 
-        {editing ? (
-          <StopEditor
-            stop={stop}
-            index={i}
-            onDone={(edit) => {
-              const patch = edit && stopEditPatch(stop, edit.name, edit.short);
-              if (patch) updateStop(i, patch);
-              onEdit(null);
-            }}
-          />
-        ) : (
-          <button
-            type="button"
-            className="fv-stop-main"
-            onClick={() => focusStop(stop.coord)}
-            onDoubleClick={() => onEdit(stop.id)}
-            onKeyDown={(e) => {
-              if (e.key === 'F2') onEdit(stop.id);
-            }}
-            title="Centre the globe here. Double-click or F2 to rename."
-          >
-            <span className="fv-stop-name">{stop.name}</span>
-            {stop.context && <span className="fv-stop-context">{stop.context}</span>}
-          </button>
-        )}
+        <div className="fv-stop-body">
+          {editing ? (
+            <StopEditor
+              stop={stop}
+              index={i}
+              onDone={(edit) => {
+                const patch = edit && stopEditPatch(stop, edit.name, edit.short);
+                if (patch) updateStop(i, patch);
+                onEdit(null);
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className="fv-stop-main"
+              onClick={() => focusStop(stop.coord)}
+              onDoubleClick={() => onEdit(stop.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'F2') onEdit(stop.id);
+              }}
+              aria-keyshortcuts="F2"
+              title="Centre the globe here. Double-click or F2 to rename."
+            >
+              <span className="fv-stop-name">{stop.name}</span>
+              {stop.context && <span className="fv-stop-context">{stop.context}</span>}
+            </button>
+          )}
 
-        <input
-          className="fv-date"
-          type="date"
-          value={stop.date ?? ''}
-          aria-label={`Date at ${stop.name}`}
-          onChange={(e) => updateStop(i, { date: e.target.value || undefined })}
-        />
+          <input
+            className="fv-input fv-input-sm fv-date"
+            type="date"
+            value={stop.date ?? ''}
+            aria-label={`Date at ${stop.name}`}
+            onChange={(e) => updateStop(i, { date: e.target.value || undefined })}
+          />
+        </div>
 
         <div className="fv-stop-actions">
+          <div className="fv-stop-tools">
+            <button
+              type="button"
+              className="fv-icon-btn"
+              aria-label={`Rename ${stop.name}`}
+              title="Rename"
+              onClick={() => onEdit(stop.id)}
+            >
+              <Icon name="pencil" />
+            </button>
+            <button
+              type="button"
+              className="fv-icon-btn"
+              aria-label={`Move ${stop.name} earlier`}
+              title="Move earlier"
+              disabled={i === 0}
+              onClick={() => moveStop(i, -1)}
+            >
+              <Icon name="up" />
+            </button>
+            <button
+              type="button"
+              className="fv-icon-btn"
+              aria-label={`Move ${stop.name} later`}
+              title="Move later"
+              disabled={i === count - 1}
+              onClick={() => moveStop(i, 1)}
+            >
+              <Icon name="down" />
+            </button>
+            <button
+              type="button"
+              aria-label={`Remove ${stop.name}`}
+              title="Remove (undo with \u2318Z)"
+              className="fv-icon-btn fv-btn-danger"
+              onClick={() => removeStop(i)}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
           <button
             type="button"
             ref={setActivatorNodeRef}
-            className="fv-grip"
+            className="fv-icon-btn fv-grip"
             aria-label={`Drag ${stop.name} to reorder`}
+            title="Drag to reorder"
             {...attributes}
             {...listeners}
           >
-            <Icon d={GRIP} />
-          </button>
-          <button type="button" aria-label={`Rename ${stop.name}`} onClick={() => onEdit(stop.id)}>
-            <Icon d={PENCIL} />
-          </button>
-          <button
-            type="button"
-            aria-label={`Move ${stop.name} earlier`}
-            disabled={i === 0}
-            onClick={() => moveStop(i, -1)}
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            aria-label={`Move ${stop.name} later`}
-            disabled={i === count - 1}
-            onClick={() => moveStop(i, 1)}
-          >
-            ↓
-          </button>
-          <button
-            type="button"
-            aria-label={`Remove ${stop.name}`}
-            className="fv-remove"
-            onClick={() => removeStop(i)}
-          >
-            ×
+            <Icon name="grip" />
           </button>
         </div>
       </div>
@@ -276,6 +280,7 @@ export function StopList() {
 
   const stops = useTripStore((s) => s.stops);
   const moveStopTo = useTripStore((s) => s.moveStopTo);
+  const sortByDate = useTripStore((s) => s.sortByDate);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const listRef = useRef<HTMLOListElement>(null);
@@ -309,12 +314,25 @@ export function StopList() {
 
   if (stops.length === 0) {
     return (
-      <p className="fv-empty">
-        Search above to add your first destination. Add them in the order you
-        travelled — or set dates and sort chronologically.
-      </p>
+      <div className="fv-empty">
+        <h2>No places yet</h2>
+        <p>
+          Add the places you visited in the order you travelled. Two places make
+          the first flight.
+        </p>
+        <button
+          type="button"
+          className="fv-btn"
+          onClick={() => document.getElementById(SEARCH_INPUT_ID)?.focus()}
+        >
+          <Icon name="search" />
+          Search for a place
+        </button>
+      </div>
     );
   }
+
+  const dated = stops.filter((s) => s.date).length;
 
   return (
     <DndContext
@@ -339,6 +357,20 @@ export function StopList() {
           ))}
         </ol>
       </SortableContext>
+      {stops.length >= 2 && (
+        <div className="fv-stop-foot">
+          <button
+            type="button"
+            className="fv-btn fv-btn-sm"
+            disabled={dated < 2}
+            onClick={sortByDate}
+            title={dated < 2 ? 'Set dates on at least two places to sort by them' : 'Reorder dated places by date'}
+          >
+            <Icon name="sort" />
+            Sort by date
+          </button>
+        </div>
+      )}
     </DndContext>
   );
 }

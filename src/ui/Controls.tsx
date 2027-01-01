@@ -1,10 +1,13 @@
 /**
- * Transport bar: play/pause, scrub, speed, and the stats readout.
+ * Transport bar: play/pause, scrub, speed, full route, and the stats readout.
  *
  * Split in two on purpose. `Controls` subscribes to playback state only, which
  * changes when the user presses something; `ScrubBar` is the sole subscriber to
  * live frame state and is throttled to `READOUT_HZ` by the frame channel. The
  * numbers move, the buttons around them do not re-render.
+ *
+ * Every control keeps a fixed position and size whatever the state, so the
+ * play button is always where the thumb left it (Fitts's law).
  */
 
 import { useSyncExternalStore } from 'react';
@@ -19,18 +22,9 @@ import {
 } from '../store/playback';
 import { selectExporting, useExportStore } from '../store/export';
 import { useTripStore } from '../store/trip';
+import { Icon } from './icons';
+import { formatClock, formatKm } from './panelLogic';
 import { countRender } from './renderLog';
-
-function formatClock(ms: number): string {
-  const total = Math.round(ms / 1000);
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
-}
-
-function formatKm(km: number): string {
-  return km >= 1000
-    ? `${Math.round(km / 100) / 10}k km`
-    : `${Math.round(km)} km`;
-}
 
 function ScrubBar({ disabled }: { disabled: boolean }) {
   countRender('ScrubBar');
@@ -41,6 +35,7 @@ function ScrubBar({ disabled }: { disabled: boolean }) {
   const legs = useLegs();
 
   const timeMs = frame?.timeMs ?? 0;
+  const clock = `${formatClock(timeMs)} / ${formatClock(totalMs)}`;
 
   return (
     <div className="fv-scrub">
@@ -51,13 +46,12 @@ function ScrubBar({ disabled }: { disabled: boolean }) {
         step={16}
         value={Math.min(timeMs, totalMs)}
         disabled={disabled}
-        aria-label="Scrub animation"
+        aria-label="Playhead"
+        aria-valuetext={clock}
         onChange={(e) => seekTo(Number(e.target.value))}
       />
       <div className="fv-readout">
-        <span className="fv-clock">
-          {formatClock(timeMs)} / {formatClock(totalMs)}
-        </span>
+        <span className="fv-clock">{clock}</span>
         <span className="fv-now">{nowPlayingLabel(frame, stops, legs)}</span>
         <span className="fv-dist">{formatKm(frame?.distanceKm ?? 0)}</span>
       </div>
@@ -81,9 +75,10 @@ export function Controls() {
         className="fv-play"
         onClick={togglePlay}
         disabled={disabled}
-        aria-label={playing ? 'Pause animation' : 'Play animation'}
+        aria-label={playing ? 'Pause' : 'Play'}
+        title={disabled ? 'Add two places to play the trip' : playing ? 'Pause' : 'Play'}
       >
-        {playing ? '❚❚' : '▶'}
+        {playing ? <Icon name="pause" /> : <Icon name="play" className="fv-icon-play" />}
       </button>
 
       <ScrubBar disabled={disabled} />
@@ -91,6 +86,7 @@ export function Controls() {
       <label className="fv-speed">
         <span className="fv-sr">Playback speed</span>
         <select
+          className="fv-select fv-select-sm"
           value={speed}
           disabled={disabled}
           onChange={(e) => setSpeed(Number(e.target.value))}
@@ -105,12 +101,14 @@ export function Controls() {
 
       <button
         type="button"
-        className="fv-ghost"
+        className="fv-btn fv-btn-sm"
         onClick={showFullRoute}
         disabled={disabled}
-        title="Show the whole route at once"
+        aria-label="Show full route"
+        title="Stop and show the whole route at once"
       >
-        Full route
+        <Icon name="route" />
+        <span className="fv-hide-narrow">Full route</span>
       </button>
     </div>
   );
