@@ -68,6 +68,9 @@ import {
   legSamples,
   mercator,
   setProjectionUniforms,
+  liftMetres,
+  SURFACE_GHOST_OPACITY,
+  SURFACE_LIFT_PX,
 } from './arc3d';
 import type { RouteTheme } from './theme';
 import { ARRIVAL_CLOCK, arrivalClock } from './arrivalRing';
@@ -541,6 +544,26 @@ export function roadPoseAt(
     horizontal = blendHeading(arrivalHeadingOf(turn.from), horizontal, radial, turn.w);
   }
   return orient(anchor, radial, horizontal, 0);
+}
+
+/**
+ * FV-54: a ground vehicle's pose laid on the relief. The model plane is tilted
+ * to the slope the drawn ground makes over `half` metres either side of the
+ * anchor, along and across its heading, and the anchor raised by `lift`
+ * metres — the trail's own lift (`arc3d.ts`), so the walker stands on its
+ * line instead of half inside the hillside. `groundAt` gives the drawn ground
+ * in metres (0 where none). On flat ground the pose is unchanged but for the lift.
+ */
+export function onSlope(pose: Pose, groundAt: (p: LngLat) => number, half: number, lift: number): Pose {
+  const radial = norm(pose.anchor);
+  const at = (dir: Vec3, k: number): number => {
+    const [lng, lat] = fromEcef(add(pose.anchor, scale(dir, k * half)));
+    return groundAt([lng, lat]);
+  };
+  const forward = norm(add(scale(pose.forward, 2 * half), scale(radial, at(pose.forward, 1) - at(pose.forward, -1))));
+  const across = norm(add(scale(pose.right, 2 * half), scale(radial, at(pose.right, 1) - at(pose.right, -1))));
+  const up = norm(cross(across, forward));
+  return { ...pose, anchor: add(pose.anchor, scale(radial, lift)), forward, up, right: cross(forward, up) };
 }
 
 function orient(anchor: Vec3, radial: Vec3, horizontal: Vec3, pitch: number): Pose {
@@ -1128,7 +1151,11 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     const turn = from && d.turn !== undefined ? { from, w: d.turn } : undefined;
     const road = this.roadFor(d.leg);
     if (road) {
-      return roadPoseAt(road, d.s, turn, carKm, this.groundAt(road.pointAt(d.s)), roadLookaheadKm(d.mode));
+      const pose = roadPoseAt(road, d.s, turn, carKm, this.groundAt(road.pointAt(d.s)), roadLookaheadKm(d.mode));
+      if (!this.hasTerrain()) return pose;
+      // FV-54: on 3D terrain, lie on the slope, lifted with the trail.
+      const lift = liftMetres(SURFACE_LIFT_PX, this.map.getZoom(), this.map.getCenter().lat);
+      return onSlope(pose, (p) => this.groundAt(p), box / 2, lift);
     }
     const arc = this.arcFor(d.leg);
     if (!arc) return null;
@@ -1149,6 +1176,11 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
    * depends on the camera, not on history; the exporter and the scrub path
    * wait for `idle`, and this layer redraws on `idle`, so those are in.
    */
+  /** Whether MapLibre has terrain this frame (FV-54). */
+  private hasTerrain(): boolean {
+    return !!(this.map as { terrain?: unknown }).terrain;
+  }
+
   private groundAt(p: LngLat): number {
     const terrain = (this.map as { terrain?: { getDrawnElevationForLngLat?(ll: { lng: number; lat: number }): number | undefined } | null }).terrain;
     if (!terrain?.getDrawnElevationForLngLat) return 0;
@@ -1353,6 +1385,14 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
         gl.bindBuffer(gl.ARRAY_BUFFER, gpu.card.vbo);
         gl.bufferData(gl.ARRAY_BUFFER, this.cardOut, gl.DYNAMIC_DRAW);
         gl.depthMask(false);
+        if (this.hasTerrain()) {
+          // FV-54: behind a ridge the walker shows as a ghost, as its trail does.
+          gl.depthFunc(gl.GREATER);
+          gl.uniform1f(loc.u_alpha, d.alpha * SURFACE_GHOST_OPACITY);
+          gl.drawArrays(gl.TRIANGLES, 0, n);
+          gl.depthFunc(gl.LEQUAL);
+          gl.uniform1f(loc.u_alpha, d.alpha);
+        }
         gl.drawArrays(gl.TRIANGLES, 0, n);
       }
       this.drawn += 1;
