@@ -2,7 +2,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, it } from 'node:test';
 import { distanceKm, type LngLat } from './greatCircle';
-import { fetchRoadRoute, fossgisOsrm, parseOsrmResponse, ROUTING, simplifyRoute } from './routing';
+import {
+  fetchRoadRoute,
+  fossgisOsrm,
+  isRoutedLeg,
+  isRoutedMode,
+  mapboxDirections,
+  parseOsrmResponse,
+  ROUTE_LIMITS,
+  routeProfileOf,
+  ROUTING,
+  simplifyRoute,
+} from './routing';
 
 const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
@@ -115,5 +126,103 @@ describe('fetchRoadRoute', () => {
     globalThis.fetch = (async () => new Response('<html>502</html>', { status: 502 })) as typeof fetch;
     const b = await fetchRoadRoute(fossgisOsrm, PIT, SC);
     assert.ok(!b.ok && b.reason === 'unavailable');
+  });
+});
+
+/* ───────────── Walk routing: OSRM foot profile ───────────── */
+
+const CENTRAL_PARK: LngLat = [-73.9654, 40.7829];
+const TIMES_SQUARE: LngLat = [-73.9855, 40.758];
+const YOSEMITE_VALLEY: LngLat = [-119.5885, 37.7456];
+const GLACIER_POINT: LngLat = [-119.5738, 37.7305];
+
+describe('route profile selection', () => {
+  it('car drives, walk walks, a plane flies a great circle', () => {
+    assert.equal(routeProfileOf('car'), 'driving');
+    assert.equal(routeProfileOf('walk'), 'foot');
+    assert.equal(routeProfileOf('plane'), null);
+    assert.equal(isRoutedMode('plane'), false);
+    assert.ok(isRoutedMode('car') && isRoutedMode('walk'));
+  });
+
+  it('walks over 100 km in a straight line are not routed; drives always are', () => {
+    const paris: LngLat = [2.3522, 48.8566];
+    const lyon: LngLat = [4.8357, 45.764];
+    assert.equal(isRoutedLeg(CENTRAL_PARK, TIMES_SQUARE, 'walk'), true);
+    assert.equal(isRoutedLeg(paris, lyon, 'walk'), false);
+    assert.equal(isRoutedLeg(paris, lyon, 'car'), true);
+    assert.equal(isRoutedLeg(paris, lyon, 'plane'), false);
+  });
+});
+
+describe('parseOsrmResponse, foot profile (real FOSSGIS responses, saved 2027-01-01)', () => {
+  it('Central Park → Times Square: the foot route is real, walking-length and not the car route', () => {
+    const foot = parseOsrmResponse(fixture('osrm-foot-central-park-times-square.json'), CENTRAL_PARK, TIMES_SQUARE, ROUTE_LIMITS.foot);
+    const car = parseOsrmResponse(fixture('osrm-car-central-park-times-square.json'), CENTRAL_PARK, TIMES_SQUARE);
+    assert.ok(foot.ok && car.ok);
+    assert.ok(Math.abs(foot.lengthKm - 3.49) < 0.1, `foot ${foot.lengthKm}`);
+    assert.ok(Math.abs(car.lengthKm - 4.57) < 0.1, `car ${car.lengthKm}`);
+    assert.ok(foot.points.length > 100);
+    assert.notDeepEqual(foot.points, car.points);
+  });
+
+  it('keeps a real hike whose trail is 4.6 × the straight line (Four Mile Trail)', () => {
+    const r = parseOsrmResponse(fixture('osrm-foot-yosemite-glacier-point.json'), YOSEMITE_VALLEY, GLACIER_POINT, ROUTE_LIMITS.foot);
+    assert.ok(r.ok);
+    assert.ok(r.lengthKm / distanceKm(YOSEMITE_VALLEY, GLACIER_POINT) > 4);
+  });
+
+  it('falls back when a walk is > 3 × the straight line + 8 km (around the lake)', () => {
+    const from: LngLat = [0, 0];
+    const to: LngLat = [0, 0.09]; // ~10 km
+    const gc = distanceKm(from, to);
+    const detour = (km: number) => ({
+      code: 'Ok',
+      waypoints: [{ distance: 10 }, { distance: 10 }],
+      // Out east and back: a dog-leg whose total length is `km`.
+      routes: [{ geometry: { coordinates: [from, [(km - gc) / 2 / 111.32, 0], [(km - gc) / 2 / 111.32, 0.09], to] } }],
+    });
+    const limit = gc * ROUTE_LIMITS.foot.maxLengthRatio + ROUTE_LIMITS.foot.maxLengthSlackKm;
+    const ok = parseOsrmResponse(detour(limit - 2), from, to, ROUTE_LIMITS.foot);
+    assert.ok(ok.ok, 'just under the walk limit is kept');
+    const far = parseOsrmResponse(detour(limit + 2), from, to, ROUTE_LIMITS.foot);
+    assert.ok(!far.ok && far.reason === 'no-route');
+    // The same detour is still a plausible drive.
+    assert.ok(parseOsrmResponse(detour(limit + 2), from, to).ok);
+  });
+
+  it('a walk snapped more than 2 km from its stop is no route', () => {
+    const body = {
+      code: 'Ok',
+      waypoints: [{ distance: 2500 }, { distance: 1 }],
+      routes: [{ geometry: { coordinates: [CENTRAL_PARK, TIMES_SQUARE] } }],
+    };
+    const r = parseOsrmResponse(body, CENTRAL_PARK, TIMES_SQUARE, ROUTE_LIMITS.foot);
+    assert.ok(!r.ok && r.reason === 'no-route');
+    assert.ok(parseOsrmResponse(body, CENTRAL_PARK, TIMES_SQUARE).ok);
+  });
+});
+
+describe('fetchRoadRoute, foot profile', () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
+
+  it('asks FOSSGIS routed-foot and validates with the walk limits', async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify(fixture('osrm-foot-central-park-times-square.json')));
+    }) as typeof fetch;
+    const r = await fetchRoadRoute(fossgisOsrm, CENTRAL_PARK, TIMES_SQUARE, undefined, 'foot');
+    assert.ok(r.ok);
+    assert.match(urls[0], /^https:\/\/routing\.openstreetmap\.de\/routed-foot\/route\/v1\/foot\/-73\.965400,40\.782900;-73\.985500,40\.758000\?/);
+    await mapboxDirections('tok').route(CENTRAL_PARK, TIMES_SQUARE, undefined, 'foot');
+    assert.match(urls[1], /\/directions\/v5\/mapbox\/walking\//);
+  });
+
+  it('network failure on a walk is "unavailable" (straight line, retried later)', async () => {
+    globalThis.fetch = (async () => { throw new TypeError('offline'); }) as typeof fetch;
+    const r = await fetchRoadRoute(fossgisOsrm, CENTRAL_PARK, TIMES_SQUARE, undefined, 'foot');
+    assert.ok(!r.ok && r.reason === 'unavailable');
   });
 });

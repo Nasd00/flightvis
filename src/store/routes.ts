@@ -8,9 +8,9 @@
  * export with the network off — draws the same roads without asking again.
  *
  * Which geometry a mode gets is one table, `PATH_PROVIDERS`. Plane is a
- * great-circle arc; car is a road route; train, boat and walk are great-circle
- * surface lines until someone adds a provider for them — which is an entry in
- * that table and a fetcher, and nothing in the renderer.
+ * great-circle arc; car is a road route; walk is a foot route (OSRM `foot`
+ * profile, same provider and cache). A new routed mode is an entry in that
+ * table and a profile, and nothing in the renderer.
  *
  * Fetching is wall-clock (debounced, spaced, abortable) because it is network
  * I/O that renders nothing; what the renderer reads is the entry, which is
@@ -22,19 +22,21 @@ import type { LngLat } from '../geo/greatCircle';
 import { greatCirclePath, polylinePath, type LegPath } from '../geo/legPath';
 import {
   fetchRoadRoute,
+  isRoutedLeg,
   roadProvider,
+  routeProfileOf,
   type RouteFailure,
   type RoutingProvider,
 } from '../geo/routing';
 import type { Stop, TransportMode } from '../trip';
 
-export type PathSource = 'great-circle' | 'road';
+export type PathSource = 'great-circle' | 'road' | 'foot';
 
-/** One row per mode. */
+/** One row per mode; mirrors `ROUTE_PROFILES` in `geo/routing.ts`. */
 export const PATH_PROVIDERS: Record<TransportMode, PathSource> = {
   plane: 'great-circle',
   car: 'road',
-  walk: 'great-circle',
+  walk: 'foot',
 };
 
 export type RouteEntry =
@@ -58,8 +60,9 @@ export function routeKey(from: LngLat, to: LngLat, mode: TransportMode, provider
 export function legRouteKey(stops: Stop[], i: number, providerId: string): string | null {
   if (i <= 0 || i >= stops.length) return null;
   const to = stops[i];
-  if (PATH_PROVIDERS[to.mode] !== 'road') return null;
-  return routeKey(stops[i - 1].coord, to.coord, to.mode, providerId);
+  const from = stops[i - 1].coord;
+  if (!isRoutedLeg(from, to.coord, to.mode)) return null;
+  return routeKey(from, to.coord, to.mode, providerId);
 }
 
 /** Keys of every routed leg in the trip, deduplicated, in trip order. */
@@ -85,7 +88,7 @@ export function legRouteState(entry: RouteEntry | undefined, key: string | null)
  * of the trip never waits on it.
  */
 export function legPathFor(from: LngLat, to: LngLat, mode: TransportMode, entry?: RouteEntry): LegPath {
-  if (PATH_PROVIDERS[mode] === 'road') {
+  if (isRoutedLeg(from, to, mode)) {
     if (entry?.status === 'ok') return polylinePath(entry.points, 'surface');
     return greatCirclePath(from, to, 'surface', true);
   }
@@ -212,7 +215,7 @@ export function startRouting(deps: RoutingDeps): () => void {
   if (useRoutesStore.getState().providerId !== provider.id) set({ providerId: provider.id });
 
   let wanted = new Set<string>();
-  const coords = new Map<string, [LngLat, LngLat]>();
+  const coords = new Map<string, [LngLat, LngLat, TransportMode]>();
   let inflight: { key: string; ctrl: AbortController } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = false;
@@ -235,7 +238,7 @@ export function startRouting(deps: RoutingDeps): () => void {
       const k = legRouteKey(stops, i, provider.id);
       if (!k) continue;
       wanted.add(k);
-      coords.set(k, [stops[i - 1].coord, stops[i].coord]);
+      coords.set(k, [stops[i - 1].coord, stops[i].coord, stops[i].mode]);
     }
     if (inflight && !wanted.has(inflight.key)) inflight.ctrl.abort();
 
@@ -274,7 +277,7 @@ export function startRouting(deps: RoutingDeps): () => void {
         const entries = useRoutesStore.getState().entries;
         const key = [...wanted].find((k) => entries[k]?.status === 'pending');
         if (!key || stopped) return;
-        const [from, to] = coords.get(key)!;
+        const [from, to, mode] = coords.get(key)!;
         const wait = lastRequestAt + spacingMs - performance.now();
         if (wait > 0) await new Promise((r) => setTimeout(r, wait));
         if (stopped || !wanted.has(key)) continue;
@@ -283,7 +286,7 @@ export function startRouting(deps: RoutingDeps): () => void {
         lastRequestAt = performance.now();
         let entry: RouteEntry;
         try {
-          const r = await fetchRoadRoute(provider, from, to, ctrl.signal);
+          const r = await fetchRoadRoute(provider, from, to, ctrl.signal, routeProfileOf(mode) ?? 'driving');
           entry = r.ok
             ? { status: 'ok', points: r.points, lengthKm: r.lengthKm }
             : { status: 'failed', reason: r.reason, message: r.message };

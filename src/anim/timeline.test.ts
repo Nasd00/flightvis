@@ -667,3 +667,27 @@ test('FV-53: ?zoomOutDwell=0 drops the band-change dwell before a wider leg only
   const off = buildTimeline(EXTREME, buildLegs(EXTREME), { ...DEFAULT_TIMELINE, pacing: 'auto', zoomOutDwell: false });
   assert.equal(off.segments.filter((s) => s.adaptiveDwellMs).length, 1);
 });
+
+/* ───────────── Walk routing: a walk is timed by its trail, like a drive ───────────── */
+
+test('walk routing: an auto-paced walk is timed and measured by its routed trail length', () => {
+  const walkStop = (name: string, coord: [number, number]): Stop => ({ ...stop(name, coord), mode: 'walk' });
+  // Two hikes of the same straight-line span (~2.2 km); one has a switchback trail 4.5 × longer.
+  const stops = [walkStop('A', [10, 0]), walkStop('B', [10.02, 0])];
+  const legs = buildLegs(stops);
+  const straight = buildTimeline(stops, legs, { ...DEFAULT_TIMELINE, pacing: 'auto' });
+  const zig: LngLat[] = [[10, 0]];
+  for (let i = 1; i <= 8; i++) zig.push([10 + (0.02 * i) / 8, i % 2 ? 0.0055 : -0.0055]);
+  zig.push([10.02, 0]);
+  const trail = polylinePath(zig, 'surface');
+  const routed = buildTimeline(stops, legs, { ...DEFAULT_TIMELINE, pacing: 'auto' }, [trail]);
+  assert.ok(trail.lengthKm > 4 * legs[0].distanceKm, `trail ${trail.lengthKm}`);
+  assert.ok(Math.abs(routed.legKm[0] - trail.lengthKm) < 1e-9);
+  assert.equal(straight.legKm[0], legs[0].distanceKm);
+  const travelMs = (t: typeof routed) => t.segments.find((s) => s.kind === 'travel')!.durationMs;
+  assert.ok(travelMs(routed) > travelMs(straight), `${travelMs(routed)} vs ${travelMs(straight)}`);
+  // The walker ends exactly on the destination stop.
+  const travel = routed.segments.find((s) => s.kind === 'travel')!;
+  const end = sampleFrame(routed, travel.startMs + travel.durationMs)!.position;
+  assert.ok(distanceKm(end, [10.02, 0]) < 1e-6);
+});

@@ -307,6 +307,25 @@ test('FV-45: …but it does follow the road\'s general course when the road bows
   assert.ok(offLine(centre) > 0.5 * carOff, `camera ${offLine(centre).toFixed(0)} km off the line, car ${carOff.toFixed(0)}`);
 });
 
+test('walk routing: the camera follows a walk\'s trail like a car\'s road; a flight given the same path does not', () => {
+  const bow: [number, number][] = Array.from({ length: 41 }, (_, i) => {
+    const u = i / 40;
+    return [DENVER[0] + (ASPEN[0] - DENVER[0]) * u, DENVER[1] + (ASPEN[1] - DENVER[1]) * u + 0.6 * Math.sin(Math.PI * u)];
+  });
+  const off = (mode: 'walk' | 'plane') => {
+    const stops = [stop('Denver', DENVER), { ...stop('Aspen', ASPEN), mode }];
+    const legs = buildLegs(stops);
+    const tl = buildTimeline(stops, legs, { ...DEFAULT_TIMELINE, pacing: 'auto' }, [polylinePath(bow, 'surface')]);
+    const seg = tl.segments.find((s) => s.kind === 'travel')!;
+    const mid = sampleFrame(tl, seg.startMs + (seg.holdMs ?? 0) + 0.5 * (seg.durationMs - (seg.holdMs ?? 0)))!;
+    return { walker: offLine(mid.position), camera: offLine(sampleCameraPath(buildCameraPath(tl, ZZ(7)), mid.timeMs)) };
+  };
+  const walk = off('walk');
+  assert.ok(walk.walker > 50 && walk.camera > 0.5 * walk.walker, `walk camera ${walk.camera.toFixed(0)} km, walker ${walk.walker.toFixed(0)} km`);
+  // Only routed modes track the path; a flight keeps its great-circle camera.
+  assert.ok(off('plane').camera < walk.camera);
+});
+
 test('FV-53: smoothTable is zero-phase and never overshoots; sampleTable interpolates it', () => {
   // A ramp between two holds, sampled every PATH_STEP_MS.
   const n = 401;
