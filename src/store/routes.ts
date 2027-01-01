@@ -30,12 +30,10 @@ import type { Stop, TransportMode } from '../trip';
 
 export type PathSource = 'great-circle' | 'road';
 
-/** One row per mode. Adding train routing is changing `train` here. */
+/** One row per mode. */
 export const PATH_PROVIDERS: Record<TransportMode, PathSource> = {
   plane: 'great-circle',
-  train: 'great-circle',
   car: 'road',
-  boat: 'great-circle',
   walk: 'great-circle',
 };
 

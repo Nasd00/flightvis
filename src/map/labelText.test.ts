@@ -153,7 +153,7 @@ test('a short name survives undo/redo and save/reload', () => {
   // Clearing it is an undoable edit back to the automatic name. (Consecutive
   // edits of one field coalesce into one step, per `coalesceKey`.)
   useTripStore.getState().redo();
-  useTripStore.getState().updateStop(0, { mode: 'train' }); // a step between
+  useTripStore.getState().updateStop(0, { mode: 'walk' }); // a step between
   const cur = useTripStore.getState().stops[0];
   useTripStore.getState().updateStop(0, stopEditPatch(cur, cur.name, '')!);
   const cleared = useTripStore.getState().stops[0];

@@ -9,7 +9,7 @@
  */
 
 import type { CameraMode } from '../anim/camera';
-import type { Stop } from '../trip';
+import { normalizeMode, type Stop } from '../trip';
 import { parseHistory, type HistoryState } from './history';
 
 /**
@@ -124,8 +124,6 @@ function keepUnreadable(raw: string): void {
   }
 }
 
-const MODES = ['plane', 'train', 'car', 'boat', 'walk'];
-
 /** One stop, or none: a malformed entry is dropped rather than crashing boot. */
 function coerceStop(value: unknown): Stop[] {
   if (typeof value !== 'object' || value === null) return [];
@@ -145,7 +143,7 @@ function coerceStop(value: unknown): Stop[] {
       ...(s as unknown as Stop),
       id: typeof s.id === 'string' && s.id ? s.id : `stop-${Math.random().toString(36).slice(2, 10)}`,
       context: typeof s.context === 'string' ? s.context : '',
-      mode: MODES.includes(s.mode as string) ? (s.mode as Stop['mode']) : 'plane',
+      mode: normalizeMode(s.mode),
     },
   ];
 }

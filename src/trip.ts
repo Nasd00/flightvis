@@ -3,7 +3,7 @@
 import type { LngLat } from './geo/greatCircle';
 import { distanceKm } from './geo/greatCircle';
 
-export type TransportMode = 'plane' | 'train' | 'car' | 'boat' | 'walk';
+export type TransportMode = 'plane' | 'car' | 'walk';
 
 export interface Transport {
   mode: TransportMode;
@@ -24,26 +24,12 @@ export const TRANSPORTS: Record<TransportMode, Transport> = {
     arcs: true,
     speedKmh: 850,
   },
-  train: {
-    mode: 'train',
-    label: 'Train',
-    glyph: 'M7 2h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3zm0 4v4h10V6H7zm1.5 7a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm7 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM6 18h3l-2 4H4l2-4zm12 0 2 4h-3l-2-4h3z',
-    arcs: false,
-    speedKmh: 160,
-  },
   car: {
     mode: 'car',
     label: 'Car',
     glyph: 'M6 3h12l2 7v10a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1v-1H8v1a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V10l2-7zm.6 2L5.3 9.5h13.4L17.4 5H6.6zM7 12a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm10 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z',
     arcs: false,
     speedKmh: 90,
-  },
-  boat: {
-    mode: 'boat',
-    label: 'Boat',
-    glyph: 'M11 2h2v3h4a1 1 0 0 1 .95 1.32L16 12.4V14l5-1.5-1.6 6.1A4 4 0 0 1 15.5 22h-7a4 4 0 0 1-3.9-3.4L3 12.5 8 14v-1.6L6.05 6.32A1 1 0 0 1 7 5h4V2zm-2.6 5 1.6 4.8h4l1.6-4.8H8.4z',
-    arcs: false,
-    speedKmh: 40,
   },
   walk: {
     mode: 'walk',
@@ -53,6 +39,17 @@ export const TRANSPORTS: Record<TransportMode, Transport> = {
     speedKmh: 5,
   },
 };
+
+/**
+ * Reads a stored or shared mode. Train and boat were removed (owner decision
+ * 2027-01-01): old trips keep working, a train becomes a drive and a boat a
+ * flight. Anything unrecognised is a flight.
+ */
+export function normalizeMode(value: unknown): TransportMode {
+  if (value === 'train') return 'car';
+  if (value === 'boat') return 'plane';
+  return value === 'car' || value === 'walk' || value === 'plane' ? value : 'plane';
+}
 
 export interface Stop {
   /** Stable client-side id (not the OSM id — a place can be visited twice). */

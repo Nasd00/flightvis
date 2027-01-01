@@ -35,14 +35,14 @@ const REF = [
   stop('LAX', [-118.4085, 33.9416], 'plane', 'US'),
 ];
 
-/** 3 trains, 2 drives, 1 flight, 3 countries. */
+/** 3 walks, 2 drives, 1 flight, 3 countries. */
 const MULTI = [
   stop('London', [-0.1276, 51.5072], 'plane', 'GB'),
-  stop('Paris', [2.3522, 48.8566], 'train', 'FR'),
-  stop('Lyon', [4.8357, 45.764], 'train', 'FR'),
+  stop('Paris', [2.3522, 48.8566], 'walk', 'FR'),
+  stop('Lyon', [4.8357, 45.764], 'walk', 'FR'),
   stop('Nice', [7.262, 43.7102], 'car', 'FR'),
   stop('Rome', [12.4964, 41.9028], 'plane', 'IT'),
-  stop('Florence', [11.2558, 43.7696], 'train', 'IT'),
+  stop('Florence', [11.2558, 43.7696], 'walk', 'IT'),
   stop('Venice', [12.3155, 45.4408], 'car', 'IT'),
 ];
 
@@ -69,7 +69,7 @@ test('transport: one entry per mode used, largest total first (the bottom of the
   assert.deepEqual(
     s.modes.map((m) => [m.mode, m.count, m.label]),
     [
-      ['train', 3, 'TRAIN RIDES'],
+      ['walk', 3, 'WALKS'],
       ['car', 2, 'DRIVES'],
       ['plane', 1, 'FLIGHT'],
     ],
@@ -83,22 +83,22 @@ test('transport: modes never used are absent; a one-mode trip has a single row',
   assert.ok(!s.modes.some((m) => m.count === 0));
 });
 
-test('transport: ties keep plane, train, car, boat, walk order', () => {
+test('transport: ties keep plane, car, walk order', () => {
   const s = statsOf([
     stop('A', [0, 0]),
     stop('B', [1, 0], 'walk'),
-    stop('C', [2, 0], 'boat'),
+    stop('C', [2, 0], 'car'),
     stop('D', [3, 0], 'walk'),
-    stop('E', [4, 0], 'boat'),
+    stop('E', [4, 0], 'car'),
   ]);
-  assert.deepEqual(s.modes.map((m) => m.mode), ['boat', 'walk']);
-  assert.deepEqual(s.modes.map((m) => m.label), ['BOAT TRIPS', 'WALKS']);
+  assert.deepEqual(s.modes.map((m) => m.mode), ['car', 'walk']);
+  assert.deepEqual(s.modes.map((m) => m.label), ['DRIVES', 'WALKS']);
 });
 
 test('the first stop’s mode is not a journey', () => {
   // `mode` is how the traveller *arrived*; the first stop was not arrived at.
-  const s = statsOf([stop('A', [0, 0], 'boat'), stop('B', [1, 0], 'train')]);
-  assert.deepEqual(s.modes.map((m) => [m.mode, m.count]), [['train', 1]]);
+  const s = statsOf([stop('A', [0, 0], 'walk'), stop('B', [1, 0], 'car')]);
+  assert.deepEqual(s.modes.map((m) => [m.mode, m.count]), [['car', 1]]);
 });
 
 test('countries: unique codes, case-insensitive; stops without a code are not counted', () => {
