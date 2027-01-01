@@ -8,7 +8,10 @@
  * survives a tab switch.
  *
  * Tabs follow the WAI-ARIA pattern: one tab stop for the list, arrows move
- * between tabs and activate them, Home and End jump.
+ * between tabs and activate them, Home and End jump. The panels share one grid
+ * cell so a switch is a short crossfade rather than a blank frame; inactive
+ * panels are `inert` (out of the tab order and the accessibility tree) and
+ * hidden once they have faded.
  */
 
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
@@ -46,7 +49,6 @@ export function EditorPanel() {
     <aside className="fv-panel" aria-label="Editor">
       <header className="fv-head">
         <h1>FlightVis</h1>
-        <p>Turn a list of places into a flight-path video.</p>
       </header>
 
       <div className="fv-tabs" role="tablist" aria-label="Editor sections" onKeyDown={onTabKey}>
@@ -75,38 +77,43 @@ export function EditorPanel() {
         ))}
       </div>
 
-      <section
-        className="fv-tabpanel fv-trip-panel"
-        role="tabpanel"
-        id={panelId('trip')}
-        aria-labelledby={tabId('trip')}
-        hidden={tab !== 'trip'}
-      >
-        <TripBar />
-        <SearchBox onPick={addPlace} />
-        <StopList />
-        <ImportDropzone />
-      </section>
+      <div className="fv-tabpanels">
+        <section
+          className="fv-tabpanel fv-trip-panel"
+          role="tabpanel"
+          id={panelId('trip')}
+          aria-labelledby={tabId('trip')}
+          inert={tab !== 'trip'}
+          data-active={tab === 'trip' || undefined}
+        >
+          <TripBar />
+          <SearchBox onPick={addPlace} />
+          <StopList />
+          <ImportDropzone />
+        </section>
 
-      <section
-        className="fv-tabpanel"
-        role="tabpanel"
-        id={panelId('style')}
-        aria-labelledby={tabId('style')}
-        hidden={tab !== 'style'}
-      >
-        <SettingsPanel />
-      </section>
+        <section
+          className="fv-tabpanel"
+          role="tabpanel"
+          id={panelId('style')}
+          aria-labelledby={tabId('style')}
+          inert={tab !== 'style'}
+          data-active={tab === 'style' || undefined}
+        >
+          <SettingsPanel />
+        </section>
 
-      <section
-        className="fv-tabpanel"
-        role="tabpanel"
-        id={panelId('export')}
-        aria-labelledby={tabId('export')}
-        hidden={tab !== 'export'}
-      >
-        <ExportPanel />
-      </section>
+        <section
+          className="fv-tabpanel"
+          role="tabpanel"
+          id={panelId('export')}
+          aria-labelledby={tabId('export')}
+          inert={tab !== 'export'}
+          data-active={tab === 'export' || undefined}
+        >
+          <ExportPanel />
+        </section>
+      </div>
 
       <footer className="fv-panel-foot">
         <ExportAction />

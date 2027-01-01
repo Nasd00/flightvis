@@ -40,6 +40,12 @@
   max-height: var(--results-max-h);
   overflow-y: auto;
   z-index: 5;
+  /* Same entrance as a <Select> menu: fade in, scaling down from the field above. */
+  transform-origin: top center;
+  transition: opacity var(--dur-enter) var(--ease-out), scale var(--dur-enter) var(--ease-out);
+}
+@starting-style {
+  .fv-results { opacity: 0; scale: var(--pop-scale); }
 }
 .fv-result {
   display: block;

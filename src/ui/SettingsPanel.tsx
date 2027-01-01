@@ -23,6 +23,15 @@ import { useTripStore } from '../store/trip';
 import { Icon } from './icons';
 import { formatClock } from './panelLogic';
 import { countRender } from './renderLog';
+import { SelectField, type SelectOption } from './Select';
+
+const BASEMAP_OPTIONS: SelectOption<string>[] = BASEMAPS.filter((b) => hasMapTiler || b.raster).map((b) => ({
+  value: b.id,
+  label: b.label,
+}));
+
+// Each camera's hint shows in the menu, so the choice can be compared before it is made.
+const CAMERA_OPTIONS: SelectOption<CameraMode>[] = CAMERA_MODES.map((m) => ({ value: m.id, label: m.label, hint: m.hint }));
 
 const PACING_OPTIONS: { id: Pacing; label: string; hint: string }[] = [
   { id: 'auto', label: 'Auto', hint: 'Each flight sets its own length; the total is their sum.' },
@@ -72,32 +81,14 @@ export function SettingsPanel() {
       <fieldset className="fv-group">
         <legend>Map</legend>
         <div className="fv-row">
-          <label className="fv-field">
-            <span>Map style</span>
-            <select className="fv-select" value={basemapId} onChange={(e) => setBasemap(e.target.value)}>
-              {BASEMAPS.filter((b) => hasMapTiler || b.raster).map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="fv-field">
-            <span>Camera</span>
-            <select
-              className="fv-select"
-              value={cameraMode}
-              onChange={(e) => setCameraMode(e.target.value as CameraMode)}
-              aria-describedby="fv-camera-hint"
-            >
-              {CAMERA_MODES.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SelectField label="Map style" value={basemapId} options={BASEMAP_OPTIONS} onChange={setBasemap} />
+          <SelectField
+            label="Camera"
+            value={cameraMode}
+            options={CAMERA_OPTIONS}
+            onChange={setCameraMode}
+            aria-describedby="fv-camera-hint"
+          />
         </div>
         {cameraHint && (
           <p className="fv-hint" id="fv-camera-hint">

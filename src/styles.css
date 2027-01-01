@@ -34,6 +34,8 @@
   --bar-h: 64px;
   --gutter: var(--sp-4);
   --results-max-h: 300px;
+  --menu-max-h: 280px;   /* dropdown menus scroll past this */
+  --menu-max-w: 320px;   /* and wrap their hints inside this */
 
   /* -- Type: system UI face, four sizes --------------------------------- */
   --font: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -48,29 +50,56 @@
   --fw-strong: 600;
 
   /* -- Motion: UI chrome only, never the video -------------------------- */
-  --dur-fast: 120ms;
-  --dur-base: 180ms;
-  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  /* AGENTS.md §8. Every duration and curve in the editor comes from here. */
+  --dur-fast: 120ms;   /* colour and border changes on hover */
+  --dur-base: 180ms;   /* tab crossfade, disclosure, list reflow */
+  --dur-press: 150ms;  /* button press and release */
+  --dur-enter: 200ms;  /* menu and popover entrance */
+  --dur-exit: 160ms;   /* menu exit: 20% shorter than its entrance */
+  --stagger: 30ms;     /* list entrance, per row */
+  --stagger-cap: 8;    /* rows past this enter together */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);      /* entering */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);       /* leaving */
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1); /* moving between visible positions */
+  --press-scale: 0.97;
+  --pop-scale: 0.95;   /* a menu starts this size, at its trigger edge */
+  --enter-shift: -4px; /* a new list row settles down from here */
 
-  /* -- Palette: dark (default) ------------------------------------------- */
-  --bg: oklch(0.15 0.02 262);          /* stage behind the output frame */
-  --surface: oklch(0.2 0.018 262);     /* panel, bar */
-  --surface-2: oklch(0.245 0.018 262); /* inputs, quiet buttons */
-  --surface-3: oklch(0.29 0.018 262);  /* hover */
+  /*
+   * -- Palette ---------------------------------------------------------------
+   * Brand (owner, 2027-01-01): Vintage Grape #413c58, White #ffffff,
+   * Tea Green #bfd7b5, Cream #e7efc5, Vanilla Custard #f2dda4. Grape is the
+   * brand dark — ink on light surfaces, the base of the dark theme. The
+   * pastels are fills that always carry grape text, never text on white.
+   * Tints are OKLCH steps on the brand hues (grape 293, green 140, cream 115,
+   * vanilla 88). Contrast for every pairing is tabled in the PR (#86).
+   */
+  --grape: #413c58;
+  --tea-green: #bfd7b5;
+  --vanilla: #f2dda4;
+
+  /* Dark (default): grape base, raised surfaces step lighter. */
+  --bg: oklch(0.24 0.03 293);          /* stage behind the output frame */
+  --surface: oklch(0.29 0.035 293);    /* panel, bar, menus */
+  --surface-2: var(--grape);           /* inputs, quiet buttons, tracks */
+  --surface-3: oklch(0.43 0.045 293);  /* hover */
   --border: oklch(1 0 0 / 0.1);
-  --border-strong: oklch(1 0 0 / 0.2); /* input edges, drop zone */
-  --text: oklch(0.95 0.008 262);
-  --muted: oklch(0.74 0.018 262);
-  --accent: oklch(0.8 0.155 74);       /* amber: primary fill, selection */
-  --accent-hover: oklch(0.84 0.15 76);
-  --accent-ink: oklch(0.22 0.05 70);   /* text on accent */
-  --accent-text: oklch(0.82 0.15 74);  /* accent as text or a ring */
-  --accent-wash: oklch(0.8 0.155 74 / 0.14);
-  --danger: oklch(0.72 0.17 25);
+  --border-strong: oklch(0.62 0.035 293); /* input edges: 3:1 on the panel */
+  --text: oklch(0.97 0.012 115);       /* cream-white */
+  --muted: oklch(0.83 0.022 293);
+  --accent: var(--vanilla);            /* primary fill: Export, play, active stop */
+  --accent-hover: oklch(0.93 0.07 90);
+  --accent-ink: var(--grape);          /* text on accent */
+  --accent-text: var(--tea-green);     /* accent as text, a check or a ring */
+  --accent-wash: oklch(0.9 0.08 88 / 0.16);
+  --select-fill: var(--tea-green);     /* chosen segment */
+  --select-ink: var(--grape);
+  --select-edge: transparent;
+  --danger: oklch(0.75 0.15 25);
   --focus: var(--accent-text);
-  --shadow-1: 0 8px 24px oklch(0 0 0 / 0.45);
-  --backdrop: oklch(0 0 0 / 0.55);
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23b3b9c9' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  --shadow-1: 0 8px 24px oklch(0.12 0.03 293 / 0.5);
+  --backdrop: oklch(0.12 0.03 293 / 0.6);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23c7c5d5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
 
   color-scheme: dark;
   font-family: var(--font);
@@ -82,23 +111,28 @@
 
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: oklch(0.93 0.008 262);
-    --surface: oklch(0.99 0.003 262);
-    --surface-2: oklch(0.96 0.005 262);
-    --surface-3: oklch(0.92 0.008 262);
-    --border: oklch(0.2 0.02 262 / 0.12);
-    --border-strong: oklch(0.2 0.02 262 / 0.24);
-    --text: oklch(0.22 0.02 262);
-    --muted: oklch(0.47 0.02 262);
-    --accent: oklch(0.8 0.155 74);
-    --accent-hover: oklch(0.76 0.155 72);
-    --accent-ink: oklch(0.22 0.05 70);
-    --accent-text: oklch(0.5 0.12 62);
-    --accent-wash: oklch(0.8 0.155 74 / 0.2);
+    /* Light: white panels on a stage tinted from Cream, grape ink, grape primary. */
+    --bg: oklch(0.95 0.022 115);
+    --surface: #ffffff;
+    --surface-2: oklch(0.975 0.014 115);
+    --surface-3: oklch(0.94 0.03 115);
+    --border: oklch(0.375 0.045 293 / 0.12);
+    --border-strong: oklch(0.62 0.03 293);
+    --text: var(--grape);
+    --muted: oklch(0.5 0.03 293);
+    --accent: var(--grape);
+    --accent-hover: oklch(0.45 0.05 293);
+    --accent-ink: #ffffff;
+    --accent-text: oklch(0.47 0.08 140); /* deep tea green: 6.6:1 on white */
+    --accent-wash: oklch(0.9 0.08 88 / 0.45);
+    --select-fill: var(--tea-green);
+    --select-ink: var(--grape);
+    --select-edge: oklch(0.55 0.06 140); /* the pastel alone is too close to the track */
     --danger: oklch(0.52 0.19 27);
-    --shadow-1: 0 8px 24px oklch(0.2 0.02 262 / 0.16);
-    --backdrop: oklch(0.2 0.02 262 / 0.4);
-    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23596072' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+    --focus: var(--grape);
+    --shadow-1: 0 8px 24px oklch(0.375 0.045 293 / 0.14);
+    --backdrop: oklch(0.375 0.045 293 / 0.4);
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23646073' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
 
     color-scheme: light;
   }
@@ -195,7 +229,6 @@ h1, h2, h3 { line-height: var(--lh-tight); font-weight: var(--fw-strong); }
   padding: var(--sp-4) var(--gutter) var(--sp-3);
 }
 .fv-head h1 { font-size: var(--fs-title); }
-.fv-head p { font-size: var(--fs-small); color: var(--muted); }
 
 /* Tabs: Trip → Style → Export. A real tablist with roving focus. */
 .fv-tabs {
@@ -234,14 +267,33 @@ h1, h2, h3 { line-height: var(--lh-tight); font-weight: var(--fw-strong); }
   color: var(--muted);
 }
 
-.fv-tabpanel {
+/*
+ * The three panels share one grid cell, so switching tabs crossfades: the
+ * outgoing panel fades quickly, the incoming one a little slower, and neither
+ * leaves a blank frame. Inactive panels are inert and, once faded, hidden.
+ */
+.fv-tabpanels {
   flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.fv-tabpanel {
+  grid-area: 1 / 1;
+  position: relative; /* contain absolutely placed children (the import input) in the scroll box */
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--sp-4) var(--gutter) var(--sp-5);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--dur-fast) var(--ease-in), visibility 0s linear var(--dur-fast);
 }
-.fv-tabpanel[hidden] { display: none; }
+.fv-tabpanel[data-active] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity var(--dur-base) var(--ease-out), visibility 0s;
+}
 .fv-tabpanel:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
 /* The stack every tab uses: groups 24 apart, fields inside a group 12 apart. */
@@ -303,8 +355,6 @@ h1, h2, h3 { line-height: var(--lh-tight); font-weight: var(--fw-strong); }
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
 }
 .fv-btn:hover:not(:disabled) { background: var(--surface-3); }
 .fv-btn:active:not(:disabled) { background: var(--border-strong); }
@@ -341,7 +391,6 @@ h1, h2, h3 { line-height: var(--lh-tight); font-weight: var(--fw-strong); }
   border: 0;
   border-radius: var(--radius-control);
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .fv-icon-btn:hover:not(:disabled) { color: var(--text); background: var(--surface-3); }
 .fv-icon-btn:active:not(:disabled) { background: var(--border-strong); }
@@ -377,6 +426,95 @@ h1, h2, h3 { line-height: var(--lh-tight); font-weight: var(--fw-strong); }
 .fv-select-sm,
 .fv-input-sm { height: var(--control-h-sm); padding-left: var(--sp-2); font-size: var(--fs-small); }
 .fv-select-sm { padding-right: var(--sp-6); background-position: right var(--sp-1) center; }
+
+/*
+ * Press: the surface settles to 97% and springs back on release. One rule for
+ * every button-like control, so none presses differently (AGENTS.md §8).
+ */
+.fv-btn,
+.fv-icon-btn,
+.fv-play,
+.fv-select-trigger {
+  transition-property: background-color, border-color, color, scale;
+  transition-duration: var(--dur-fast), var(--dur-fast), var(--dur-fast), var(--dur-press);
+  transition-timing-function: var(--ease-out);
+}
+:is(.fv-btn, .fv-icon-btn, .fv-play, .fv-select-trigger):active:not(:disabled) { scale: var(--press-scale); }
+
+/*
+ * <Select>: the trigger is an .fv-select, so it shares the input's height,
+ * edge and radius; the chevron is a real icon so it can turn when open.
+ */
+.fv-select-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-right: var(--sp-2);
+  text-align: left;
+  background-image: none;
+}
+.fv-select-trigger.fv-select-sm { padding-right: var(--sp-1); gap: var(--sp-1); }
+.fv-select-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fv-select-chevron {
+  color: var(--muted);
+  rotate: 90deg;
+  transition: rotate var(--dur-enter) var(--ease-out);
+}
+.fv-select-trigger[aria-expanded='true'] { border-color: var(--muted); }
+.fv-select-trigger[aria-expanded='true'] .fv-select-chevron { rotate: -90deg; }
+
+/* The menu: the panel's one elevation, concentric rows, scale from the trigger edge. */
+.fv-menu {
+  position: fixed;
+  z-index: 20;
+  max-width: min(var(--menu-max-w), calc(100vw - 2 * var(--sp-2)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-1);
+  font-family: var(--font);
+  font-size: var(--fs-body);
+  line-height: var(--lh-tight);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-1);
+  opacity: 1;
+  scale: 1;
+  transition: opacity var(--dur-enter) var(--ease-out), scale var(--dur-enter) var(--ease-out);
+}
+@starting-style {
+  .fv-menu { opacity: 0; scale: var(--pop-scale); }
+}
+.fv-menu[data-state='closing'] {
+  opacity: 0;
+  scale: var(--pop-scale);
+  pointer-events: none;
+  transition-duration: var(--dur-exit);
+  transition-timing-function: var(--ease-in);
+}
+.fv-menu-sm { font-size: var(--fs-small); }
+
+.fv-option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--control-h);
+  padding: var(--sp-1) var(--sp-2);
+  /* concentric with the menu: 10 px outer, 4 px padding + 1 px border */
+  border-radius: max(0px, calc(var(--radius-panel) - var(--sp-1) - 1px));
+  cursor: pointer;
+  user-select: none;
+}
+.fv-menu-sm .fv-option { min-height: var(--control-h-sm); }
+.fv-option[data-active] { background: var(--surface-3); }
+.fv-option[aria-selected='true'] { font-weight: var(--fw-medium); }
+.fv-option[aria-disabled='true'] { color: var(--muted); cursor: not-allowed; }
+.fv-option-text { flex: 1; min-width: 0; display: grid; gap: var(--sp-half); }
+.fv-option-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fv-option-hint { font-size: var(--fs-small); font-weight: var(--fw-regular); color: var(--muted); }
+.fv-option-check { color: var(--accent-text); visibility: hidden; }
+.fv-option[aria-selected='true'] .fv-option-check { visibility: visible; }
 
 /* The one focus ring. */
 :where(button, input, select, summary, a, [tabindex]):focus-visible {
@@ -432,7 +570,12 @@ input[type='range']:disabled { opacity: 0.45; cursor: not-allowed; }
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .fv-segmented label:hover span { color: var(--text); }
-.fv-segmented input:checked + span { background: var(--accent); color: var(--accent-ink); font-weight: var(--fw-strong); }
+.fv-segmented input:checked + span {
+  background: var(--select-fill);
+  color: var(--select-ink);
+  font-weight: var(--fw-strong);
+  box-shadow: inset 0 0 0 1px var(--select-edge);
+}
 .fv-segmented input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 1px; }
 
 /* Progressive disclosure for advanced settings. */
@@ -453,6 +596,18 @@ input[type='range']:disabled { opacity: 0.45; cursor: not-allowed; }
 .fv-more[open] > summary .fv-icon { transform: rotate(90deg); }
 .fv-more > summary:hover { color: var(--text); }
 .fv-more-body { display: grid; gap: var(--sp-6); padding-top: var(--sp-3); }
+/* Open and close by height and opacity where the browser can animate <details>; instant elsewhere. */
+@supports selector(::details-content) {
+  .fv-more { interpolate-size: allow-keywords; }
+  .fv-more::details-content {
+    block-size: 0;
+    opacity: 0;
+    overflow: clip;
+    transition: block-size var(--dur-base) var(--ease-in-out), opacity var(--dur-base) var(--ease-in-out),
+      content-visibility var(--dur-base) allow-discrete;
+  }
+  .fv-more[open]::details-content { block-size: auto; opacity: 1; }
+}
 
 /* Text roles. */
 .fv-hint,
@@ -507,7 +662,6 @@ input[type='range']:disabled { opacity: 0.45; cursor: not-allowed; }
   border: 0;
   border-radius: 50%;
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out);
 }
 .fv-play:hover:not(:disabled) { background: var(--accent-hover); }
 .fv-play:disabled { color: var(--muted); background: var(--surface-3); cursor: not-allowed; }
@@ -532,8 +686,7 @@ input[type='range']:disabled { opacity: 0.45; cursor: not-allowed; }
   white-space: nowrap;
   color: var(--text);
 }
-.fv-speed { flex: none; }
-.fv-speed .fv-select { width: auto; }
+.fv-speed { flex: none; width: auto; }
 
 /* ============================================================ narrow ===== */
 
@@ -565,6 +718,15 @@ input[type='range']:disabled { opacity: 0.45; cursor: not-allowed; }
   .fv-export-dialog * {
     transition-duration: 0.01ms !important;
   }
+  /* Nothing scales or slides: presses stay put, menus and panels only fade. */
+  :is(.fv-btn, .fv-icon-btn, .fv-play, .fv-select-trigger):active:not(:disabled) { scale: none; }
+  .fv-menu,
+  .fv-menu[data-state='closing'] { scale: none; transition: opacity var(--dur-fast) linear; }
+  @starting-style {
+    .fv-menu { scale: none; }
+  }
+  .fv-more::details-content { transition: none; }
+  .fv-results { transition: none; }
   /* The spinner still has to say "working": slow it rather than stop it. */
   .fv-spinner { animation-duration: 2.4s; }
   /* Reorder shuffle is dnd-kit's inline transition. */
