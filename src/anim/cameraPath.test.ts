@@ -255,9 +255,12 @@ test('FV-45: on a winding drive the camera centre is smooth, not a copy of the r
     const tl = buildTimeline(stops, legs, { ...DEFAULT_TIMELINE, pacing }, [greatCirclePath(stops[0].coord, DENVER, 'arc'), road]);
     const path = buildCameraPath(tl, ZZ(7));
     const seg = tl.segments.find((s) => s.kind === 'travel' && s.legIndex === 1)!;
-    // Heading of the camera centre's motion, sampled every 10 ms through the drive.
+    // Heading of the camera centre's motion, sampled every 10 ms through the
+    // drive itself (after any arrival hold: FV-51 parks on a band change).
     const bearings: number[] = [];
-    for (let t = seg.startMs + 0.2 * seg.durationMs; t < seg.startMs + 0.8 * seg.durationMs; t += 10) {
+    const go = seg.startMs + (seg.holdMs ?? 0);
+    const drive = seg.durationMs - (seg.holdMs ?? 0);
+    for (let t = go + 0.2 * drive; t < go + 0.8 * drive; t += 10) {
       const a = sampleCameraPath(path, t);
       const b = sampleCameraPath(path, t + 10);
       bearings.push((Math.atan2(b[1] - a[1], (b[0] - a[0]) * Math.cos((a[1] * Math.PI) / 180)) * 180) / Math.PI);
