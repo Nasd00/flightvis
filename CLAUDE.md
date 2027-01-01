@@ -45,7 +45,8 @@ changes are FV-05 (`camera.ts`, north-up) and FV-27 (`timeline.ts` and
 `LegPath` for road-routed car legs — requested 2026-12-31), and FV-50 (`timeline.ts`,
 longer minimum flight for legs with a big zoom change — requested 2026-12-31), and FV-51
 (`timeline.ts`, adaptive arrival dwell for extreme distance transitions — requested 2026-12-31), and FV-53
-(`camera.ts`, `cameraPath.ts`, `timeline.ts`: continuous zoom timeline across legs — requested 2027-01-01).
+(`camera.ts`, `cameraPath.ts`, `timeline.ts`: continuous zoom timeline across legs — requested 2027-01-01), and FV-54
+(`camera.ts`, `cameraPath.ts`, `timeline.ts`: walking camera and minimum walk time — requested 2027-01-01).
 
 - `greatCircle.ts` — slerp over 3-vectors, haversine central angle, initial
   bearing, antimeridian unwrapping.
@@ -133,7 +134,7 @@ may read anything.
 Review rotates A→B→C→A, so no agent signs off its own work and each sees a
 domain it does not own.
 
-`src/anim/timeline.ts` is frozen through M1 except for FV-27, FV-44, FV-50, FV-51 and FV-53. `src/App.tsx` is layout-only after
+`src/anim/timeline.ts` is frozen through M1 except for FV-27, FV-44, FV-50, FV-51, FV-53 and FV-54. `src/App.tsx` is layout-only after
 M0.
 
 **Lanes assign primary responsibility and drive the review rotation. They do

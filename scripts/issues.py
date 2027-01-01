@@ -1723,6 +1723,37 @@ approval 2027-01-01, option A of the investigation).
 
 **Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/cameraPath.ts`, `src/anim/cameraPath.test.ts`, `src/anim/timeline.ts`, `src/anim/timeline.test.ts`, `src/store/derived.ts`
 """),
+    issue("FV-54", "Walking camera: tilted, closer framing and more time for hikes",
+          "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-53", "FV-51", "FV-45"], body="""
+**Objective** — Product-owner request, 2027-01-01. Walks now follow real
+trails (#126) and 3D terrain rises on walking legs (#124), but the camera
+frames walks almost top-down (30° pitch) at zoom ≈ 11.2–11.7 and auto pacing
+gives a 10 km hike ≈ 1 s of movement, so relief barely reads.
+
+**Sanctioned pure-core change** — `camera.ts`, `cameraPath.ts`, `timeline.ts`
+(owner approval 2027-01-01).
+
+**Changes**
+- Walk legs: pitch ≈ 50–55° and closer framing (zoom ≈ 13–13.5, still fitting
+  the trail per FV-37's framing rule), eased in and out across the stops
+  either side through FV-53's continuous zoom timeline — a pitch timeline of
+  the same kind, no per-segment stops. Other modes unchanged.
+- Auto pacing: a minimum walk duration (propose ≈ 3–5 s, scaling with trail
+  length, capped) so a hike registers. Manual pacing: report the choice.
+- Works with terrain Off too (pitch still helps the trail read).
+
+**Acceptance criteria**
+- Screenshots of Yosemite Valley → Glacier Point and Zermatt → Gornergrat
+  walks, before/after, terrain on "Walking legs".
+- Plots of zoom and pitch vs time across plane → walk → plane; no velocity
+  stops or reversals introduced (FV-53 metrics still pass).
+- Unit tests: walk minimum duration; non-walk legs byte-identical timing;
+  pitch only changes around walk legs.
+- Scrub = play; preview = export by hash; 50-stop fixture not slower.
+
+**Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/cameraPath.ts`, `src/anim/cameraPath.test.ts`, `src/anim/timeline.ts`, `src/anim/timeline.test.ts`
+"""),
 ]
 
 
