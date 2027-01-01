@@ -20,6 +20,11 @@ export interface Place {
   coord: LngLat;
   /** OSM class/value, used for ranking and icon choice. */
   kind: string;
+  /**
+   * Photon's own top hit for the query (before our type re-sort). Lets
+   * `searchRank.ts` keep "London" → London, England on top of a US-first list.
+   */
+  prominent?: boolean;
 }
 
 interface PhotonProps {
@@ -139,11 +144,12 @@ export function rankPlaces(features: PhotonFeature[], limit: number): Place[] {
     .map((f, i) => ({ f, i }))
     // Stable: equal ranks keep Photon's own relevance order.
     .sort((a, b) => rankOf(a.f.properties) - rankOf(b.f.properties) || a.i - b.i)
-    .map(({ f }) => toPlace(f))
+    .map(({ f, i }) => (i === 0 ? { ...toPlace(f), prominent: true } : toPlace(f)))
     .filter((place) => {
       // Photon often returns a city plus its station/airport under one name;
-      // one entry per name+country keeps the list readable.
-      const key = `${place.name}|${place.country ?? ''}`.toLowerCase();
+      // one entry per name+context keeps the list readable. Context carries
+      // the state, so Paris, Texas and Paris, Kentucky both survive.
+      const key = `${place.name}|${place.context}`.toLowerCase();
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -175,6 +181,23 @@ export function clearSearchCache(): void {
 }
 
 /**
+ * Contiguous United States as Photon's `bbox` (minLon,minLat,maxLon,maxLat).
+ *
+ * Verified by content (2027-01-01): "par" unbiased returns Par (Iran), Par
+ * (England), Paris (France)…; with this bbox it returns Paradise NV, Park City
+ * UT, Paris TX. Photon's `lat`/`lon` bias was rejected: at the default zoom it
+ * fills "par" with Kansas street names, and at `location_bias_scale=0` it
+ * drops Paris, France from "Paris" entirely. The bbox query runs *beside* the
+ * unbiased one, so non-US places stay reachable.
+ */
+export const US_BBOX = '-125,24,-66,50';
+
+export interface SearchOptions {
+  /** Restrict results to `minLon,minLat,maxLon,maxLat`. */
+  bbox?: string;
+}
+
+/**
  * Search for places matching `query`.
  *
  * Pass an AbortSignal so superseded keystrokes get cancelled. Photon is a
@@ -185,13 +208,14 @@ export async function searchPlaces(
   query: string,
   signal?: AbortSignal,
   limit = 8,
+  options: SearchOptions = {},
 ): Promise<Place[]> {
   const q = query.trim();
   const pin = parseCoordinates(q);
   if (pin) return [pin];
   if (q.length < 2) return [];
 
-  const key = `${q.toLowerCase()}|${limit}`;
+  const key = `${q.toLowerCase()}|${limit}|${options.bbox ?? ''}`;
   const hit = cache.get(key);
   if (hit) {
     cache.delete(key);
@@ -203,6 +227,7 @@ export async function searchPlaces(
   url.searchParams.set('q', q);
   url.searchParams.set('limit', String(limit * 3));
   url.searchParams.set('lang', 'en');
+  if (options.bbox) url.searchParams.set('bbox', options.bbox);
 
   let res: Response;
   try {
@@ -240,6 +265,7 @@ export function kindLabel(kind: string): string {
     case 'street':
     case 'house': return 'Address';
     case 'pin': return 'Coordinates';
+    case 'trip': return 'In this trip';
     default: return 'Landmark';
   }
 }
