@@ -59,7 +59,7 @@ const TYO: LngLat = [139.6917, 35.6895];
 const SYD: LngLat = [151.2093, -33.8688];
 const DC: LngLat = [-77.0369, 38.9072];
 const UVA: LngLat = [-78.508, 38.0336];
-const STOPS = [stop('lon', LON), stop('tyo', TYO), stop('syd', SYD), stop('dc', DC), stop('uva', UVA, 'train')];
+const STOPS = [stop('lon', LON), stop('tyo', TYO), stop('syd', SYD), stop('dc', DC), stop('uva', UVA, 'walk')];
 
 function tl(pacing: 'auto' | 'manual'): Timeline {
   return buildTimeline(STOPS, buildLegs(STOPS), { totalMs: 20_000, dwellMs: 900, pacing });
@@ -273,7 +273,7 @@ test('ground modes ride their arc too (every leg is an arc in arc3d)', () => {
   const timeline = tl('auto');
   const last = timeline.segments.filter((s) => s.kind === 'travel').at(-1)!;
   const [d] = vehicleDraws(payloadAt(timeline, last.startMs + last.durationMs * 0.5));
-  assert.equal(d.mode, TRANSPORTS.train.mode);
+  assert.equal(d.mode, TRANSPORTS.walk.mode);
   assert.ok(d.s > 0 && d.s < 1);
 });
 
@@ -512,7 +512,7 @@ test('FV-45: the car is a lit mesh, one unit long, the sprite\'s width, wheels o
   assert.ok(Math.abs(minZ) < 1e-9 && maxZ < 0.3, `height ${minZ}..${maxZ}`);
   assert.equal(meshLength('car'), VEHICLE_CAR_LENGTH);
   assert.equal(meshLength('plane'), VEHICLE_MODEL_LENGTH);
-  assert.equal(meshLength('train'), null);
+  assert.equal(meshLength('walk'), null);
 });
 
 test('FV-45: zoomed out, the look-ahead grows with the car, so a long car does not swing through every bend', () => {

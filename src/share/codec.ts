@@ -20,14 +20,17 @@
 
 import type { SavedTrip } from '../store/savedTrip';
 import { coerceSavedTrip } from '../store/savedTrip';
-import { newStopId, type Stop, type TransportMode } from '../trip';
+import { newStopId, normalizeMode, type Stop } from '../trip';
 
 /** The fragment key: `#trip=1.<base64url>`. */
 export const FRAGMENT_KEY = 'trip';
 const VERSION = '1';
 
-/** Index order is the wire format — append only, never reorder. */
-const MODES: TransportMode[] = ['plane', 'train', 'car', 'boat', 'walk'];
+/**
+ * Index order is the wire format — append only, never reorder. Train (1) and
+ * boat (3) are retired but keep their slots so old links decode (`normalizeMode`).
+ */
+const MODES: readonly string[] = ['plane', 'train', 'car', 'boat', 'walk'];
 
 export interface SharedTrip {
   name?: string;
@@ -75,7 +78,7 @@ function fromWireStop(value: unknown): unknown {
     name,
     context,
     coord: [lng, lat],
-    mode: MODES[typeof mode === 'number' ? mode : -1] ?? 'plane',
+    mode: normalizeMode(MODES[typeof mode === 'number' ? mode : -1]),
     ...(typeof date === 'string' ? { date } : {}),
     ...(typeof countryCode === 'string' ? { countryCode } : {}),
     ...(typeof shortName === 'string' && shortName.trim() ? { shortName } : {}),

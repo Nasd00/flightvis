@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import type { SavedTrip } from '../store/savedTrip';
 import type { Stop } from '../trip';
-import { decodeTrip, encodeTrip, readFragment, shareUrl, toWire, type SharedTrip } from './codec';
+import { decodeTrip, encodeTrip, fromWire, readFragment, shareUrl, toWire, type SharedTrip } from './codec';
 import { openFragment, SHARED_TRIP_NAME, UNREADABLE_LINK_NAME, type OpenDeps } from './link';
 
 const FIXTURE = JSON.parse(
@@ -57,7 +57,7 @@ test('encode → decode round-trips exactly (ids aside), modes included', async 
 test('round-trips optional fields absent, unicode, and an empty trip', async () => {
   const stops: Stop[] = [
     { id: 'a', name: 'Reykjavík', context: 'Ísland', coord: [-21.9426, 64.1466], mode: 'plane' },
-    { id: 'b', name: '東京', context: '日本', coord: [139.6917, 35.6895], mode: 'boat', date: '2026-04-01' },
+    { id: 'b', name: '東京', context: '日本', coord: [139.6917, 35.6895], mode: 'walk', date: '2026-04-01' },
     { id: 'c', name: 'Zürich', context: '', countryCode: 'CH', coord: [8.5417, 47.3769], mode: 'walk' },
   ];
   const cases: SharedTrip[] = [
@@ -73,7 +73,7 @@ test('round-trips optional fields absent, unicode, and an empty trip', async () 
 test('short-name overrides (FV-47) round-trip, with and without; old links still decode', async () => {
   const base: Stop[] = [
     { id: 'a', name: 'LAX airport (LAX)', context: '', coord: [-118.4085, 33.9416], mode: 'plane' },
-    { id: 'b', name: 'Paris, France', context: 'FR', coord: [2.3522, 48.8566], mode: 'train', date: '2026-05-01' },
+    { id: 'b', name: 'Paris, France', context: 'FR', coord: [2.3522, 48.8566], mode: 'car', date: '2026-05-01' },
     { id: 'c', name: 'Zürich', context: '', countryCode: 'CH', coord: [8.5417, 47.3769], mode: 'walk' },
   ];
   const doc = { basemapId: 'esri-imagery', durationSec: 30, cameraMode: 'follow' as const };
@@ -175,4 +175,16 @@ test('a malformed link opens an empty trip; no link does nothing', async () => {
   assert.equal(await openFragment('#something-else', none), 'none');
   assert.deepEqual(none.order, []);
   assert.equal(none.cleared, 0);
+});
+
+test('retired modes: old links with train (1) or boat (3) decode as a drive and a flight', () => {
+  const shared = fromWire({
+    s: [
+      ['A', '', 0, 0, 0],
+      ['B', '', 1, 0, 1],
+      ['C', '', 2, 0, 3],
+      ['D', '', 3, 0, 4],
+    ],
+  });
+  assert.deepEqual(shared?.doc.stops.map((s) => s.mode), ['plane', 'car', 'plane', 'walk']);
 });

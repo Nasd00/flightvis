@@ -45,9 +45,7 @@ export const LAYER_VEHICLE = 'fv-vehicle';
 
 export const TRANSPORT_MODES: readonly TransportMode[] = [
   'plane',
-  'train',
   'car',
-  'boat',
   'walk',
 ];
 

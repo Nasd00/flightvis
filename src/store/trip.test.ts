@@ -63,9 +63,9 @@ test('removing and patching are bounds-checked', () => {
   );
   assert.equal(removeStopAt(stops, 5), stops);
   assert.equal(patchStopAt(stops, 5, { name: 'nope' }), stops);
-  assert.equal(patchStopAt(stops, 1, { mode: 'train' })[1].mode, 'train');
+  assert.equal(patchStopAt(stops, 1, { mode: 'walk' })[1].mode, 'walk');
   // Patching leaves the other stops untouched by identity.
-  assert.equal(patchStopAt(stops, 1, { mode: 'train' })[0], stops[0]);
+  assert.equal(patchStopAt(stops, 1, { mode: 'walk' })[0], stops[0]);
 });
 
 test('the slice applies those rules and nothing else', () => {
@@ -109,7 +109,7 @@ test('every semantic operation is one undo step, and reverses exactly', () => {
   store.addPlace({ ...PLACE, name: 'Tórshavn' });
   store.updateStop(1, { name: 'Nuuk, Greenland' });
   store.updateStop(1, { date: '2026-05-01' });
-  store.updateStop(2, { mode: 'boat' });
+  store.updateStop(2, { mode: 'car' });
   store.updateStop(2, { date: '2026-06-01' });
   store.moveStop(2, -1);
   store.removeStop(0);
@@ -154,7 +154,7 @@ test('a removed stop comes back where it was, with its fields', () => {
   store.addPlace({ ...PLACE, name: 'A' });
   store.addPlace({ ...PLACE, name: 'B' });
   store.addPlace({ ...PLACE, name: 'C' });
-  store.updateStop(1, { date: '2026-02-02', mode: 'train' });
+  store.updateStop(1, { date: '2026-02-02', mode: 'walk' });
 
   const removed = useTripStore.getState().stops[1];
   store.removeStop(1);
@@ -172,7 +172,7 @@ test('clearing a date and undoing restores it', () => {
   store.updateStop(0, { date: '2026-07-04' });
   // Something else in between, so the clear is its own step rather than the
   // tail of the run that set it.
-  store.updateStop(0, { mode: 'train' });
+  store.updateStop(0, { mode: 'walk' });
 
   store.updateStop(0, { date: undefined });
   assert.equal(useTripStore.getState().stops[0].date, undefined);
@@ -319,11 +319,11 @@ test('a drag reorder is one undoable step, and redo reapplies it', () => {
 
 test('reorder keeps each stop with its own fields', () => {
   seed(['a', 'b', 'c']);
-  useTripStore.getState().updateStop(1, { mode: 'train', date: '2024-05-01' });
+  useTripStore.getState().updateStop(1, { mode: 'walk', date: '2024-05-01' });
   useTripStore.getState().moveStopTo(1, 0);
   const moved = useTripStore.getState().stops[0];
   assert.equal(moved.id, 'b');
-  assert.equal(moved.mode, 'train');
+  assert.equal(moved.mode, 'walk');
   assert.equal(moved.date, '2024-05-01');
 });
 
@@ -352,4 +352,14 @@ test('a pacing change is one undo step, and redo puts it back', () => {
   assert.equal(useHistoryStore.getState().past.length, 0);
   useTripStore.getState().redo();
   assert.equal(usePlaybackStore.getState().pacing, 'auto');
+});
+
+test('normalizeMode: train → car, boat → plane, unknown → plane', async () => {
+  const { normalizeMode } = await import('../trip');
+  assert.equal(normalizeMode('train'), 'car');
+  assert.equal(normalizeMode('boat'), 'plane');
+  assert.equal(normalizeMode('walk'), 'walk');
+  assert.equal(normalizeMode('car'), 'car');
+  assert.equal(normalizeMode('rocket'), 'plane');
+  assert.equal(normalizeMode(undefined), 'plane');
 });

@@ -71,7 +71,7 @@ describe('cache keys', () => {
     assert.equal(k, 'p|car|1.000000,2.000000|3.000000,4.000000');
     assert.notEqual(k, routeKey([1, 2], [3, 4], 'car', 'q'));
     assert.notEqual(k, routeKey([3, 4], [1, 2], 'car', 'p'));
-    assert.notEqual(k, routeKey([1, 2], [3, 4], 'train', 'p'));
+    assert.notEqual(k, routeKey([1, 2], [3, 4], 'walk', 'p'));
   });
 
   it('only road-routed legs get keys', () => {

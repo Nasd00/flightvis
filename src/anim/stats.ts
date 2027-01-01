@@ -24,9 +24,7 @@ export const SAME_PLACE_KM = 0.5;
 /** Label per mode, singular and plural, as printed under its count. */
 export const MODE_LABELS: Record<TransportMode, [string, string]> = {
   plane: ['FLIGHT', 'FLIGHTS'],
-  train: ['TRAIN RIDE', 'TRAIN RIDES'],
   car: ['DRIVE', 'DRIVES'],
-  boat: ['BOAT TRIP', 'BOAT TRIPS'],
   walk: ['WALK', 'WALKS'],
 };
 
@@ -42,7 +40,7 @@ export interface TripStats {
   /**
    * One entry per mode actually used, **largest first** — the order the
    * transport column stacks in from the bottom up. Ties keep `TRANSPORTS`
-   * order (plane, train, car, boat, walk). Modes never used are absent.
+   * order (plane, car, walk). Modes never used are absent.
    */
   modes: ModeCount[];
   /** Unique ISO country codes; stops without one are not counted. */

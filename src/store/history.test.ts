@@ -145,7 +145,7 @@ test('undo and redo walk the same commands in both directions', () => {
   const commands: StopCommand[] = [
     { kind: 'insert', index: 3, stops: [stop('d')] },
     { kind: 'move', from: 3, to: 0 },
-    { kind: 'patch', index: 0, before: { mode: 'plane' }, after: { mode: 'train' } },
+    { kind: 'patch', index: 0, before: { mode: 'plane' }, after: { mode: 'walk' } },
   ];
 
   let stops = TRIP;
@@ -230,7 +230,7 @@ test('commands name themselves for the undo button', () => {
   assert.equal(commandLabel({ kind: 'patch', index: 0, before: {}, after: { name: 'x' } }), 'rename');
   assert.equal(commandLabel({ kind: 'patch', index: 0, before: {}, after: { date: 'x' } }), 'date change');
   assert.equal(
-    commandLabel({ kind: 'patch', index: 0, before: {}, after: { mode: 'train' } }),
+    commandLabel({ kind: 'patch', index: 0, before: {}, after: { mode: 'walk' } }),
     'transport change',
   );
 });

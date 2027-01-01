@@ -672,7 +672,7 @@ test('the vehicle is skipped while it is not moving, and never while it is', () 
   assert.equal(
     vehicle.samePayload(
       { coord: [10, 20], bearing: 90, transport: plane },
-      { coord: [10, 20], bearing: 90, transport: TRANSPORTS.train },
+      { coord: [10, 20], bearing: 90, transport: TRANSPORTS.walk },
     ),
     false,
   );
@@ -687,11 +687,11 @@ test('the vehicle is a symbol in the map, so the export canvas contains it', () 
   assert.ok(layer, 'the vehicle must be a style layer, not a DOM marker');
   assert.equal(layer.type, 'symbol');
 
-  vehicle.update({ coord: [10, 20], bearing: 370, transport: TRANSPORTS.boat });
+  vehicle.update({ coord: [10, 20], bearing: 370, transport: TRANSPORTS.walk });
   const [feature] = map.collection('fv-vehicle').features;
-  assert.deepEqual(feature.properties, { icon: 'fv-vehicle-boat', rotate: 10 });
+  assert.deepEqual(feature.properties, { icon: 'fv-vehicle-walk', rotate: 10 });
 
-  vehicle.update({ coord: null, bearing: 10, transport: TRANSPORTS.boat });
+  vehicle.update({ coord: null, bearing: 10, transport: TRANSPORTS.walk });
   assert.equal(map.collection('fv-vehicle').features.length, 0, 'hidden during a dwell');
 
   vehicle.destroy();
