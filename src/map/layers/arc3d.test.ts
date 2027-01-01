@@ -433,5 +433,5 @@ test('terrain: writeSurfaceGround gives both vertices of each sample its own, pr
 test('terrain: the lift is a constant share of the screen — half as many metres per zoom level up', () => {
   assert.ok(Math.abs(liftMetres(SURFACE_LIFT_PX, 13, 46) / liftMetres(SURFACE_LIFT_PX, 12, 46) - 0.5) < 1e-12);
   const m = liftMetres(SURFACE_LIFT_PX, 13, 46);
-  assert.ok(m > 10 && m < 30, `${m} m at zoom 13`);
+  assert.ok(m > 35 && m < 100, `${m} m at zoom 13`);
 });

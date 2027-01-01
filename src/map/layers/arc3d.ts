@@ -188,9 +188,11 @@ export interface ArcGeometry {
  * at the camera centre (converted to metres per frame, so it is the same
  * fraction of the frame at any zoom and output size). Covers the gap between
  * MapLibre's terrain mesh and the DEM sampled at each vertex, and the chord
- * between two vertices across a convex slope, without visibly floating.
+ * between two vertices across a convex slope. Owner (2027-01-01): the walking
+ * path should ride slightly above the ground rather than on it, so 10 (was 3);
+ * the walker uses the same lift, so the line still meets it.
  */
-export const SURFACE_LIFT_PX = 3;
+export const SURFACE_LIFT_PX = 10;
 
 /** FV-54: opacity of the stretches of the current surface leg hidden behind the relief. */
 export const SURFACE_GHOST_OPACITY = 0.4;
