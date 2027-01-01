@@ -14,9 +14,9 @@
  *   - **Which way.** Nose along the great circle, pitched along the arc's
  *     tangent (up climbing, level at the apex, down descending), scaled down by
  *     `VEHICLE_TILT_FACTOR` and capped so it reads as a slight tilt.
- *   - **What.** A plane is an original low-poly mesh built in code below (no
- *     asset, no licence). Ground modes are their existing FV-13 artwork on a
- *     textured card, oriented and tilted the same way. Every vehicle rides
+ *   - **What.** Every mode is an original low-poly mesh built in code below
+ *     (no asset, no licence): the plane (FV-34), the car (FV-45) and an
+ *     upright walker that turns to face along its trail. Every vehicle rides
  *     its leg's drawn line: a bowed arc for a flight, the ground for a
  *     `surface` leg (FV-44, below).
  *   - **How big.** The mesh is `VEHICLE_MODEL_LENGTH` of FV-13's sprite box,
@@ -44,8 +44,8 @@
  * zero and the anchor is exactly the arc head.
  *
  * GPU state is disposable, as in `arc3d.ts`: geometry is rebuilt on the CPU
- * every render (a few hundred vertices), textures are re-uploaded from cached
- * pixels, and a lost context or a style reload rebuilds everything.
+ * every render (a few hundred vertices), and a lost context or a style reload
+ * rebuilds everything.
  */
 
 import type {
@@ -74,7 +74,7 @@ import {
 } from './arc3d';
 import type { RouteTheme } from './theme';
 import { ARRIVAL_CLOCK, arrivalClock } from './arrivalRing';
-import { TRANSPORT_MODES, spriteUrl, vehicleSizePx } from './vehicle';
+import { vehicleSizePx } from './vehicle';
 
 export const LAYER_VEHICLE_3D = 'fv-vehicle-3d';
 
@@ -559,6 +559,18 @@ export function onSlope(pose: Pose, groundAt: (p: LngLat) => number, half: numbe
   return { ...pose, anchor: add(pose.anchor, scale(radial, lift)), forward, up, right: cross(forward, up) };
 }
 
+/**
+ * The same pose stood upright: up along the local vertical, facing its
+ * heading's horizontal component, pitch 0. The walker stays head-up on any
+ * slope or arc and only turns about the vertical to face along its trail.
+ */
+export function upright(pose: Pose): Pose {
+  const radial = norm(pose.anchor);
+  let horizontal = add(pose.forward, scale(radial, -dot(pose.forward, radial)));
+  if (len(horizontal) < 1e-9) horizontal = add(pose.up, scale(radial, -dot(pose.up, radial)));
+  return orient(pose.anchor, radial, norm(horizontal), 0);
+}
+
 function orient(anchor: Vec3, radial: Vec3, horizontal: Vec3, pitch: number): Pose {
   const c = Math.cos(pitch);
   const sn = Math.sin(pitch);
@@ -769,23 +781,132 @@ export function buildCarMesh(): Mesh {
   return m.build();
 }
 
-/** Nose-to-tail of `mode`'s mesh as a fraction of the sprite box, or `null` for a mode drawn as a sprite card. */
-export function meshLength(mode: TransportMode): number | null {
-  return mode === 'plane' ? VEHICLE_MODEL_LENGTH : mode === 'car' ? VEHICLE_CAR_LENGTH : null;
+/**
+ * Walker palette, sampled from `walk.svg` (orange jacket, slate trousers and
+ * pack, warm skin, dark hair) so the figure reads as the same hiker the trip
+ * list shows.
+ */
+export const WALKER_COLORS = {
+  jacket: hex('#ee8232'),
+  sleeve: hex('#c9631c'),
+  trousers: hex('#3a4658'),
+  shoe: hex('#1f2732'),
+  skin: hex('#f2c9a0'),
+  hair: hex('#3b2a1e'),
+  pack: hex('#4c5a6e'),
+  packTop: hex('#2a3442'),
+} as const;
+
+/** Head-to-toe height of the walker as a fraction of the sprite box (its `size`, like the car's length). */
+export const WALKER_HEIGHT = 0.5;
+/**
+ * One full walk cycle (two steps) covers this many of the figure's own heights
+ * along the trail, so the feet keep pace with the ground they cover at any zoom.
+ */
+export const WALKER_CYCLE_HEIGHTS = 0.9;
+/** Poses per walk cycle: the stride is quantised, each pose built once. */
+export const WALKER_PHASES = 16;
+/** Peak leg and arm swing either side of vertical, degrees. */
+export const WALKER_LEG_SWING_DEG = 26;
+export const WALKER_ARM_SWING_DEG = 22;
+
+/**
+ * A box spanning `x0..x1`, `y0..y1`, `z0..z1`, swung by `angle` radians about
+ * the x-parallel axis through `(y = 0, z = pivotZ)`: positive carries the
+ * lower end forward (+y). Sides in `color`, the top face in `topColor`.
+ */
+function swungBox(
+  m: MeshBuilder,
+  [x0, x1]: readonly [number, number],
+  [y0, y1]: readonly [number, number],
+  [z0, z1]: readonly [number, number],
+  pivotZ: number,
+  angle: number,
+  color: Rgb,
+  topColor = color,
+): void {
+  const c = Math.cos(angle);
+  const sn = Math.sin(angle);
+  const at = (x: number, y: number, z: number): Vec3 => [x, y * c - (z - pivotZ) * sn, pivotZ + y * sn + (z - pivotZ) * c];
+  const ring = (z: number): Vec3[] => [at(x0, y0, z), at(x1, y0, z), at(x1, y1, z), at(x0, y1, z)];
+  m.loft(ring(z0), ring(z1), color, topColor);
+}
+
+/**
+ * An original low-poly walker, standing head-up: one unit tall along +z, feet
+ * on z = 0, facing +y, with a small day pack on its back so the way it faces
+ * reads from any side. `swing` in [-1, 1] is the stride: the right leg and
+ * left arm forward at +1, the other pair at -1, standing straight at 0. The
+ * figure is lowered as the legs spread so a foot always stays on the ground.
+ * About 180 triangles; lit and shadowed as the plane and car are.
+ */
+export function buildWalkerMesh(swing = 0): Mesh {
+  const m = new MeshBuilder();
+  const C = WALKER_COLORS;
+  const leg = swing * WALKER_LEG_SWING_DEG * D2R;
+  const arm = swing * WALKER_ARM_SWING_DEG * D2R;
+  const HIP = 0.5;
+  const SHOULDER = 0.79;
+  // Legs (right leg +x) with their shoes, swung about the hip.
+  for (const [sx, a] of [[1, leg], [-1, -leg]] as const) {
+    const x: [number, number] = sx > 0 ? [0.018, 0.11] : [-0.11, -0.018];
+    swungBox(m, x, [-0.05, 0.05], [0.045, HIP + 0.02], HIP, a, C.trousers);
+    swungBox(m, [x[0] - 0.005, x[1] + 0.005], [-0.055, 0.095], [0, 0.05], HIP, a, C.shoe);
+  }
+  // Torso: wider at the shoulders.
+  const rect = (hw: number, y0: number, y1: number, z: number): Vec3[] => [[-hw, y0, z], [hw, y0, z], [hw, y1, z], [-hw, y1, z]];
+  m.loft(rect(0.125, -0.065, 0.065, 0.47), rect(0.15, -0.075, 0.075, SHOULDER + 0.03), C.jacket);
+  // Arms opposite the legs (left arm forward with the right leg), hands at the ends.
+  for (const [sx, a] of [[1, -arm], [-1, arm]] as const) {
+    const x: [number, number] = sx > 0 ? [0.152, 0.215] : [-0.215, -0.152];
+    swungBox(m, x, [-0.035, 0.035], [0.5, SHOULDER + 0.03], SHOULDER, a, C.sleeve);
+    swungBox(m, [x[0] + 0.006, x[1] - 0.006], [-0.03, 0.03], [0.43, 0.5], SHOULDER, a, C.skin);
+  }
+  // Day pack on the back.
+  m.loft(rect(0.11, -0.165, -0.075, 0.52), rect(0.11, -0.165, -0.075, 0.78), C.pack, C.packTop);
+  // Head: an octagonal prism with a cap of hair over the crown and the back.
+  const oct = (r: number, cy: number, z: number): Vec3[] =>
+    Array.from({ length: 8 }, (_, k) => {
+      const t = (2 * Math.PI * (k + 0.5)) / 8;
+      return [r * Math.cos(t), cy + r * Math.sin(t), z] as Vec3;
+    });
+  m.prism(oct(0.072, 0.005, 0.84), [0, 0, 0.1], C.skin);
+  m.loft(oct(0.078, -0.004, 0.92), oct(0.07, -0.006, 1), C.hair);
+  const mesh = m.build();
+  // Spread legs raise the feet by L(1 - cos a): lower the figure to match.
+  let zMin = Infinity;
+  for (let i = 0; i < mesh.count; i++) zMin = Math.min(zMin, mesh.data[i * 9 + 2]);
+  for (let i = 0; i < mesh.count; i++) mesh.data[i * 9 + 2] -= zMin;
+  return mesh;
+}
+
+/**
+ * Which of the `WALKER_PHASES` stride poses shows after `distanceM` metres of
+ * trail, for a figure `heightM` tall. A pure function of the distance walked,
+ * so scrubbing lands on the pose playback shows (invariant 1); 0 (standing)
+ * at the start of the leg.
+ */
+export function walkerPhase(distanceM: number, heightM: number): number {
+  if (!(heightM > 0) || !Number.isFinite(distanceM)) return 0;
+  const cycles = distanceM / (heightM * WALKER_CYCLE_HEIGHTS);
+  const k = Math.floor((cycles - Math.floor(cycles)) * WALKER_PHASES);
+  return Math.min(WALKER_PHASES - 1, Math.max(0, k));
+}
+
+/** The stride (`buildWalkerMesh`'s `swing`) of phase `k`. */
+export function walkerSwing(k: number): number {
+  return Math.sin((2 * Math.PI * k) / WALKER_PHASES);
+}
+
+/** Size of `mode`'s mesh as a fraction of the sprite box: nose-to-tail for the plane and car, head-to-toe for the walker. */
+export function meshLength(mode: TransportMode): number {
+  return mode === 'plane' ? VEHICLE_MODEL_LENGTH : mode === 'car' ? VEHICLE_CAR_LENGTH : WALKER_HEIGHT;
 }
 
 /* ─────────────────────── per-frame vertices (pure, CPU) ─────────────────────── */
 
 /** Floats per vertex in the mesh's GPU buffer: mercX, mercY, elev, r, g, b. */
 export const MESH_STRIDE = 6;
-/** Floats per vertex in the card's GPU buffer: mercX, mercY, elev, u, v. */
-export const CARD_STRIDE = 5;
-
-/** Two triangles, `[x, y, u, v]`, nose at +y; the sprite's top edge (v = 0) is the nose. */
-const CARD: ReadonlyArray<readonly [number, number, number, number]> = [
-  [-0.5, 0.5, 0, 0], [0.5, 0.5, 1, 0], [0.5, -0.5, 1, 1],
-  [-0.5, 0.5, 0, 0], [0.5, -0.5, 1, 1], [-0.5, -0.5, 0, 1],
-];
 
 /**
  * Model space → Earth-centred metres for `pose` at `size` metres per model
@@ -848,7 +969,10 @@ export function lightAt(anchor: Vec3): Vec3 {
 /**
  * The mesh at `pose`, ready for the GPU; and, when `shadow` is given, its drop
  * shadow: every vertex flattened onto the model's lowest plane and pushed
- * `VEHICLE_SHADOW_OFFSET` along the local east/north.
+ * `VEHICLE_SHADOW_OFFSET` along the local east/north. With `castOnto` (a unit
+ * normal) the shadow is instead cast along the light onto the plane through
+ * the anchor with that normal — a tall walker's shadow falls away from the
+ * light along the ground (the slope, on terrain), as a real one does.
  */
 export function meshVertices(
   mesh: Mesh,
@@ -856,6 +980,7 @@ export function meshVertices(
   size: number,
   out: Float32Array,
   shadow?: Float32Array,
+  castOnto?: Vec3,
 ): number {
   const world = placeVertices(mesh.data, 9, mesh.count, pose, size);
   const light = lightAt(pose.anchor);
@@ -873,7 +998,9 @@ export function meshVertices(
     out[w + 4] = Math.min(1, mesh.data[o + 7] * k);
     out[w + 5] = Math.min(1, mesh.data[o + 8] * k);
     if (shadow) {
-      const flat = add(add(world[i], scale(pose.up, -(mesh.data[o + 2] - zMin) * size)), offset);
+      const flat = castOnto
+        ? castOnPlane(world[i], pose.anchor, castOnto, light)
+        : add(add(world[i], scale(pose.up, -(mesh.data[o + 2] - zMin) * size)), offset);
       writeMercator(shadow, w, flat, refLng);
       shadow[w + 3] = 0;
       shadow[w + 4] = 0;
@@ -883,18 +1010,15 @@ export function meshVertices(
   return mesh.count;
 }
 
-/** A ground mode's sprite card at `pose`, ready for the GPU. */
-export function cardVertices(pose: Pose, size: number, out: Float32Array): number {
-  const local = CARD.flatMap(([x, y]) => [x, y, 0]);
-  const world = placeVertices(local, 3, CARD.length, pose, size);
-  const refLng = fromEcef(pose.anchor)[0];
-  CARD.forEach(([, , u, v], i) => {
-    const w = i * CARD_STRIDE;
-    writeMercator(out, w, world[i], refLng);
-    out[w + 3] = u;
-    out[w + 4] = v;
-  });
-  return CARD.length;
+/**
+ * `p` moved along `light` (a unit vector toward the light) onto the plane
+ * through `origin` with unit normal `normal`. A light grazing the plane (at or
+ * below it) leaves `p` where it is.
+ */
+export function castOnPlane(p: Vec3, origin: Vec3, normal: Vec3, light: Vec3): Vec3 {
+  const d = dot(light, normal);
+  if (d < 1e-3) return p;
+  return add(p, scale(light, -dot(add(p, scale(origin, -1)), normal) / d));
 }
 
 /* ──────────────────────────────────── WebGL ──────────────────────────────────── */
@@ -916,32 +1040,9 @@ uniform float u_alpha;
 in vec3 v_color; out vec4 o;
 void main() { o = vec4(v_color * u_alpha, u_alpha); }`;
 
-const CARD_VS = (prelude: string, define: string): string => `#version 300 es
-${prelude}
-${define}
-${PROJECT_3D_GLSL}
-in vec2 a_pos; in float a_elev; in vec2 a_uv;
-out vec2 v_uv;
-void main() {
-  gl_Position = projectArc3D(a_pos, a_elev);
-  v_uv = a_uv;
-}`;
-
-const CARD_FS = `#version 300 es
-precision highp float;
-uniform float u_alpha;
-uniform sampler2D u_tex;
-in vec2 v_uv; out vec4 o;
-void main() {
-  vec4 c = texture(u_tex, v_uv); // premultiplied on upload
-  if (c.a < 0.01) discard;
-  o = c * u_alpha;
-}`;
-
 type Attr = readonly [name: string, size: number, offset: number];
 const MESH_ATTRS: readonly Attr[] = [['a_pos', 2, 0], ['a_elev', 1, 2], ['a_color', 3, 3]];
-const CARD_ATTRS: readonly Attr[] = [['a_pos', 2, 0], ['a_elev', 1, 2], ['a_uv', 2, 3]];
-const UNIFORMS = ['u_alpha', 'u_tex', ...Object.values(PROJECTION_UNIFORMS)];
+const UNIFORMS = ['u_alpha', ...Object.values(PROJECTION_UNIFORMS)];
 
 interface Program {
   program: WebGLProgram;
@@ -957,12 +1058,7 @@ interface GpuState {
   gl: WebGL2RenderingContext;
   programs: Map<string, Program>;
   mesh: Batch;
-  card: Batch;
-  textures: Map<TransportMode, WebGLTexture>;
 }
-
-/** Side of the square raster each ground-mode sprite is drawn into: fixed, so every device uploads the same pixels. */
-const CARD_RASTER_PX = 256;
 
 export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
   readonly id = 'vehicle3d';
@@ -976,13 +1072,13 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     paths: Vehicle3DPayload['paths'];
     offsets: number[];
   } | null = null;
-  /** FV-45: the plane and the car are meshes; the other ground modes stay sprite cards. */
-  private readonly meshes: Partial<Record<TransportMode, Mesh>> = { plane: buildPlaneMesh(), car: buildCarMesh() };
-  private readonly maxMesh = Math.max(...Object.values(this.meshes).map((m) => m.count));
+  /** FV-45: the plane and the car; the walker's stride poses are `walker`. */
+  private readonly meshes: Record<'plane' | 'car', Mesh> = { plane: buildPlaneMesh(), car: buildCarMesh() };
+  /** The walker at each of its `WALKER_PHASES` stride poses, built once. */
+  private readonly walker: Mesh[] = Array.from({ length: WALKER_PHASES }, (_, k) => buildWalkerMesh(walkerSwing(k)));
+  private readonly maxMesh = Math.max(...[...Object.values(this.meshes), ...this.walker].map((m) => m.count));
   private readonly meshOut = new Float32Array(this.maxMesh * MESH_STRIDE);
   private readonly shadowOut = new Float32Array(this.maxMesh * MESH_STRIDE);
-  private readonly cardOut = new Float32Array(CARD.length * CARD_STRIDE);
-  private rasters = new Map<TransportMode, ImageData>();
   private gpu: GpuState | null = null;
   private destroyed = false;
   /** True between an update and the settling redraw that follows it. */
@@ -1026,7 +1122,6 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     this.map = map;
     map.on?.('webglcontextlost', this.onContextLost);
     map.on?.('webglcontextrestored', this.onContextRestored);
-    this.loadSprites();
   }
 
   /** Added last, so it draws over the stop pills like FV-13's symbol did. */
@@ -1043,7 +1138,7 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     this.map.moveLayer?.(LAYER_VEHICLE_3D);
   }
 
-  /** Lit, not themed: the model carries its own colours, as the sprites do. */
+  /** Lit, not themed: each model carries its own colours. */
   setTheme(_theme: RouteTheme): void {}
 
   samePayload(prev: Vehicle3DPayload, next: Vehicle3DPayload): boolean {
@@ -1134,18 +1229,26 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     return road ? roadHeadingAt(road, 1, carKm, roadLookaheadKm(this.payload.stops[leg + 1]?.mode)) : this.arcFor(leg);
   }
 
-  /** `box`: the sprite box in metres, which sets the car's ground length for its look-ahead. */
-  private poseFor(d: VehicleDraw, box: number): Pose | null {
+  /**
+   * `box`: the sprite box in metres, which sets the car's ground length for its
+   * look-ahead. `ground` is the unit normal the walker's shadow is cast onto;
+   * `walkedM` the metres of trail behind it, for its stride.
+   */
+  private poseFor(d: VehicleDraw, box: number): { pose: Pose; ground?: Vec3; walkedM: number } | null {
     const carKm = (box * VEHICLE_CAR_LENGTH) / 1000;
     const from = d.turn !== undefined ? this.arrivalFor(d.leg - 1, carKm) : null;
     const turn = from && d.turn !== undefined ? { from, w: d.turn } : undefined;
+    const walker = d.mode === 'walk';
     const road = this.roadFor(d.leg);
     if (road) {
       const pose = roadPoseAt(road, d.s, turn, carKm, this.groundAt(road.pointAt(d.s)), roadLookaheadKm(d.mode));
-      if (!this.hasTerrain()) return pose;
-      // FV-54: on 3D terrain, lie on the slope, lifted with the trail.
+      const walkedM = d.s * road.lengthKm * 1000;
+      if (!this.hasTerrain()) return { pose, ground: walker ? norm(pose.anchor) : undefined, walkedM };
+      // FV-54: on 3D terrain, on the slope, lifted with the trail. The car lies
+      // on it; the walker stands upright on the trail, its shadow on the slope.
       const lift = liftMetres(SURFACE_LIFT_PX, this.map.getZoom(), this.map.getCenter().lat);
-      return onSlope(pose, (p) => this.groundAt(p), box / 2, lift);
+      const slope = onSlope(pose, (p) => this.groundAt(p), box / 2, lift);
+      return walker ? { pose: upright(slope), ground: slope.up, walkedM } : { pose: slope, walkedM };
     }
     const arc = this.arcFor(d.leg);
     if (!arc) return null;
@@ -1155,7 +1258,8 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     const b = this.payload.stops[d.leg + 1]?.coord;
     const lift = a && b ? this.groundAt(a) * (1 - d.s) + this.groundAt(b) * d.s : 0;
     if (lift !== 0) pose.anchor = add(pose.anchor, scale(norm(pose.anchor), lift));
-    return pose;
+    const walkedM = d.s * arc.km * 1000;
+    return walker ? { pose: upright(pose), ground: norm(pose.anchor), walkedM } : { pose, walkedM };
   }
 
   /**
@@ -1185,31 +1289,6 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     return vehicleSizePx(h, zoom) * metresPerPixel(zoom, this.map.getCenter().lat);
   }
 
-  private loadSprites(): void {
-    if (typeof Image === 'undefined' || typeof document === 'undefined') return;
-    for (const mode of TRANSPORT_MODES) {
-      if (mode === 'plane' || mode === 'car') continue;
-      const img = new Image(CARD_RASTER_PX, CARD_RASTER_PX);
-      img.src = spriteUrl(mode);
-      img
-        .decode()
-        .then(() => {
-          if (this.destroyed) return;
-          const canvas = document.createElement('canvas');
-          canvas.width = CARD_RASTER_PX;
-          canvas.height = CARD_RASTER_PX;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) return;
-          ctx.drawImage(img, 0, 0, CARD_RASTER_PX, CARD_RASTER_PX);
-          this.rasters.set(mode, ctx.getImageData(0, 0, CARD_RASTER_PX, CARD_RASTER_PX));
-          this.map.triggerRepaint?.();
-        })
-        .catch((err: unknown) => {
-          console.warn(`[vehicle3d] could not load ${spriteUrl(mode)}`, err);
-        });
-    }
-  }
-
   /* ─── GPU ─── */
 
   private release(gl: WebGL2RenderingContext): void {
@@ -1217,11 +1296,8 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     this.gpu = null;
     if (!gpu || gpu.gl !== gl || gl.isContextLost()) return;
     for (const p of gpu.programs.values()) gl.deleteProgram(p.program);
-    for (const b of [gpu.mesh, gpu.card]) {
-      gl.deleteVertexArray(b.vao);
-      gl.deleteBuffer(b.vbo);
-    }
-    for (const t of gpu.textures.values()) gl.deleteTexture(t);
+    gl.deleteVertexArray(gpu.mesh.vao);
+    gl.deleteBuffer(gpu.mesh.vbo);
   }
 
   private batch(gl: WebGL2RenderingContext, attrs: readonly Attr[], stride: number): Batch | null {
@@ -1241,18 +1317,13 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
   private ensureGpu(gl: WebGL2RenderingContext): GpuState | null {
     if (this.gpu && this.gpu.gl === gl) return this.gpu;
     const mesh = this.batch(gl, MESH_ATTRS, MESH_STRIDE);
-    const card = this.batch(gl, CARD_ATTRS, CARD_STRIDE);
-    if (!mesh || !card) return null;
-    this.gpu = { gl, programs: new Map(), mesh, card, textures: new Map() };
+    if (!mesh) return null;
+    this.gpu = { gl, programs: new Map(), mesh };
     return this.gpu;
   }
 
-  private program(
-    gpu: GpuState,
-    kind: 'mesh' | 'card',
-    shaderData: CustomRenderMethodInput['shaderData'],
-  ): Program {
-    const key = `${kind}:${shaderData.variantName}`;
+  private program(gpu: GpuState, shaderData: CustomRenderMethodInput['shaderData']): Program {
+    const key = shaderData.variantName;
     const cached = gpu.programs.get(key);
     if (cached) return cached;
     const gl = gpu.gl;
@@ -1265,13 +1336,12 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
       }
       return s;
     };
-    const vsrc = kind === 'mesh' ? MESH_VS : CARD_VS;
-    const vs = compile(gl.VERTEX_SHADER, vsrc(shaderData.vertexShaderPrelude, shaderData.define));
-    const fs = compile(gl.FRAGMENT_SHADER, kind === 'mesh' ? MESH_FS : CARD_FS);
+    const vs = compile(gl.VERTEX_SHADER, MESH_VS(shaderData.vertexShaderPrelude, shaderData.define));
+    const fs = compile(gl.FRAGMENT_SHADER, MESH_FS);
     const program = gl.createProgram()!;
     gl.attachShader(program, vs);
     gl.attachShader(program, fs);
-    (kind === 'mesh' ? MESH_ATTRS : CARD_ATTRS).forEach(([name], i) => gl.bindAttribLocation(program, i, name));
+    MESH_ATTRS.forEach(([name], i) => gl.bindAttribLocation(program, i, name));
     gl.linkProgram(program);
     gl.deleteShader(vs);
     gl.deleteShader(fs);
@@ -1283,29 +1353,6 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     const entry = { program, loc };
     gpu.programs.set(key, entry);
     return entry;
-  }
-
-  private texture(gpu: GpuState, mode: TransportMode): WebGLTexture | null {
-    const have = gpu.textures.get(mode);
-    if (have) return have;
-    const raster = this.rasters.get(mode);
-    if (!raster) return null;
-    const gl = gpu.gl;
-    const tex = gl.createTexture();
-    if (!tex) return null;
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, raster);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gpu.textures.set(mode, tex);
-    return tex;
   }
 
   private render(gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
@@ -1322,69 +1369,54 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     gl.disable(gl.CULL_FACE);
 
     for (const d of this.draws) {
-      const pose = this.poseFor(d, box);
-      if (!pose) continue;
-      const mesh = this.meshes[d.mode];
-      const length = meshLength(d.mode);
-      if (mesh && length !== null) {
-        const n = meshVertices(mesh, pose, box * length, this.meshOut, this.shadowOut);
-        const { program, loc } = this.program(gpu, 'mesh', options.shaderData);
-        gl.useProgram(program);
-        setProjectionUniforms(gl, loc, options);
-        gl.bindVertexArray(gpu.mesh.vao);
-        gl.bindBuffer(gl.ARRAY_BUFFER, gpu.mesh.vbo);
-        // Shadow: the flattened silhouette overlaps itself (both faces of every
-        // slab, wing over fuselage), so the stencil lets each pixel take it
-        // once and the tone stays even. This layer draws last in the frame;
-        // MapLibre re-clears the stencil for its own clipping before it reuses
-        // it, and `setDirty()` after a custom layer resets its cached state.
-        gl.bufferData(gl.ARRAY_BUFFER, this.shadowOut.subarray(0, n * MESH_STRIDE), gl.DYNAMIC_DRAW);
-        gl.uniform1f(loc.u_alpha, d.alpha * VEHICLE_SHADOW_ALPHA);
-        gl.depthMask(false);
-        gl.enable(gl.STENCIL_TEST);
-        gl.stencilMask(0xff);
-        gl.clearStencil(0);
-        gl.clear(gl.STENCIL_BUFFER_BIT);
-        gl.stencilFunc(gl.EQUAL, 0, 0xff);
-        gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
-        gl.drawArrays(gl.TRIANGLES, 0, n);
-        gl.disable(gl.STENCIL_TEST);
+      const placed = this.poseFor(d, box);
+      if (!placed) continue;
+      const { pose, ground, walkedM } = placed;
+      const size = box * meshLength(d.mode);
+      const mesh = d.mode === 'walk' ? this.walker[walkerPhase(walkedM, size)] : this.meshes[d.mode];
+      const n = meshVertices(mesh, pose, size, this.meshOut, this.shadowOut, ground);
+      const { program, loc } = this.program(gpu, options.shaderData);
+      gl.useProgram(program);
+      setProjectionUniforms(gl, loc, options);
+      gl.bindVertexArray(gpu.mesh.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gpu.mesh.vbo);
+      // Shadow: the flattened silhouette overlaps itself (both faces of every
+      // slab, wing over fuselage), so the stencil lets each pixel take it
+      // once and the tone stays even. This layer draws last in the frame;
+      // MapLibre re-clears the stencil for its own clipping before it reuses
+      // it, and `setDirty()` after a custom layer resets its cached state.
+      gl.bufferData(gl.ARRAY_BUFFER, this.shadowOut.subarray(0, n * MESH_STRIDE), gl.DYNAMIC_DRAW);
+      gl.uniform1f(loc.u_alpha, d.alpha * VEHICLE_SHADOW_ALPHA);
+      gl.depthMask(false);
+      gl.enable(gl.STENCIL_TEST);
+      gl.stencilMask(0xff);
+      gl.clearStencil(0);
+      gl.clear(gl.STENCIL_BUFFER_BIT);
+      gl.stencilFunc(gl.EQUAL, 0, 0xff);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+      gl.drawArrays(gl.TRIANGLES, 0, n);
 
-        gl.bufferData(gl.ARRAY_BUFFER, this.meshOut.subarray(0, n * MESH_STRIDE), gl.DYNAMIC_DRAW);
-        gl.uniform1f(loc.u_alpha, d.alpha);
-        // Depth first, colour second: only the nearest surface is coloured, so
-        // a fading model shows no inner faces through its skin.
-        gl.colorMask(false, false, false, false);
-        gl.depthMask(true);
+      gl.bufferData(gl.ARRAY_BUFFER, this.meshOut.subarray(0, n * MESH_STRIDE), gl.DYNAMIC_DRAW);
+      if (d.mode === 'walk' && this.hasTerrain()) {
+        // FV-54: behind a ridge the walker shows as a ghost, as its trail does;
+        // the stencil again lets each pixel take it once.
+        gl.clear(gl.STENCIL_BUFFER_BIT);
+        gl.depthFunc(gl.GREATER);
+        gl.uniform1f(loc.u_alpha, d.alpha * SURFACE_GHOST_OPACITY);
         gl.drawArrays(gl.TRIANGLES, 0, n);
-        gl.colorMask(true, true, true, true);
-        gl.depthMask(false);
-        gl.drawArrays(gl.TRIANGLES, 0, n);
-      } else {
-        const tex = this.texture(gpu, d.mode);
-        if (!tex) continue;
-        const n = cardVertices(pose, box, this.cardOut);
-        const { program, loc } = this.program(gpu, 'card', options.shaderData);
-        gl.useProgram(program);
-        setProjectionUniforms(gl, loc, options);
-        gl.uniform1f(loc.u_alpha, d.alpha);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        gl.uniform1i(loc.u_tex, 0);
-        gl.bindVertexArray(gpu.card.vao);
-        gl.bindBuffer(gl.ARRAY_BUFFER, gpu.card.vbo);
-        gl.bufferData(gl.ARRAY_BUFFER, this.cardOut, gl.DYNAMIC_DRAW);
-        gl.depthMask(false);
-        if (this.hasTerrain()) {
-          // FV-54: behind a ridge the walker shows as a ghost, as its trail does.
-          gl.depthFunc(gl.GREATER);
-          gl.uniform1f(loc.u_alpha, d.alpha * SURFACE_GHOST_OPACITY);
-          gl.drawArrays(gl.TRIANGLES, 0, n);
-          gl.depthFunc(gl.LEQUAL);
-          gl.uniform1f(loc.u_alpha, d.alpha);
-        }
-        gl.drawArrays(gl.TRIANGLES, 0, n);
+        gl.depthFunc(gl.LEQUAL);
       }
+      gl.disable(gl.STENCIL_TEST);
+
+      gl.uniform1f(loc.u_alpha, d.alpha);
+      // Depth first, colour second: only the nearest surface is coloured, so
+      // a fading model shows no inner faces through its skin.
+      gl.colorMask(false, false, false, false);
+      gl.depthMask(true);
+      gl.drawArrays(gl.TRIANGLES, 0, n);
+      gl.colorMask(true, true, true, true);
+      gl.depthMask(false);
+      gl.drawArrays(gl.TRIANGLES, 0, n);
       this.drawn += 1;
     }
     gl.bindVertexArray(null);
