@@ -10,6 +10,11 @@ import {
   pillId,
   pillMetrics,
   pillZoomScale,
+  pillFlagBox,
+  pillFlagCode,
+  pillCapsuleWidth,
+  pillTextMax,
+  flagRoom,
   type PillImage,
   type PillSpec,
 } from './pill';
@@ -164,4 +169,52 @@ test('at 9:16 a 12-character name fits the width cap at the largest size', () =>
   // Bold system sans averages about 0.5 em per character; 0.55 leaves margin.
   const textW = 'Western Cape'.length * 0.55 * m.fontSize;
   assert.ok(2 * m.padX + textW <= m.maxWidth, `${2 * m.padX + textW} > ${m.maxWidth}`);
+});
+
+const FLAG = { ascent: 0.8, height: 0.75, left: 0.05, width: 1.0 };
+
+test('flag box: ink is flagCap cap heights tall, gap in ems, none without colour flags', () => {
+  const box = pillFlagBox(44, 31, FLAG)!;
+  assert.ok(Math.abs(box.height - 31 * PILL.flagCap) < 1e-9);
+  assert.ok(Math.abs(box.width / box.height - FLAG.width / FLAG.height) < 1e-9, 'aspect kept');
+  assert.ok(Math.abs(box.gap - PILL.flagGap * 44) < 1e-9);
+  assert.equal(pillFlagBox(44, 31, null), null, 'a browser without colour flags draws none');
+  // Scales with the type: half the font, half the flag.
+  const half = pillFlagBox(22, 15.5, FLAG)!;
+  assert.ok(Math.abs(half.width * 2 - box.width) < 1e-9 && Math.abs(half.gap * 2 - box.gap) < 1e-9);
+});
+
+test('pill width: a flag adds ink plus gap; no flag adds nothing (no gap)', () => {
+  const m = pillMetrics(1080, 1920);
+  const box = pillFlagBox(m.fontSize, 0.7 * m.fontSize, FLAG);
+  assert.equal(flagRoom(null), 0);
+  assert.equal(pillCapsuleWidth(m.padX, 200, null), Math.ceil(2 * m.padX + 200));
+  assert.equal(pillCapsuleWidth(m.padX, 200, box), Math.ceil(2 * m.padX + 200 + box!.width + box!.gap));
+  // The name's budget shrinks by the flag, so the capsule still fits the width cap.
+  assert.equal(pillTextMax(m, null), m.maxWidth - 2 * m.padX);
+  assert.ok(Math.abs(pillTextMax(m, box) - (m.maxWidth - 2 * m.padX - flagRoom(box))) < 1e-9);
+  assert.ok(pillCapsuleWidth(m.padX, pillTextMax(m, box), box) <= m.maxWidth + 1);
+});
+
+test('pill width with flag at 9:16 is a fraction of height, same shape as 16:9', () => {
+  for (const [w, h] of [[1920, 1080], [1080, 1920], [3840, 2160]] as const) {
+    const m = pillMetrics(h, w);
+    const box = pillFlagBox(m.fontSize, 0.7 * m.fontSize, FLAG)!;
+    assert.ok(Math.abs(box.height / m.height - (0.7 * m.fontSize) / m.height) < 1e-9);
+    assert.ok(box.height < m.height, 'flag fits inside the capsule');
+    assert.ok(pillCapsuleWidth(m.padX, pillTextMax(m, box), box) <= m.maxWidth + 1, `${w}x${h} cap holds`);
+  }
+});
+
+test('flag code: normalised, invalid or missing gives none, setting off gives none', () => {
+  assert.equal(pillFlagCode(' gb '), 'GB');
+  assert.equal(pillFlagCode(undefined), undefined);
+  assert.equal(pillFlagCode('GBR'), undefined);
+  assert.equal(pillFlagCode('FR', false), undefined);
+});
+
+test('the flag is part of the sprite key', () => {
+  assert.notEqual(pillId(spec('Paris', { flag: 'FR' })), pillId(spec('Paris')));
+  assert.equal(pillId(spec('Paris', { flag: 'fr' })), pillId(spec('Paris', { flag: 'FR' })));
+  assert.equal(pillFamily(spec('Paris', { flag: 'nope' })), pillFamily(spec('Paris')), 'invalid code is no flag');
 });

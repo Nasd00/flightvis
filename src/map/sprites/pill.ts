@@ -13,6 +13,7 @@
  */
 
 import { fitLabel } from '../labelText';
+import { flagEmoji, measureFlag, normaliseCountry, type FlagMetrics } from '../../hud/flag';
 
 /**
  * Tokens, mirrored in `docs/SPEC.md` §2 "Place pill". Fractions of map height.
@@ -36,6 +37,12 @@ export const PILL = {
   shadowOffsetY: 0.004,
   /** Widest a pill may grow, as a fraction of map width, before the name is cut. */
   maxWidthOfMap: 0.28,
+  /** Flag ink height as a multiple of the name's cap height (same as the country title). */
+  flagCap: 1,
+  /** Gap between flag and name, in ems of the pill font. */
+  flagGap: 0.3,
+  /** Cap height as a share of the font size where the browser reports none. */
+  capFallback: 0.7,
 } as const;
 
 /**
@@ -168,6 +175,12 @@ export interface PillSpec {
    * interpolated width. Snapped by `quantizeBlend` so each step is one sprite.
    */
   blend?: number;
+  /**
+   * ISO 3166-1 alpha-2 code whose flag sits left of the name, or omitted for
+   * none. Resolve it with `pillFlagCode`, which applies the "Flags on labels"
+   * setting; an invalid code draws no flag and leaves no gap.
+   */
+  flag?: string;
 }
 
 export interface PillMetrics {
@@ -211,7 +224,95 @@ export function pillId(spec: PillSpec): string {
  */
 export function pillFamily(spec: PillSpec): string {
   const m = pillMetrics(spec.mapHeight, spec.mapWidth);
-  return `fv-pill:${m.height}:${m.maxWidth}:${spec.dpr}:${spec.name}`;
+  return `fv-pill:${m.height}:${m.maxWidth}:${spec.dpr}:${normaliseCountry(spec.flag) ?? ''}:${spec.name}`;
+}
+
+/* ------------------------------------------------------------------ flags */
+
+let flagsOn = true;
+const flagListeners = new Set<() => void>();
+
+/**
+ * The "Flags on labels" setting, pushed from the style slice (the map cannot
+ * import the store; see `publishRouteWidth`). Default on.
+ */
+export function publishLabelFlags(on: boolean): void {
+  if (on === flagsOn) return;
+  flagsOn = on;
+  for (const fn of flagListeners) fn();
+}
+
+export function onLabelFlagsChange(fn: () => void): () => void {
+  flagListeners.add(fn);
+  return () => flagListeners.delete(fn);
+}
+
+/** The flag a stop's pill carries: its normalised country code, or undefined with none or flags off. */
+export function pillFlagCode(countryCode: string | undefined, on: boolean = flagsOn): string | undefined {
+  return on ? normaliseCountry(countryCode) : undefined;
+}
+
+/** Where the flag goes inside a pill, CSS px. */
+export interface PillFlagBox {
+  /** Font size the emoji is drawn at so its ink is `flagCap` cap heights tall. */
+  fontPx: number;
+  /** Ink width and height. */
+  width: number;
+  height: number;
+  /** Space between the flag's ink and the name. */
+  gap: number;
+  /** Ink left edge from the pen, and ink top above the alphabetic baseline. */
+  inkLeft: number;
+  inkAscent: number;
+}
+
+/**
+ * The flag box for a pill whose font is `fontSize` px with cap height `capPx`,
+ * given how this browser draws flags (`measureFlag`), or `null` when it draws
+ * none. Pure, so the layout is testable without a canvas.
+ */
+export function pillFlagBox(fontSize: number, capPx: number, fm: FlagMetrics | null): PillFlagBox | null {
+  if (!fm || !(fm.height > 0) || !(fm.width > 0) || !(capPx > 0)) return null;
+  const fontPx = (capPx * PILL.flagCap) / fm.height;
+  return {
+    fontPx,
+    width: fm.width * fontPx,
+    height: fm.height * fontPx,
+    gap: PILL.flagGap * fontSize,
+    inkLeft: fm.left * fontPx,
+    inkAscent: fm.ascent * fontPx,
+  };
+}
+
+/** Horizontal room the flag takes (ink plus gap); 0 without one, so no gap either. */
+export function flagRoom(flag: PillFlagBox | null): number {
+  return flag ? flag.width + flag.gap : 0;
+}
+
+/** Widest the name may be before `fitLabel` cuts it: the pill cap less padding and the flag. */
+export function pillTextMax(m: Pick<PillMetrics, 'fontSize' | 'padX' | 'maxWidth'>, flag: PillFlagBox | null): number {
+  return Math.max(m.fontSize, m.maxWidth - 2 * m.padX - flagRoom(flag));
+}
+
+/** Capsule width for a name `textW` px wide, with or without a flag. */
+export function pillCapsuleWidth(padX: number, textW: number, flag: PillFlagBox | null): number {
+  return Math.ceil(2 * padX + flagRoom(flag) + textW);
+}
+
+type MeasureCtx = Pick<CanvasRenderingContext2D, 'font' | 'measureText'>;
+
+/**
+ * The flag box for `code` in a pill of these metrics, measured through `ctx`
+ * (whose font is set to the pill font). `renderPill` and the label placer both
+ * call this, so the width they agree on includes the flag.
+ */
+export function pillFlag(ctx: MeasureCtx, m: Pick<PillMetrics, 'fontSize'>, code: string | undefined): PillFlagBox | null {
+  if (!normaliseCountry(code)) return null;
+  const fm = measureFlag();
+  if (!fm) return null;
+  ctx.font = PILL_FONT.replace('{px}', String(m.fontSize));
+  const cap = ctx.measureText('H').actualBoundingBoxAscent || PILL.capFallback * m.fontSize;
+  return pillFlagBox(m.fontSize, cap, fm);
 }
 
 function blendOf(spec: PillSpec): number {
@@ -264,15 +365,15 @@ export function renderPill(spec: PillSpec): PillImage {
   const font = PILL_FONT.replace('{px}', String(m.fontSize));
 
   const probe = makeCanvas(4, 4).ctx;
+  const flag = pillFlag(probe as MeasureCtx, m, spec.flag);
   probe.font = font;
   const measure = (t: string) => probe.measureText(t).width;
-  const textMax = Math.max(m.fontSize, m.maxWidth - 2 * m.padX);
-  const label = fitLabel(spec.name, textMax, measure);
+  const label = fitLabel(spec.name, pillTextMax(m, flag), measure);
   const blend = label.full === label.short ? 1 : blendOf(spec);
   const fullW = measure(label.full);
   const shortW = measure(label.short);
   const textW = shortW + (fullW - shortW) * blend;
-  const pillW = Math.ceil(2 * m.padX + textW);
+  const pillW = pillCapsuleWidth(m.padX, textW, flag);
 
   const cssW = pillW + 2 * m.shadowPad;
   const cssH = m.shadowPad + m.height + m.dotGap;
@@ -297,12 +398,24 @@ export function renderPill(spec: PillSpec): PillImage {
   ctx.stroke();
 
   // Text is centred, so a crossfading pill grows symmetrically about its dot;
-  // mid-fade the wider name is clipped to the capsule.
+  // mid-fade the wider name is clipped to the capsule. A flag takes the left
+  // of the content and the name centres in what remains.
   const midY = y + m.height / 2;
-  const cx = x + pillW / 2;
+  const room = flagRoom(flag);
+  const cx = x + room + (pillW - room) / 2;
   ctx.save();
   roundRect(ctx, x, y, pillW, m.height, r);
   ctx.clip();
+  const code = normaliseCountry(spec.flag);
+  if (flag && code) {
+    // A colour glyph ignores fill and would double under the text shadow, so
+    // it is drawn once, its ink box centred on the capsule's midline.
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = PILL_FONT.replace('{px}', String(flag.fontPx));
+    ctx.fillStyle = PILL_TEXT;
+    ctx.fillText(flagEmoji(code), x + m.padX - flag.inkLeft, midY - flag.height / 2 + flag.inkAscent);
+  }
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   ctx.font = font;
