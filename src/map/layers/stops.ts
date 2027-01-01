@@ -27,8 +27,14 @@ import {
   labelScale,
   markerPx,
   PILL_FONT,
+  onLabelFlagsChange,
+  pillCapsuleWidth,
+  pillFlag,
+  pillFlagCode,
   pillMetrics,
+  pillTextMax,
   pillZoomScale,
+  type PillFlagBox,
 } from '../sprites';
 import { fitLabel, fullNameBlend, hasShortForm, labelKey, quantizeBlend } from '../labelText';
 import { framingFor } from '../../anim/camera';
@@ -115,6 +121,16 @@ export function swapBetween(a: LabelPlacement | undefined, b: LabelPlacement | u
   return v < 0.5
     ? { anchors: [{ anchor: x.anchor, share: 1 }], opacity: x.opacity * (1 - 2 * v) }
     : { anchors: [{ anchor: y.anchor, share: 1 }], opacity: y.opacity * (2 * v - 1) };
+}
+
+/** A name's measured widths in one pill size, and its flag box. */
+interface MeasuredLabel {
+  full: string;
+  short: string;
+  fullW: number;
+  shortW: number;
+  padX: number;
+  flag: PillFlagBox | null;
 }
 
 let measuringCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null | undefined;
@@ -324,7 +340,8 @@ export class StopLayer implements MapLayer<StopPayload> {
     held: new Map(),
   };
   /** Text widths per (canvas size, name), for widths at other knots' zooms. */
-  private measured = new Map<string, { full: string; short: string; fullW: number; shortW: number; padX: number } | null>();
+  private measured = new Map<string, MeasuredLabel | null>();
+  private unsubscribeFlags: () => void;
   private onResize = () => {
     // Pill size is a fraction of map height, so a resize or a dpr change
     // invalidates every sprite. Ids encode both, so a re-sync swaps them.
@@ -355,6 +372,11 @@ export class StopLayer implements MapLayer<StopPayload> {
     });
     map.on('resize', this.onResize);
     map.on('move', this.onMove);
+    // "Flags on labels" changes every flagged pill's sprite and width.
+    this.unsubscribeFlags = onLabelFlagsChange(() => {
+      this.memo.key = '';
+      if (this.last) this.update(this.last);
+    });
   }
 
   private currentBlend(): number {
@@ -466,6 +488,7 @@ export class StopLayer implements MapLayer<StopPayload> {
         dpr,
         // Names with no shorter form stay on one sprite at every zoom.
         blend: hasShortForm(labelKey(s.name, s.shortName)) ? blend : 1,
+        flag: pillFlagCode(s.countryCode),
       })),
     );
     this.shown = shown;
@@ -778,7 +801,7 @@ export class StopLayer implements MapLayer<StopPayload> {
       x: p.x,
       y: p.y,
       visible: p.visible,
-      w: this.capsuleWidthAt(labelKey(stop.name, stop.shortName), blend, i, vp.height, vp.width) * S,
+      w: this.capsuleWidthAt(labelKey(stop.name, stop.shortName), pillFlagCode(stop.countryCode), blend, i, vp.height, vp.width) * S,
       h: m.height * S,
       gap: m.dotGap * S,
     };
@@ -795,25 +818,26 @@ export class StopLayer implements MapLayer<StopPayload> {
    * zoom gets its own width. Falls back to the registered sprite's width
    * where there is no canvas to measure with.
    */
-  private capsuleWidthAt(name: string, blend: number, i: number, H: number, W: number): number {
-    const t = this.textWidths(name, H, W);
+  private capsuleWidthAt(name: string, flag: string | undefined, blend: number, i: number, H: number, W: number): number {
+    const t = this.textWidths(name, flag, H, W);
     if (!t) return this.widths.get(this.ids[i]) ?? imageCapsuleWidth(this.map, this.ids[i], H);
     const b = t.full === t.short || !hasShortForm(name) ? 1 : blend;
-    return Math.ceil(2 * t.padX + t.shortW + (t.fullW - t.shortW) * b);
+    return pillCapsuleWidth(t.padX, t.shortW + (t.fullW - t.shortW) * b, t.flag);
   }
 
-  private textWidths(name: string, H: number, W: number) {
-    const key = `${H}:${W}:${name}`;
+  private textWidths(name: string, flag: string | undefined, H: number, W: number) {
+    const key = `${H}:${W}:${flag ?? ''}:${name}`;
     const known = this.measured.get(key);
     if (known !== undefined) return known;
     const m = pillMetrics(H, W);
     const ctx = measuringContext();
-    let out: { full: string; short: string; fullW: number; shortW: number; padX: number } | null = null;
+    let out: MeasuredLabel | null = null;
     if (ctx) {
+      const box = pillFlag(ctx, m, flag);
       ctx.font = PILL_FONT.replace('{px}', String(m.fontSize));
       const measure = (s: string) => ctx.measureText(s).width;
-      const label = fitLabel(name, Math.max(m.fontSize, m.maxWidth - 2 * m.padX), measure);
-      out = { ...label, fullW: measure(label.full), shortW: measure(label.short), padX: m.padX };
+      const label = fitLabel(name, pillTextMax(m, box), measure);
+      out = { ...label, fullW: measure(label.full), shortW: measure(label.short), padX: m.padX, flag: box };
     }
     if (this.measured.size > 1024) this.measured.clear();
     this.measured.set(key, out);
@@ -822,6 +846,7 @@ export class StopLayer implements MapLayer<StopPayload> {
 
   destroy(): void {
     const map = this.map;
+    this.unsubscribeFlags();
     map.off('resize', this.onResize);
     map.off('move', this.onMove);
     for (const id of [LAYER_LABEL, LAYER_LABEL_ALT, LAYER_DOT]) {

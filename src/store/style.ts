@@ -11,6 +11,7 @@ import { CAMERA_MODES, DEFAULT_CAMERA, type CameraMode, type CameraOptions } fro
 import { DEFAULT_BASEMAP_ID } from '../map/basemaps';
 import { ROUTE_WIDTH, clampRouteWidth, publishRouteWidth } from '../map/palette';
 import { publishShowUpcomingRoute } from '../map/layers/route';
+import { publishLabelFlags } from '../map/sprites/pill';
 import { publishCountryTitleSettings } from '../hud/elements/CountryTitle';
 import { DEFAULT_TERRAIN_MODE, publishTerrainMode, type TerrainMode } from '../map/terrain';
 import { loadSavedTrip } from './savedTrip';
@@ -57,6 +58,8 @@ export interface StyleState {
   showIntro: boolean;
   /** A title on entering a new country (FV-25). Default on. */
   showCountryTitles: boolean;
+  /** The country's flag left of the name in each place pill. Default on. */
+  showLabelFlags: boolean;
   /**
    * 3D terrain: `off`, on around `walk`ing legs (default — hikes read in relief
    * at close zoom, every other leg stays flat), or `always`. `VITE_TERRAIN=on`
@@ -69,6 +72,7 @@ export interface StyleState {
   setShowUpcomingRoute: (show: boolean) => void;
   setShowIntro: (show: boolean) => void;
   setShowCountryTitles: (show: boolean) => void;
+  setShowLabelFlags: (show: boolean) => void;
   setTerrainMode: (mode: TerrainMode) => void;
 }
 
@@ -80,6 +84,7 @@ export const useStyleStore = create<StyleState>()((set) => ({
   showUpcomingRoute: loadSavedTrip().showUpcomingRoute === true,
   showIntro: true,
   showCountryTitles: true,
+  showLabelFlags: true,
   terrainMode: DEFAULT_TERRAIN_MODE,
 
   setBasemap: (basemapId) => set({ basemapId }),
@@ -90,6 +95,7 @@ export const useStyleStore = create<StyleState>()((set) => ({
   setShowUpcomingRoute: (showUpcomingRoute) => set({ showUpcomingRoute }),
   setShowIntro: (showIntro) => set({ showIntro }),
   setShowCountryTitles: (showCountryTitles) => set({ showCountryTitles }),
+  setShowLabelFlags: (showLabelFlags) => set({ showLabelFlags }),
   setTerrainMode: (terrainMode) => set({ terrainMode }),
 }));
 
@@ -119,6 +125,10 @@ useStyleStore.subscribe((s) => publishShowUpcomingRoute(s.showUpcomingRoute));
 const titleSettings = (s: StyleState) => ({ intro: s.showIntro, changes: s.showCountryTitles });
 publishCountryTitleSettings(titleSettings(useStyleStore.getState()));
 useStyleStore.subscribe((s) => publishCountryTitleSettings(titleSettings(s)));
+
+/** The same push for flags on place labels (see `map/sprites/pill.ts`). */
+publishLabelFlags(useStyleStore.getState().showLabelFlags);
+useStyleStore.subscribe((s) => publishLabelFlags(s.showLabelFlags));
 
 /** The same push for the 3D terrain setting (see `map/terrain.ts`). */
 publishTerrainMode(useStyleStore.getState().terrainMode);
