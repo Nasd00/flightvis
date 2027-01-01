@@ -29,15 +29,17 @@ const D = stop('d', [-0.45, 51.47], 'plane');
 /** A fake provider: a dog-leg via the midpoint's latitude, counting calls. */
 function fakeProvider(answer?: (from: LngLat, to: LngLat) => RouteResult) {
   const calls: string[] = [];
+  const profiles: string[] = [];
   const provider: RoutingProvider = {
     id: 'fake', label: 'fake', keyed: false,
-    async route(from, to, signal) {
+    async route(from, to, signal, profile) {
       calls.push(`${from}>${to}`);
+      profiles.push(profile ?? 'driving');
       if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
       return answer?.(from, to) ?? { ok: true, points: [from, [to[0], from[1]], to], lengthKm: 1 };
     },
   };
-  return { provider, calls };
+  return { provider, calls, profiles };
 }
 
 class MemoryStorage {
@@ -210,5 +212,41 @@ describe('persistence', () => {
     const paths = legPathsFor(saved.stops!, {}, 'fake');
     assert.equal(paths.length, 2);
     assert.equal(paths[1].kind, 'arc');
+  });
+});
+
+describe('walk legs are foot-routed', () => {
+  const W1 = stop('w1', [-73.9654, 40.7829], 'plane');
+  const W2 = stop('w2', [-73.9855, 40.758], 'walk');
+  const FAR = stop('far', [-71.06, 42.36], 'walk'); // NYC → Boston, ~300 km
+
+  it('a walk leg gets a key; a walk over 100 km does not, and stays a plain straight line', () => {
+    assert.deepEqual(routedKeys([W1, W2], 'p'), [routeKey(W1.coord, W2.coord, 'walk', 'p')]);
+    assert.deepEqual(routedKeys([W2, FAR], 'p'), []);
+    const [far] = legPathsFor([W2, FAR], {}, 'p');
+    assert.equal(far.kind, 'surface');
+    assert.equal(far.approximate, false);
+    assert.equal(anyRoutePending([W2, FAR], {}, 'p'), false);
+  });
+
+  it('a resolved walk follows its path; pending or failed is an approximate straight line', () => {
+    const k = routeKey(W1.coord, W2.coord, 'walk', 'p');
+    const pts: LngLat[] = [W1.coord, [-73.98, 40.775], W2.coord];
+    const [ok] = legPathsFor([W1, W2], { [k]: { status: 'ok', points: pts, lengthKm: 3.5 } }, 'p');
+    assert.equal(ok.approximate, false);
+    assert.equal(ok.points.length, 3);
+    const [pending] = legPathsFor([W1, W2], {}, 'p');
+    assert.equal(pending.approximate, true);
+    const [failed] = legPathsFor([W1, W2], { [k]: { status: 'failed', reason: 'no-route', message: '' } }, 'p');
+    assert.equal(failed.approximate, true);
+    assert.equal(anyRoutePending([W1, W2], {}, 'p'), true);
+  });
+
+  it('asks the provider with the foot profile for walks and driving for cars', async () => {
+    const { provider, profiles } = fakeProvider();
+    const h = harness([W1, W2, stop('c', [-73.99, 40.75], 'car')], provider);
+    await tick(20);
+    assert.deepEqual(profiles, ['foot', 'driving']);
+    h.stop();
   });
 });

@@ -767,17 +767,25 @@ returns a 2,725-byte stub where `['Open Sans Bold']` alone returns 80,025 bytes.
 
 ## 7 · Road routing (FV-43)
 
-Car legs follow roads; every other mode is a great circle until it gets a
-provider (`PATH_PROVIDERS` in `src/store/routes.ts`). Values live in `ROUTING`
-(`src/geo/routing.ts`) and here.
+Car legs follow roads and walking legs follow footpaths and trails; every
+other mode is a great circle until it gets a provider (`PATH_PROVIDERS` in
+`src/store/routes.ts`, `ROUTE_PROFILES` in `src/geo/routing.ts`: car →
+`driving`, walk → `foot`). Values live in `ROUTING` / `ROUTE_LIMITS`
+(`src/geo/routing.ts`) and here. A walk leg gets everything a car leg does from
+its routed path: timing by path length (FV-44), the drawn and draped line, the
+walker's heading, the camera's smoothed track (FV-45), distance readout, stats
+and region crossings.
 
 | Value | Setting | Why |
 |---|---|---|
-| Provider (keyless) | FOSSGIS OSRM `routing.openstreetmap.de/routed-car` | CORS `*`, no key |
-| Provider (keyed) | Mapbox Directions when `VITE_MAPBOX_TOKEN` is set | OSRM-shaped, same validator |
+| Provider (keyless) | FOSSGIS OSRM `routing.openstreetmap.de/routed-car` (car), `/routed-foot/route/v1/foot` (walk) | CORS `*`, no key. Central Park → Times Square: foot 3.49 km at 4.5 km/h, car 4.57 km — different geometry |
+| Provider (keyed) | Mapbox Directions (`driving` / `walking`) when `VITE_MAPBOX_TOKEN` is set | OSRM-shaped, same validator |
 | Simplification | Douglas–Peucker, tolerance = **1/2000 of the leg's routed length**, in a local km projection | Pittsburgh → State College: 3,369 → 127 points, 110 m tolerance; bends stay recognisable |
 | Max waypoint snap | **5 km** | FOSSGIS answers `Ok` for New York → London by snapping New York to Portugal (5,529 km) |
 | Length plausibility | routed ≥ **0.95 ×** great circle, ≤ **4 ×** great circle **+ 50 km** | Shorter is impossible; far longer is a wrong snap |
+| Walk: max snap | **2 km** | A walk starts on a path; a farther snap is the wrong valley |
+| Walk: length plausibility | ≤ **3 ×** great circle **+ 8 km** | Longer is a walk around a lake or bay nobody took → straight line. The slack keeps real hikes: Yosemite Valley → Glacier Point is 2.1 km straight, 9.8 km by trail (4.6 ×) |
+| Walk: routed only up to | **100 km** straight line | Longer "walks" are multi-day treks shown at a zoom where trail detail is invisible; they stay a plain (not approximate) straight line and are never sent to the keyless service |
 | Debounce | **600 ms** after the last stop change | One request per leg change |
 | Spacing | ≥ **1 s** between requests, one at a time | FOSSGIS fair use |
 | Cache | `flightvis.routes.v1`, keyed `provider\|mode\|from\|to` (6 dp), **300** entries, open trip never evicted | Reload and export work offline |
@@ -787,7 +795,8 @@ ratio. A `NoRoute`, a far snap or an implausible length is a **no-route**
 verdict (persisted); a network error or 5xx is **unavailable** (not persisted,
 retried on the next change). Either way the leg draws as a surface great circle
 flagged `approximate`, and the stop list says "No driving route — showing
-straight line". Export is disabled while any car leg is pending.
+straight line" ("No walking route" for a walk). Export is disabled while any
+routed leg is pending.
 
 ### Travelling a routed leg (FV-44)
 
@@ -802,8 +811,8 @@ so everything below leaves flights bit-identical.
 | Position | `path.pointAt(s)`, **`s = f(t)` as a fraction of distance** (`FrameState.pathS`) | Constant speed profile however unevenly a road's vertices are spaced; exactly at the stop at the leg's end |
 | Ends | A road that does not start / end on its stop (the router snaps to the nearest road) is joined to the stop with a straight piece (`anchorPath`) | The vehicle departs from and lands on the stop dot; the line touches it |
 | Reveal | Travelled line sliced by distance (`sliceByDistance`), ending at `pointAt(s)`; the 3D layer's surface strip uses `s = cumKm / lengthKm` per vertex and `progress = pathS` | The line ends under the car, never ahead or behind it |
-| Drawn | `kind: 'surface'` legs flat on the ground (elevation 0) in the arc layer's own pass; `kind: 'arc'` bowed as before | Same draw order and globe occlusion as flights. Train / boat / walk legs are `surface` great circles, so they lie flat too |
-| Vehicle | On the road at `pathS`, level (pitch 0). Heading (FV-45): mean of 9 chords, each from a point in a window centred on the car to the point one look-ahead further along the road, weighted by the road each spans; look-ahead = max(**2 km**, **1 car length** on the ground), window = 1 look-ahead, each ≤ **15 %** of the drive; window and chords are cut at the road's ends | A pure function of `s` and the car's drawn length: turns into a bend as it reaches it, never twitches at dense vertices, and a car drawn 40 km long zoomed out holds the general course instead of swinging through 2 km bends. FV-41's departure turn starts from the road's arrival heading |
+| Drawn | `kind: 'surface'` legs flat on the ground (elevation 0) in the arc layer's own pass; `kind: 'arc'` bowed as before | Same draw order and globe occlusion as flights. Walk legs are `surface` too (a foot route, or a great circle while pending / failed), so they lie flat as well |
+| Vehicle | On the road at `pathS`, level (pitch 0). Heading (FV-45): mean of 9 chords, each from a point in a window centred on the car to the point one look-ahead further along the road, weighted by the road each spans; look-ahead = max(**2 km** — **0.1 km** for a walk, whose trail turns every hundred metres —, **1 car length** on the ground), window = 1 look-ahead, each ≤ **15 %** of the drive; window and chords are cut at the road's ends | A pure function of `s` and the car's drawn length: turns into a bend as it reaches it, never twitches at dense vertices, and a car drawn 40 km long zoomed out holds the general course instead of swinging through 2 km bends. FV-41's departure turn starts from the road's arrival heading |
 | Car model (FV-45) | Original low-poly mesh built in code (`buildCarMesh`, ~240 triangles): chamfered body on a darker sill, tapered glasshouse, lighter roof, four wheels, head and tail lamps; colours from `car.svg`; **0.74** of the sprite box nose to tail; lit and drop-shadowed like the plane | Consistent with FV-34's plane; the same footprint FV-13's car sprite had. Walk stays a sprite card. Modes are plane, car and walk only: train and boat were removed (owner decision 2027-01-01); stored trips and old share links map train → car and boat → plane (`normalizeMode`) |
 | Camera on a drive (FV-45) | `cameraPath` tracks a smoothed copy of the road (`roadTrack`): Gaussian mean of `pointAt` over ±2σ, **σ = 0.12** of the road length, end offsets faded out over 2σ so it starts and ends on the stops; 129-sample table. The leg's mid-flight anchor and lead along the leg read the same track. FV-37's zooms unchanged | The general trajectory, not every turn; no extra close-ups for driving. Flights and other modes take the great-circle path, bit-identical |
 | Mode swap (FV-45) | Plane ↔ car within FV-34's arrival fade-out / delayed fade-in window (`VEHICLE_FADE_OUT_MS`, `VEHICLE_FADE_IN_DELAY`, `VEHICLE_FADE_IN`): never both visible | No pop |
