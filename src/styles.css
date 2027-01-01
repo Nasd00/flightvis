@@ -67,47 +67,53 @@
 
   /*
    * -- Palette ---------------------------------------------------------------
-   * Brand (owner, 2027-01-01): White #ffffff, Digital Blue #1f71ff,
-   * Cornflower Blue #5c98ff, Baby Blue Ice #a0c3ff, Lobster Pink #e3544f,
-   * Mahogany Red #9f1f19. Blue leads: Digital Blue is the primary action and
-   * selection, Cornflower the focus ring on dark, Baby Blue Ice the chosen
-   * state (always with navy text). Red is semantic only (errors, warnings,
-   * destructive hover): Mahogany as text on light, Lobster lifted for dark.
-   * The palette has no dark, so ink and dark surfaces are OKLCH steps on
-   * Digital Blue's hue (261) with low chroma. White on raw Digital Blue is
-   * 4.3:1, short of 4.5, so fills that carry white text use it one step
-   * deeper (--blue-deep, 5.1:1). Contrast for every pairing is in the PR (#86).
+   * Brand (owner, 2027-01-01, revised): reds lead. Lobster Pink #e3544f and
+   * Mahogany Red #9f1f19 set the primary hue (~26 in OKLCH); a pale peach
+   * carries light tints and the chosen state; White for panels. White on raw
+   * Lobster is 3.7:1, short of 4.5, so fills that carry white text use Lobster
+   * deepened (--red, 5.3:1) and hover towards Mahogany (--red-deep, 6.9:1).
+   * Ink and dark surfaces are warm neutrals: OKLCH steps on hue 30 with low
+   * chroma. No blue: focus uses the brand red on light and a lifted peach-red
+   * on dark, both >= 3:1 on every surface.
+   * Because red is now the primary, status has its own treatment: warnings
+   * (a fallback taken) are amber, errors stay red but always with an icon and
+   * a text label, and destructive actions are text/icon only, never a red
+   * fill, so nothing that needs attention reads as a primary control.
+   * Contrast for every pairing is in the PR (#86).
    */
-  --blue: #1f71ff;
-  --blue-deep: oklch(0.55 0.215 261);
-  --cornflower: #5c98ff;
-  --ice: #a0c3ff;
+  --lobster: #e3544f;
   --mahogany: #9f1f19;
-  --navy: oklch(0.26 0.045 261);
+  --red: oklch(0.55 0.19 26);          /* Lobster deepened: white text 5.3:1 */
+  --red-deep: oklch(0.49 0.175 27);    /* towards Mahogany: white text 6.9:1 */
+  --peach: oklch(0.955 0.025 50);      /* pale peach tint */
+  --peach-2: oklch(0.92 0.04 45);      /* peach, one step deeper: chosen state */
+  --ink: oklch(0.25 0.025 30);         /* warm near-black */
+  --icon-warn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2.5 14 13H2z'/%3E%3Cpath d='M8 6.5v3M8 11.2v.1'/%3E%3C/svg%3E");
+  --icon-error: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='M8 4.8v3.6M8 11v.1'/%3E%3C/svg%3E");
 
-  /* Dark (default): navy base, raised surfaces step lighter. */
-  --bg: oklch(0.19 0.03 261);          /* stage behind the output frame */
-  --surface: oklch(0.235 0.035 261);   /* panel, bar, menus */
-  --surface-2: oklch(0.275 0.04 261);  /* inputs, quiet buttons, tracks */
-  --surface-3: oklch(0.33 0.045 261);  /* hover */
+  /* Dark (default): warm near-black base, raised surfaces step lighter. */
+  --bg: oklch(0.185 0.012 30);         /* stage behind the output frame */
+  --surface: oklch(0.225 0.014 30);    /* panel, bar, menus */
+  --surface-2: oklch(0.265 0.016 30);  /* inputs, quiet buttons, tracks */
+  --surface-3: oklch(0.315 0.018 30);  /* hover */
   --border: oklch(1 0 0 / 0.1);
-  --border-strong: oklch(0.56 0.04 261); /* input edges: 3:1 on the panel */
-  --text: oklch(0.97 0.008 261);
-  --muted: oklch(0.79 0.03 261);
-  --accent: var(--blue-deep);          /* primary fill: Export, play, active stop */
-  --accent-hover: oklch(0.5 0.2 261);  /* deeper, so white text gains contrast */
+  --border-strong: oklch(0.56 0.02 35); /* input edges: 3.3:1 on inputs */
+  --text: oklch(0.97 0.008 50);
+  --muted: oklch(0.79 0.02 45);
+  --accent: var(--red);                /* primary fill: Export, play, active stop */
+  --accent-hover: var(--red-deep);     /* deeper, so white text gains contrast */
   --accent-ink: #ffffff;               /* text on accent */
-  --accent-text: var(--ice);           /* accent as text, a check or a spinner */
-  --accent-wash: oklch(0.588 0.225 261 / 0.22); /* active row: Digital Blue wash */
-  --select-fill: var(--ice);           /* chosen segment */
-  --select-ink: var(--navy);
+  --accent-text: oklch(0.8 0.1 35);    /* accent as text, a check or a spinner */
+  --accent-wash: oklch(0.55 0.19 26 / 0.24); /* active row: red wash */
+  --select-fill: var(--peach);         /* chosen segment */
+  --select-ink: var(--ink);
   --select-edge: transparent;
-  --danger: oklch(0.72 0.15 25);       /* Lobster lifted to 6.3:1 on the panel */
-  --warn: var(--danger);               /* a fallback taken: straight line, export note */
-  --focus: var(--cornflower);
-  --shadow-1: 0 8px 24px oklch(0.1 0.03 261 / 0.5);
-  --backdrop: oklch(0.1 0.03 261 / 0.6);
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23b0bbce' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  --danger: oklch(0.74 0.15 22);       /* Lobster lifted: 7.0:1 on the panel */
+  --warn: oklch(0.83 0.14 75);         /* amber: a fallback taken, not an error */
+  --focus: oklch(0.8 0.1 35);          /* lifted peach-red: 8.9:1 on the panel */
+  --shadow-1: 0 8px 24px oklch(0.1 0.012 30 / 0.5);
+  --backdrop: oklch(0.1 0.012 30 / 0.6);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23c6b7b0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
 
   color-scheme: dark;
   font-family: var(--font);
@@ -119,29 +125,29 @@
 
 @media (prefers-color-scheme: light) {
   :root {
-    /* Light: white panels on a cool blue-grey stage, navy ink, blue primary. */
-    --bg: oklch(0.965 0.008 261);
+    /* Light: white panels on a pale peach stage, warm ink, red primary. */
+    --bg: oklch(0.97 0.012 55);
     --surface: #ffffff;
-    --surface-2: oklch(0.982 0.005 261);
-    --surface-3: oklch(0.948 0.014 261);
-    --border: oklch(0.26 0.045 261 / 0.12);
-    --border-strong: oklch(0.63 0.03 261);
-    --text: var(--navy);
-    --muted: oklch(0.5 0.035 261);
-    --accent: var(--blue-deep);
-    --accent-hover: oklch(0.49 0.2 261);
+    --surface-2: oklch(0.985 0.007 55);
+    --surface-3: oklch(0.95 0.022 50);
+    --border: oklch(0.25 0.025 30 / 0.12);
+    --border-strong: oklch(0.62 0.03 40);
+    --text: var(--ink);
+    --muted: oklch(0.5 0.03 35);
+    --accent: var(--red);
+    --accent-hover: var(--red-deep);
     --accent-ink: #ffffff;
-    --accent-text: oklch(0.5 0.2 261);   /* Digital Blue deepened to 6.3:1 on white */
-    --accent-wash: oklch(0.814 0.093 261 / 0.35); /* Baby Blue Ice wash */
-    --select-fill: var(--ice);
-    --select-ink: var(--navy);
-    --select-edge: var(--blue);          /* the pastel alone is too close to the track */
-    --danger: var(--mahogany);           /* 7.8:1 on white */
-    --warn: var(--danger);
-    --focus: var(--blue);                /* Cornflower is 2.8:1 on white; Digital Blue 4.3:1 */
-    --shadow-1: 0 8px 24px oklch(0.26 0.045 261 / 0.14);
-    --backdrop: oklch(0.26 0.045 261 / 0.4);
-    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23586478' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+    --accent-text: oklch(0.5 0.18 27);   /* 6.6:1 on white */
+    --accent-wash: var(--peach);         /* active row: pale peach */
+    --select-fill: var(--peach-2);
+    --select-ink: var(--ink);
+    --select-edge: var(--red);           /* the pastel alone is too close to the track */
+    --danger: var(--mahogany);           /* 7.8:1 on white; always with an icon */
+    --warn: oklch(0.5 0.115 60);         /* deep amber: 6.2:1 on white */
+    --focus: var(--red);                 /* 5.3:1 on white, 4.9:1 on the stage */
+    --shadow-1: 0 8px 24px oklch(0.25 0.025 30 / 0.14);
+    --backdrop: oklch(0.25 0.025 30 / 0.4);
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23735d58' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
 
     color-scheme: light;
   }
@@ -622,6 +628,23 @@ input[type='range']:disabled { opacity: 0.45; cursor: not-allowed; }
 .fv-summary { font-variant-numeric: tabular-nums; }
 .fv-notice { font-size: var(--fs-small); color: var(--warn); }
 .fv-error { font-size: var(--fs-small); color: var(--danger); }
+/* Status never relies on colour alone, and red is also the primary: a glyph
+   marks warnings (triangle) and errors (circle), drawn in currentColor. */
+.fv-notice::before,
+.fv-error::before,
+.fv-leg-failed::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: var(--sp-1);
+  vertical-align: -0.2em;
+  background: currentColor;
+  mask: var(--icon-warn) center / contain no-repeat;
+}
+.fv-error::before { mask-image: var(--icon-error); }
+.fv-leg-failed::before { margin-right: 0; } /* the row's flex gap spaces it */
 .fv-hint code {
   padding: 0 var(--sp-1);
   font-size: var(--fs-micro);
