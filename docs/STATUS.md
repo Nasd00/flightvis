@@ -135,7 +135,7 @@ and #86 (controls revamp) have no body — need the owner's direction before an 
 - Mapbox routing tier and MapTiler terrain untested (no keys).
 - `prefers-reduced-motion` does not reach HUD elements; quality preset not persisted;
   stop list cramped at 700 px. Owed pass-2 checks: five-basemap sweep, 3-point reference diff.
-- Many stale worktrees (`../fv-*`, `.claude/worktrees/*`) can be pruned once their PRs are merged.
+- Agent worktrees live in `../flightvis-worktrees/`; finished ones are removed by `scripts/cleanup-agents.sh --worktrees --remove` (SessionStart hook). The old `../fv-*` folders were cleared 2027-01-01 (≈9.8 GB).
 
 ## Agent tooling
 
