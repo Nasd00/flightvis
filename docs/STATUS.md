@@ -109,7 +109,9 @@ npm run build && npm test && npm run lint   # must be green before you start
     Export. Owner: theme follows OS; system font + amber; OG image Esri credit; (i) over watermark.
 11. ✅ **FV-53 continuous zoom timeline** (#123, closes #120): one damped zoom timeline, no splits.
     `?zoomOutDwell=0` drops zoom-out dwell (default on). Owner: dwell on/off; hop softening.
-12. In flight: terrain toggle + walking-leg terrain (agent, worktree ../fv-terrain, port 5199).
+12. ✅ **Terrain setting** (#124, refs #23): Off · Walking legs (default) · Always in Style tab;
+    relief eases in/out around walks; ground legs drape. Owner: walk camera (propose 50–55° pitch,
+    zoom 13–13.5, longer min walk); OSRM foot routing for trails; persist the setting.
 
 **Next after those:** FV-25 (intro). #85 (globe colours)
 and #86 (controls revamp) have no body — need the owner's direction before an agent can run.
