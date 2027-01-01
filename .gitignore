@@ -26,7 +26,6 @@ dist-ssr
 # Local secrets (MapTiler key)
 .env
 .env.local
-multidevsample.mp4
 uianitvibe.md
 # Reference footage (57MB, exceeds GitHub advisory limit)
 multidevsample.mp4

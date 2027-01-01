@@ -27,10 +27,6 @@ function indexedDb(): IDBFactory | null {
   }
 }
 
-export function isLibrarySupported(): boolean {
-  return indexedDb() !== null;
-}
-
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
 function openDb(): Promise<IDBDatabase | null> {
@@ -170,8 +166,3 @@ export function setTripStorage(impl: TripStorage): void {
   storage = impl;
 }
 
-/** Test seam: forget the cached connection. */
-export function resetDbConnection(): void {
-  dbPromise = null;
-  storage = indexedDbStorage;
-}

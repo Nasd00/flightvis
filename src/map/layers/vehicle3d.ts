@@ -475,13 +475,6 @@ function arrivalHeadingOf(from: LegArc | Vec3): Vec3 {
   return Array.isArray(from) ? from : arcHeadingAt(from, from.b, 1);
 }
 
-/** Horizontal unit vector of compass bearing `deg` at `lng, lat`. */
-export function headingVector(lng: number, lat: number, deg: number): Vec3 {
-  const { east, north } = enuFrame(lng, lat);
-  const b = deg * D2R;
-  return norm(add(scale(north, Math.cos(b)), scale(east, Math.sin(b))));
-}
-
 /**
  * The road's direction of travel at `s`, horizontal and unit, at the vehicle's
  * point (FV-45). A pure function of `s` (and of the car's drawn length,
@@ -882,9 +875,6 @@ export function cardVertices(pose: Pose, size: number, out: Float32Array): numbe
 }
 
 /* ──────────────────────────────────── WebGL ──────────────────────────────────── */
-
-/** True when the vehicle can be drawn in 3D: the same WebGL 2 requirement as the arcs. */
-export { supportsElevatedArcs as supportsVehicle3D } from './arc3d';
 
 const MESH_VS = (prelude: string, define: string): string => `#version 300 es
 ${prelude}

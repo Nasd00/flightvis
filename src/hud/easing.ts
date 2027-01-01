@@ -73,9 +73,6 @@ export const easeOut: Easing = cubicBezier(0, 0, 0.58, 1);
 /** CSS `ease-in`. Used for every fade *out* in `docs/SPEC.md` § 4. */
 export const easeIn: Easing = cubicBezier(0.42, 0, 1, 1);
 
-/** `cubic-bezier(.16,1,.3,1)`, the arrival-ring curve in `docs/SPEC.md` § 4. */
-export const easeArrival: Easing = cubicBezier(0.16, 1, 0.3, 1);
-
 /** Linear 0..1 progress of `timeMs` through `[startMs, startMs + durationMs]`. */
 export function progress(timeMs: number, startMs: number, durationMs: number): number {
   if (durationMs <= 0) return timeMs >= startMs ? 1 : 0;

@@ -16,20 +16,12 @@
  */
 
 import { useEffect } from 'react';
-import { snapshotDocument } from '../persist/document';
 import { scheduleSave, startAutosave } from '../persist/trips';
 import { startShareLinks } from '../share/link';
 import { usePlaybackStore } from './playback';
 import { useStyleStore } from './style';
 import { startRouting } from './routes';
 import { startHistoryShortcuts, useTripStore } from './trip';
-import type { SavedTrip } from './savedTrip';
-
-/** The document as it stands. Kept exported from here because this is where
- *  callers have always asked for it. */
-export function snapshotTrip(): SavedTrip {
-  return snapshotDocument();
-}
 
 /**
  * Start persisting, and bind ⌘Z.

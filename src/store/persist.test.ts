@@ -42,7 +42,7 @@ test('the saved document is a projection, not the whole editor state', () => {
   usePlaybackStore.getState().setDurationSec(42);
   usePlaybackStore.getState().setPlaying(true);
 
-  // What `snapshotTrip` hands over: the three slices, merged. Playback state
+  // What the saved document holds: the three slices, merged. Playback state
   // that is not part of the document has to fall out here.
   const snapshot = toSavedTrip({
     stops: [],

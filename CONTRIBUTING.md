@@ -215,7 +215,7 @@ exercise the awkward cases rather than the average one:
 | Shortest leg | Rome -> Vatican City, **3.6 km**, `walk` | Sub-10 km legs are where `sqrt(distanceKm)` leg weighting and label collision both break |
 | Longest leg | Cape Town -> Dubai, **7,640 km**, `plane` | Long arcs are what the camera's zoom-out has to frame |
 | Antimeridian | Petropavlovsk-Kamchatsky -> Anchorage | `arcPoints()` unwraps longitude past +/-180; without this leg that branch is never run |
-| Transport modes | all five — `plane`, `train`, `car`, `boat`, `walk` | Arcing and non-arcing legs, and every glyph |
+| Transport modes | all three — `plane`, `car`, `walk` | Arcing and non-arcing legs, and every glyph |
 | Dense clusters | Osaka / Kyoto / Yokohama / Tokyo; Seattle / Portland / San Francisco | Overlapping pills and stacked stop markers |
 | Hemispheres | all four, plus 61 degrees N and 34 degrees S | Globe projection distortion at both extremes |
 | Derived load | 99 timeline segments, 2,900 polyline points | The per-frame cost the renderer actually pays |
@@ -265,7 +265,7 @@ table above in the same PR — do not fork a second fixture.
 
 ```bash
 npm run build    # tsc -b && vite build
-npm test         # 30 tests as of FV-01 + FV-05; the signal is `# fail 0`
+npm test         # the signal is `# fail 0`
 npm run lint     # oxlint
 ```
 
