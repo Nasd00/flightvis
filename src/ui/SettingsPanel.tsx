@@ -1,39 +1,32 @@
 /**
- * The settings block at the foot of the editor panel: basemap, camera, length,
- * and the export action.
+ * The Style tab: how the video looks and how long it runs. Map and camera,
+ * on-screen titles, and timing stay visible; route line and preview rate sit
+ * under "More style settings" (progressive disclosure).
  *
  * Every value here comes from a slice selector, so an edit to the itinerary
  * does not re-render the map stage and a playing animation does not re-render
- * any of this.
+ * any of this. Output framing and the export action live in the Export tab.
  */
 
 import './settingsPanel.css';
 import '../store/prefs';
 import { CAMERA_MODES, type CameraMode } from '../anim/camera';
 import type { Pacing } from '../anim/timeline';
-import { isExportSupported } from '../anim/export';
 import { MAX_PREVIEW_FPS, MIN_PREVIEW_FPS } from '../anim/player';
 import { ROUTE_WIDTH } from '../map/palette';
 import { BASEMAPS, hasMapTiler } from '../map/basemaps';
-import { totalDistanceKm } from '../trip';
-import { useCanAnimate, useLegs, useTimeline } from '../store/derived';
-import { cancelExport, runExport, selectExporting, useExportStore } from '../store/export';
+import { useTimeline } from '../store/derived';
 import { MAX_DURATION_SEC, MIN_DURATION_SEC, usePlaybackStore } from '../store/playback';
 import { selectShowUpcomingRoute, useStyleStore } from '../store/style';
 import { useTripStore } from '../store/trip';
-import { selectRoutesPending, useRoutesStore } from '../store/routes';
-import { ExportPanel } from './ExportPanel';
+import { Icon } from './icons';
+import { formatClock } from './panelLogic';
 import { countRender } from './renderLog';
 
 const PACING_OPTIONS: { id: Pacing; label: string; hint: string }[] = [
-  { id: 'auto', label: 'Auto', hint: 'Each flight sets its own length; the total is their sum' },
-  { id: 'manual', label: 'Manual', hint: 'Fit the whole trip into a fixed length' },
+  { id: 'auto', label: 'Auto', hint: 'Each flight sets its own length; the total is their sum.' },
+  { id: 'manual', label: 'Fixed length', hint: 'Fit the whole trip into a length you choose.' },
 ];
-
-function formatClock(ms: number): string {
-  const total = Math.round(ms / 1000);
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
-}
 
 export function SettingsPanel() {
   countRender('SettingsPanel');
@@ -59,65 +52,71 @@ export function SettingsPanel() {
   const pacing = usePlaybackStore((s) => s.pacing);
   const setPacing = usePlaybackStore((s) => s.setPacing);
   const timeline = useTimeline();
-
   const stopCount = useTripStore((s) => s.stops.length);
-  const sortByDate = useTripStore((s) => s.sortByDate);
-  const legs = useLegs();
 
-  const pct = useExportStore((s) => s.pct);
-  const notice = useExportStore((s) => s.notice);
-  const exporting = useExportStore(selectExporting);
-  const canAnimate = useCanAnimate();
-  const stops = useTripStore((s) => s.stops);
-  const routesPending = useRoutesStore(selectRoutesPending(stops));
+  const cameraHint = CAMERA_MODES.find((m) => m.id === cameraMode)?.hint;
+  const pacingHint = PACING_OPTIONS.find((o) => o.id === pacing)?.hint;
 
   return (
-    <div className="fv-settings">
-      <div className="fv-row">
-        <label className="fv-field">
-          <span>Map style</span>
-          <select value={basemapId} onChange={(e) => setBasemap(e.target.value)}>
-            {BASEMAPS.filter((b) => hasMapTiler || b.raster).map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.label}
-              </option>
-            ))}
-          </select>
-        </label>
+    <div className="fv-stack fv-settings">
+      <fieldset className="fv-group">
+        <legend>Map</legend>
+        <div className="fv-row">
+          <label className="fv-field">
+            <span>Map style</span>
+            <select className="fv-select" value={basemapId} onChange={(e) => setBasemap(e.target.value)}>
+              {BASEMAPS.filter((b) => hasMapTiler || b.raster).map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.label}
+                </option>
+              ))}
+            </select>
+          </label>
 
-        <label className="fv-field">
-          <span>Camera</span>
-          <select
-            value={cameraMode}
-            onChange={(e) => setCameraMode(e.target.value as CameraMode)}
-            title={CAMERA_MODES.find((m) => m.id === cameraMode)?.hint}
-          >
-            {CAMERA_MODES.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="fv-check" title="Descend from the globe to the first stop, with its country beneath">
+          <label className="fv-field">
+            <span>Camera</span>
+            <select
+              className="fv-select"
+              value={cameraMode}
+              onChange={(e) => setCameraMode(e.target.value as CameraMode)}
+              aria-describedby="fv-camera-hint"
+            >
+              {CAMERA_MODES.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {cameraHint && (
+          <p className="fv-hint" id="fv-camera-hint">
+            {cameraHint}.
+          </p>
+        )}
+      </fieldset>
+
+      <fieldset className="fv-group fv-group-tight">
+        <legend>Titles on the video</legend>
+        <label className="fv-check">
           <input type="checkbox" checked={showIntro} onChange={(e) => setShowIntro(e.target.checked)} />
-          <span>Intro</span>
+          <span>Intro: descend from the globe to the first place</span>
         </label>
-        <label className="fv-check" title="Announce each new country with its flag and name">
+        <label className="fv-check">
           <input
             type="checkbox"
             checked={showCountryTitles}
             onChange={(e) => setShowCountryTitles(e.target.checked)}
           />
-          <span>Country titles</span>
+          <span>Country titles: flag and name on each new country</span>
         </label>
-      </div>
+      </fieldset>
 
-      <fieldset className="fv-pacing">
-        <legend>Pacing</legend>
-        <div className="fv-segmented">
+      <fieldset className="fv-group">
+        <legend>Timing</legend>
+        <div className="fv-segmented" role="radiogroup" aria-label="Pacing" aria-describedby="fv-pacing-hint">
           {PACING_OPTIONS.map((o) => (
-            <label key={o.id} title={o.hint}>
+            <label key={o.id}>
               <input
                 type="radio"
                 name="pacing"
@@ -129,135 +128,95 @@ export function SettingsPanel() {
             </label>
           ))}
         </div>
-        {pacing === 'manual' ? (
-          <label className="fv-field">
-            <span>
-              Length <b>{durationSec}s</b>
-            </span>
-            <input
-              type="range"
-              min={MIN_DURATION_SEC}
-              max={MAX_DURATION_SEC}
-              step={1}
-              value={durationSec}
-              onChange={(e) => setDurationSec(Number(e.target.value))}
-            />
-          </label>
-        ) : (
-          <div className="fv-field">
-            <span>
-              Length{' '}
-              <b>{stopCount >= 2 && timeline ? formatClock(timeline.totalMs) : '–'}</b>
-            </span>
-            <p className="fv-total">
-              {stopCount >= 2 && timeline
-                ? 'Sum of each flight'
-                : 'Add two stops to see the total'}
-            </p>
-          </div>
-        )}
+        {/* Auto's readout fills the same box as the slider, so switching never shifts what is below. */}
+        <div className="fv-pacing-body">
+          {pacing === 'manual' ? (
+            <label className="fv-field">
+              <span>
+                Video length <span className="fv-value">{durationSec} s</span>
+              </span>
+              <input
+                type="range"
+                min={MIN_DURATION_SEC}
+                max={MAX_DURATION_SEC}
+                step={1}
+                value={durationSec}
+                aria-valuetext={`${durationSec} seconds`}
+                onChange={(e) => setDurationSec(Number(e.target.value))}
+              />
+            </label>
+          ) : (
+            <div className="fv-field">
+              <span>
+                Video length{' '}
+                <span className="fv-value">{stopCount >= 2 && timeline ? formatClock(timeline.totalMs) : '–'}</span>
+              </span>
+              <p className="fv-hint">{stopCount >= 2 ? 'The sum of each flight.' : 'Add two places to see the length.'}</p>
+            </div>
+          )}
+          <p className="fv-hint" id="fv-pacing-hint">
+            {pacingHint}
+          </p>
+        </div>
       </fieldset>
 
-      <ExportPanel part="primary" />
-
-
-      <div className="fv-actions">
-        <button
-          type="button"
-          className="fv-ghost"
-          disabled={stopCount < 2}
-          onClick={sortByDate}
-          title="Reorder dated stops by date"
-        >
-          Sort by date
-        </button>
-
-        {exporting ? (
-          <button type="button" className="fv-ghost" onClick={cancelExport}>
-            Cancel ({pct}%)
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="fv-primary"
-            disabled={!canAnimate || !isExportSupported() || routesPending}
-            onClick={runExport}
-            title={
-              routesPending
-                ? 'Waiting for driving routes'
-                : isExportSupported()
-                ? 'Render the animation to a video file'
-                : 'This browser cannot record video'
-            }
-          >
-            Export video
-          </button>
-        )}
-      </div>
-
-      {stopCount >= 2 && (
-        <p className="fv-summary">
-          {stopCount} stops · {legs.length} legs ·{' '}
-          {Math.round(totalDistanceKm(legs)).toLocaleString()} km
-        </p>
-      )}
-      {routesPending && (
-        <p className="fv-notice" role="status">Export waits until driving routes are found.</p>
-      )}
-      {notice && <p className="fv-notice">{notice}</p>}
-
       <details className="fv-more">
-        <summary>More settings</summary>
+        <summary>
+          <Icon name="chevron" />
+          More style settings
+        </summary>
 
-        <fieldset className="fv-group">
-          <legend>Route</legend>
-          <label className="fv-field">
-            <span>
-              Line weight <b>{routeWidth}</b>
-            </span>
-            <input
-              type="range"
-              min={ROUTE_WIDTH.min}
-              max={ROUTE_WIDTH.max}
-              step={ROUTE_WIDTH.step}
-              value={routeWidth}
-              onChange={(e) => setRouteWidth(Number(e.target.value))}
-            />
-          </label>
-          <label className="fv-check">
-            <input
-              type="checkbox"
-              checked={showUpcoming}
-              onChange={(e) => setShowUpcoming(e.target.checked)}
-            />
-            <span>Show upcoming route</span>
-          </label>
-        </fieldset>
+        <div className="fv-more-body">
+          <fieldset className="fv-group">
+            <legend>Route line</legend>
+            <label className="fv-field">
+              <span>
+                Line weight <span className="fv-value">{routeWidth}</span>
+              </span>
+              <input
+                type="range"
+                min={ROUTE_WIDTH.min}
+                max={ROUTE_WIDTH.max}
+                step={ROUTE_WIDTH.step}
+                value={routeWidth}
+                onChange={(e) => setRouteWidth(Number(e.target.value))}
+              />
+            </label>
+            <label className="fv-check">
+              <input
+                type="checkbox"
+                checked={showUpcoming}
+                onChange={(e) => setShowUpcoming(e.target.checked)}
+              />
+              <span>Show the route ahead as a faint line</span>
+            </label>
+          </fieldset>
 
-        <fieldset className="fv-group">
-          <legend>Playback</legend>
-          <label className="fv-field">
-            <span>
-              Preview rate <b>{previewFps} fps</b>
-            </span>
-            <input
-              type="range"
-              min={MIN_PREVIEW_FPS}
-              max={MAX_PREVIEW_FPS}
-              step={1}
-              value={previewFps}
-              onChange={(e) => setPreviewFps(Number(e.target.value))}
-            />
-          </label>
-        </fieldset>
+          <fieldset className="fv-group">
+            <legend>Preview</legend>
+            <label className="fv-field">
+              <span>
+                Preview frame rate <span className="fv-value">{previewFps} fps</span>
+              </span>
+              <input
+                type="range"
+                min={MIN_PREVIEW_FPS}
+                max={MAX_PREVIEW_FPS}
+                step={1}
+                value={previewFps}
+                onChange={(e) => setPreviewFps(Number(e.target.value))}
+              />
+            </label>
+            <p className="fv-hint">Editor playback only. The exported video uses the Export tab&rsquo;s frame rate.</p>
+          </fieldset>
 
-        <ExportPanel part="more" />
-        {!hasMapTiler && (
-          <p className="fv-hint">
-            Using keyless basemaps. Add <code>VITE_MAPTILER_KEY</code> to{' '}
-            <code>.env</code> for the full MapTiler style set.
-          </p>
-        )}
+          {!hasMapTiler && (
+            <p className="fv-hint">
+              Using keyless basemaps. Add <code>VITE_MAPTILER_KEY</code> to <code>.env</code> for the full
+              MapTiler style set.
+            </p>
+          )}
+        </div>
       </details>
     </div>
   );

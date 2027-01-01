@@ -12,7 +12,7 @@
  * its timeline before the map was ready and drew nothing.
  */
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { CameraOptions } from '../anim/camera';
 import { getCompositor } from '../anim/compositor';
 import { fitFrame } from '../anim/export';
@@ -104,6 +104,11 @@ export function MapStage() {
   const basemapId = useStyleStore((s) => s.basemapId);
   const styleCamera = useStyleStore(selectCameraOptions);
   const showSafeArea = useExportStore((s) => s.showSafeArea);
+  const aspect = useExportStore((s) => s.aspect);
+  const resolution = useExportStore((s) => s.resolution);
+  // Narrow layouts size the stage to the output's shape (styles.css).
+  const out = selectOutputSize({ aspect, resolution });
+  const stageStyle = { '--frame-ratio': out.height / out.width } as CSSProperties;
   const box = useFrameBox(stageRef);
   const cameraOptions = useMemo<CameraOptions>(
     () => (box.width > 0 ? { ...styleCamera, viewport: box } : styleCamera),
@@ -205,7 +210,7 @@ export function MapStage() {
 
   return (
     <>
-      <div className="fv-stage" ref={stageRef}>
+      <div className="fv-stage" ref={stageRef} style={stageStyle}>
         <div className="fv-frame" style={{ width: box.width, height: box.height }}>
           <div className="fv-map" ref={containerRef} />
           {showSafeArea && box.height > 0 && (
@@ -219,7 +224,12 @@ export function MapStage() {
           )}
         </div>
       </div>
-      {!ready && !error && <div className="fv-boot">Loading the globe…</div>}
+      {!ready && !error && (
+        <div className="fv-boot" role="status">
+          <span className="fv-spinner" aria-hidden="true" />
+          Loading the globe…
+        </div>
+      )}
       {error && (
         <div className="fv-boot fv-boot-error" role="alert">
           <strong>Map failed to load.</strong>

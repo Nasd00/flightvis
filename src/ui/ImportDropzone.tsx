@@ -11,6 +11,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTripStore } from '../store/trip';
 import { ImportError, MAX_FILE_BYTES, parseGeoFile, type ImportPreview } from '../import/parse';
+import { Icon } from './icons';
 import './importDropzone.css';
 
 const PREVIEW_ROWS = 5;
@@ -86,11 +87,11 @@ export function ImportDropzone() {
             )}
           </ul>
           {preview.warnings.map((w) => (
-            <p key={w}>{w}</p>
+            <p key={w} className="fv-notice">{w}</p>
           ))}
           <div className="fv-import-actions">
-            <button type="button" onClick={() => setPreview(null)}>Cancel</button>
-            <button type="button" data-primary="true" ref={confirmRef} onClick={confirm}>
+            <button type="button" className="fv-btn fv-btn-sm" onClick={() => setPreview(null)}>Cancel</button>
+            <button type="button" className="fv-btn fv-btn-sm fv-btn-primary" ref={confirmRef} onClick={confirm}>
               Add {n} {n === 1 ? 'stop' : 'stops'}
             </button>
           </div>
@@ -115,9 +116,28 @@ export function ImportDropzone() {
           void load(e.dataTransfer.files[0]);
         }}
       >
-        <span>{busy ? 'Reading file' : 'Drop a GPX, KML or GeoJSON file'}</span>
-        <button type="button" disabled={busy} onClick={() => inputRef.current?.click()} aria-describedby={error ? errId : undefined}>
-          Choose file
+        <span className="fv-import-text" role="status">
+          {busy ? (
+            <>
+              <span className="fv-spinner" aria-hidden="true" />
+              Reading file…
+            </>
+          ) : over ? (
+            'Drop to preview the route'
+          ) : (
+            'Have a GPX, KML or GeoJSON route? Drop it here.'
+          )}
+        </span>
+        <button
+          type="button"
+          className="fv-btn fv-btn-sm"
+          disabled={busy}
+          aria-busy={busy}
+          onClick={() => inputRef.current?.click()}
+          aria-describedby={error ? errId : undefined}
+        >
+          <Icon name="file" />
+          Import file
         </button>
         <input
           ref={inputRef}
@@ -130,7 +150,7 @@ export function ImportDropzone() {
         />
       </div>
       {error && (
-        <p className="fv-import-error" id={errId} role="alert">
+        <p className="fv-error fv-import-error" id={errId} role="alert">
           {error}
         </p>
       )}

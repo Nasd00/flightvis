@@ -10,8 +10,8 @@
  * encoder reads the composite canvas, and the small preview here is a copy
  * drawn *from* that canvas, never into it.
  *
- * Rendered through a portal because `ExportPanel`'s `<fieldset disabled>`
- * would otherwise disable every button inside.
+ * Rendered through a portal to `<body>`, so no ancestor's layout, overflow or
+ * `<fieldset disabled>` can reach it.
  */
 
 import { useCallback, useEffect, useRef } from 'react';
@@ -53,7 +53,7 @@ export function ExportDialog() {
       const target =
         opener.current?.isConnected && opener.current !== document.body
           ? opener.current
-          : document.querySelector<HTMLElement>('.fv-actions .fv-primary');
+          : document.getElementById('fv-export-button');
       target?.focus();
       opener.current = null;
     }
@@ -141,10 +141,10 @@ export function ExportDialog() {
                 The editor is locked while frames render, because they are drawn on the same map.
                 Keep this tab in the foreground.
               </p>
-              <div className="fv-actions">
+              <div className="fv-dialog-actions">
                 <button
                   type="button"
-                  className="fv-ghost"
+                  className="fv-btn"
                   disabled={phase === 'cancelling'}
                   onClick={cancelExport}
                   autoFocus
@@ -162,11 +162,11 @@ export function ExportDialog() {
                 {formatBytes(outcome.blob.size)}. Nothing has been saved yet.
               </p>
               {outcome.warning && <p className="fv-notice">{outcome.warning}</p>}
-              <div className="fv-actions">
-                <button type="button" className="fv-ghost" onClick={dismissExport}>
+              <div className="fv-dialog-actions">
+                <button type="button" className="fv-btn" onClick={dismissExport}>
                   Close
                 </button>
-                <button type="button" className="fv-primary" onClick={saveExport} autoFocus>
+                <button type="button" className="fv-btn fv-btn-primary" onClick={saveExport} autoFocus>
                   Save video
                 </button>
               </div>
@@ -175,9 +175,9 @@ export function ExportDialog() {
 
           {phase === 'error' && (
             <>
-              <p className="fv-notice">{notice ?? 'Export failed.'}</p>
-              <div className="fv-actions">
-                <button type="button" className="fv-primary" onClick={dismissExport} autoFocus>
+              <p className="fv-error">{notice ?? 'Export failed.'}</p>
+              <div className="fv-dialog-actions">
+                <button type="button" className="fv-btn fv-btn-primary" onClick={dismissExport} autoFocus>
                   Close
                 </button>
               </div>

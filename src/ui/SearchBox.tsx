@@ -12,10 +12,14 @@ import { useId, useState } from 'react';
 import { kindLabel, type Place } from '../geo/geocode';
 import type { SearchSource } from '../geo/searchRank';
 import { useSearchResults } from './useSearchResults';
+import { Icon } from './icons';
 
 interface Props {
   onPick: (place: Place) => void;
 }
+
+/** The search field's id, so an empty trip's first action can focus it. */
+export const SEARCH_INPUT_ID = 'fv-search-input';
 
 const SECTION: Record<SearchSource, string> = {
   trip: 'In this trip',
@@ -81,13 +85,23 @@ export function SearchBox({ onPick }: Props) {
 
   return (
     <div className="fv-search">
+      <label className="fv-search-label" htmlFor={SEARCH_INPUT_ID}>
+        Add a place
+      </label>
+      <div className="fv-search-field">
+      {/* The leading glyph becomes the spinner while searching, so the native clear button keeps its slot. */}
+      {pending ? (
+        <span className="fv-spinner fv-search-icon" aria-hidden="true" />
+      ) : (
+        <Icon name="search" className="fv-search-icon" />
+      )}
       <input
+        id={SEARCH_INPUT_ID}
         className="fv-input"
         type="search"
         role="combobox"
         value={query}
-        placeholder="City, place, or lat, lng…"
-        aria-label="Search for a destination"
+        placeholder="City, landmark, or lat, lng"
         aria-expanded={listVisible && items.length > 0}
         aria-controls={listId}
         aria-autocomplete="list"
@@ -99,7 +113,7 @@ export function SearchBox({ onPick }: Props) {
         onBlur={() => setOpen(false)}
         onKeyDown={onKeyDown}
       />
-      {pending && <span className="fv-search-spinner" aria-hidden="true" />}
+      </div>
       <span className="fv-sr" role="status" aria-live="polite">
         {status || (q.length >= 2 ? `${items.length} ${items.length === 1 ? 'place' : 'places'}` : '')}
       </span>

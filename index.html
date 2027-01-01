@@ -2,9 +2,26 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>FlightVis — turn a list of places into a flight-path video</title>
+    <meta
+      name="description"
+      content="Type the places you visited, in order, and FlightVis animates the route over a 3D globe and exports it as a video. Runs in your browser; nothing is uploaded."
+    />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>FlightVis — animate your year of travel</title>
+    <meta name="theme-color" content="#1a2030" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#fbfcfe" media="(prefers-color-scheme: light)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="FlightVis — turn a list of places into a flight-path video" />
+    <meta
+      property="og:description"
+      content="Animate your trip over a 3D globe and export it as a video, locally in your browser."
+    />
+    <meta property="og:image" content="/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A flight path from Lisbon to New York drawn over a satellite globe" />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
     <div id="root"></div>
