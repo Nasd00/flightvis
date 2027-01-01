@@ -11,7 +11,6 @@ import { Map as MLMap, type StyleSpecification } from 'maplibre-gl';
 import { attachCompositor, destroyCompositor } from '../anim/compositor';
 import { getBasemap, styleFor } from './basemaps';
 import { RouteLayers, THEMES } from './layers';
-import { attachTerrain } from './terrain';
 
 export interface MapInstance {
   map: MLMap | null;
@@ -93,8 +92,8 @@ export function useMapInstance(
     // CLAUDE.md. Mounting it here rather than in App.tsx keeps the one thing
     // that owns the map's canvases in the one place that owns the map.
     attachCompositor(map);
-    // FV-23: no-op unless VITE_TERRAIN is set; re-applies itself after restyles.
-    const detachTerrain = attachTerrain(map);
+    // 3D terrain (FV-23) is driven per frame by RouteLayers' TerrainController,
+    // from the "3D terrain" setting and the timeline position.
 
     map.on('load', () => {
       applyGlobe(map);
@@ -114,7 +113,6 @@ export function useMapInstance(
     setInstance({ map, layers });
 
     return () => {
-      detachTerrain();
       destroyCompositor(map);
       layers.destroy();
       map.remove();

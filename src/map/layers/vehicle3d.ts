@@ -514,9 +514,15 @@ export function roadHeadingAt(path: LegPath, s: number, carKm = 0): Vec3 {
  * road. With `turn`, the heading is blended from the inbound leg's arrival
  * heading exactly as `poseAt` does it (FV-41).
  */
-export function roadPoseAt(path: LegPath, s: number, turn?: { from: LegArc | Vec3; w: number }, carKm = 0): Pose {
+export function roadPoseAt(
+  path: LegPath,
+  s: number,
+  turn?: { from: LegArc | Vec3; w: number },
+  carKm = 0,
+  groundM = 0,
+): Pose {
   const [lng, lat] = path.pointAt(clamp01(s));
-  const anchor = toEcef(lng, lat, 0);
+  const anchor = toEcef(lng, lat, groundM);
   const radial = norm(anchor);
   let horizontal = roadHeadingAt(path, s, carKm);
   if (turn && turn.w < 1) {
@@ -1109,9 +1115,31 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     const from = d.turn !== undefined ? this.arrivalFor(d.leg - 1, carKm) : null;
     const turn = from && d.turn !== undefined ? { from, w: d.turn } : undefined;
     const road = this.roadFor(d.leg);
-    if (road) return roadPoseAt(road, d.s, turn, carKm);
+    if (road) return roadPoseAt(road, d.s, turn, carKm, this.groundAt(road.pointAt(d.s)));
     const arc = this.arcFor(d.leg);
-    return arc ? poseAt(arc, d.s, turn) : null;
+    if (!arc) return null;
+    const pose = poseAt(arc, d.s, turn);
+    // 3D terrain: ride the arc as `arc3d.ts` lifts it, from one stop's ground to the other's.
+    const a = this.payload.stops[d.leg]?.coord;
+    const b = this.payload.stops[d.leg + 1]?.coord;
+    const lift = a && b ? this.groundAt(a) * (1 - d.s) + this.groundAt(b) * d.s : 0;
+    if (lift !== 0) pose.anchor = add(pose.anchor, scale(norm(pose.anchor), lift));
+    return pose;
+  }
+
+  /**
+   * 3D terrain: the drawn ground height (exaggeration included) under a
+   * surface vehicle, so a walker stands on the relief instead of at sea level
+   * inside it. 0 without terrain — the pre-terrain pose exactly. Read from the
+   * tiles this frame draws only (not MapLibre's cached fallbacks), so it
+   * depends on the camera, not on history; the exporter and the scrub path
+   * wait for `idle`, and this layer redraws on `idle`, so those are in.
+   */
+  private groundAt(p: LngLat): number {
+    const terrain = (this.map as { terrain?: { getDrawnElevationForLngLat?(ll: { lng: number; lat: number }): number | undefined } | null }).terrain;
+    if (!terrain?.getDrawnElevationForLngLat) return 0;
+    const m = terrain.getDrawnElevationForLngLat({ lng: p[0], lat: p[1] });
+    return typeof m === 'number' && Number.isFinite(m) ? m : 0;
   }
 
   /** The sprite box in metres for this camera: `VEHICLE_SIZE` of the viewport, as FV-13 sizes it. */

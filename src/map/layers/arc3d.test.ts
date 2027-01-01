@@ -395,3 +395,18 @@ test('the vehicle rides its own offset arc head, nose along it', async () => {
     }
   }
 });
+
+/* ───────────── 3D terrain: surface legs drape, flights stay on the arcs ───────────── */
+
+test('terrain: with drapeSurface the arc layer skips surface legs and keeps flights', () => {
+  const stops = [{ coord: [0, 0] as LngLat }, { coord: [10, 0] as LngLat }, { coord: [10.05, 0] as LngLat }];
+  const paths = [
+    greatCirclePath([0, 0], [10, 0], 'arc'),
+    greatCirclePath([10, 0], [10.05, 0], 'surface'),
+  ];
+  const flat = arcPayloadFrom([[], []], 2, stops, [10.02, 0], paths, 0.4);
+  const draped = arcPayloadFrom([[], []], 2, stops, [10.02, 0], paths, 0.4, true);
+  assert.deepEqual(arcDraws(flat, false).map((d) => d.leg), [0, 1]);
+  assert.deepEqual(arcDraws(draped, false).map((d) => d.leg), [0]);
+  assert.equal(flat.drapeSurface, undefined, 'off: payload unchanged from pre-terrain');
+});
