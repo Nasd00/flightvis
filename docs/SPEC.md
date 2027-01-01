@@ -308,8 +308,12 @@ Place pills still sit on the ground. The vehicle rides the arc since FV-34
 
 ### Terrain (FV-23)
 
-Opt-in (`VITE_TERRAIN=on`), applied by `src/map/terrain.ts` to whichever basemap
-is loaded. Off, the map is exactly the pre-terrain one.
+The Style setting *3D terrain* — **Off · Walking legs (default) · Always** —
+applied per frame by `src/map/terrain.ts` (`TerrainController`, driven from
+`RouteLayers.apply`) to whichever basemap is loaded. With terrain off for a
+frame the map is exactly the pre-terrain one; a trip with no walking leg in
+*Walking legs* never adds the DEM source and makes no DEM requests.
+`VITE_TERRAIN=on` (dev) makes *Always* the initial value.
 
 | Value | Setting | Why |
 |---|---|---|
@@ -318,12 +322,17 @@ is loaded. Off, the map is exactly the pre-terrain one.
 | DEM max zoom | **12** (overzoomed above) | Past z12 the detail is invisible at the zooms the camera holds; each level quadruples the tiles a sweep requests |
 | Exaggeration | **1.3** | Judgement: at 1.0 the Alps barely read under the flight camera's 30° pitch at z6–9; above ~1.6 valleys read as canyons |
 | Drapes | Released after every frame | MapLibre's per-tile drape cache is history-dependent (a stale region-highlight drape broke preview = export on 3/6 probe frames); re-draping every frame restores invariant 1 |
+| Walking legs: envelope | Full relief while the walker moves (after any auto-pacing hold); smoothstep ramps of **1,200 ms** either side; terrain switched on at zero relief **1,000 ms** before the ramp so the DEM is loading before it rises; overlapping walks take the max. Pure function of timeline position (`terrainStateAt`) |
+| Walking legs: exaggeration | **1.3** (the same value), rounded to **0.01** — each distinct value is one `setTerrain` (~0.1 ms main thread) |
+| Surface legs under terrain | Draped through a MapLibre line layer (the flat `RouteLayer`) while terrain is on; the arc layer skips them, since it draws at sea level |
+| Arcs and vehicle under terrain | Lifted linearly from the ground under one stop to the other's (`getDrawnElevationForLngLat`, drawn tiles only, so history cannot change it); a surface vehicle stands on the drawn ground |
 | Cost (50-stop fixture, M4 Air, headless Metal, 1600×900) | GPU-synced frame **8.2 → 11.2–13.0 ms mean**, p95 15–17 → 23–27 ms; playback still a steady 60 fps | Why it is off by default |
 
-Known limitation: arcs and the vehicle are lifted above the *sphere*, not the
-terrain, so where a stop sits high (Innsbruck ~575 m, ×1.3) the last few pixels
-of an arc dip under the ground at zoom ≥ ~10. Route lines and region borders
-are draped, so they cannot z-fight.
+Known limitation: MapLibre picks the DEM level of detail for distant,
+near-horizon tiles partly from its tile cache, so a frame reached by a big
+scrub jump (z7 → z11) can differ from the same frame reached sequentially in
+the top ~10 % of the frame. Playback and export are both sequential and agree;
+this is the same with *Always* and predates the setting.
 
 
 ### Vehicle (FV-13)

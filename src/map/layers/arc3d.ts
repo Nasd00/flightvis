@@ -397,6 +397,12 @@ export interface ArcPayload {
   paths?: ReadonlyArray<LegPath>;
   /** FV-44: the timeline's distance fraction along leg `complete` (`FrameState.pathS`). */
   headS?: number;
+  /**
+   * 3D terrain is on this frame: surface legs are draped on the relief by a
+   * MapLibre line layer instead (`RouteLayers`), so this layer skips them —
+   * drawn here they would sit at sea level, under the ground.
+   */
+  drapeSurface?: boolean;
 }
 
 export const NO_ARCS: ArcPayload = { stops: [], legCount: 0, complete: 0, head: null };
@@ -413,6 +419,7 @@ export function arcPayloadFrom(
   vehicle: LngLat | null,
   paths?: ReadonlyArray<LegPath>,
   headS?: number,
+  drapeSurface = false,
 ): ArcPayload {
   const legs = Math.max(0, Math.min(legCount, stops.length - 1));
   if (legs === 0) return NO_ARCS;
@@ -422,6 +429,7 @@ export function arcPayloadFrom(
   const out: ArcPayload = { stops, legCount: legs, complete: Math.min(complete, legs), head: vehicle };
   if (paths) out.paths = paths;
   if (headS !== undefined) out.headS = headS;
+  if (drapeSurface) out.drapeSurface = true;
   return out;
 }
 
@@ -478,7 +486,7 @@ export function arcDraws(p: ArcPayload, showAhead: boolean): ArcDraw[] {
   if (inFlight && p.head) {
     out.push({ leg: p.complete, progress: legHeadProgress(p, p.complete, p.head), style: 'flown' });
   }
-  return out;
+  return p.drapeSurface ? out.filter((d) => !isSurfaceLeg(p.paths, d.leg)) : out;
 }
 
 /** Dash count for a look-ahead leg of `km`. */
@@ -561,12 +569,16 @@ in vec2 a_pos; in float a_elev; in vec3 a_prev; in vec3 a_next;
 in float a_side; in float a_s;
 uniform vec2 u_viewport;
 uniform float u_half;
+uniform vec2 u_lift;      // 3D terrain: ground metres under the leg's two stops
 out float v_s; out float v_px;
 vec2 toScreen(vec4 c) { return (c.xy / c.w) * u_viewport * 0.5; }
 void main() {
-  vec4 cur = projectArc3D(a_pos, a_elev);
-  vec4 prv = projectArc3D(a_prev.xy, a_prev.z);
-  vec4 nxt = projectArc3D(a_next.xy, a_next.z);
+  // Lifted linearly from one stop's ground to the other's, so an arc meets the
+  // relief at its stops instead of ending under it. Zero without terrain.
+  float lift = mix(u_lift.x, u_lift.y, a_s);
+  vec4 cur = projectArc3D(a_pos, a_elev + lift);
+  vec4 prv = projectArc3D(a_prev.xy, a_prev.z + lift);
+  vec4 nxt = projectArc3D(a_next.xy, a_next.z + lift);
   vec2 d = toScreen(nxt) - toScreen(prv);
   vec2 dir = length(d) > 1e-6 ? normalize(d) : vec2(1.0, 0.0);
   vec2 n = vec2(-dir.y, dir.x);
@@ -640,7 +652,7 @@ export function setProjectionUniforms(
 
 const UNIFORMS = [
   'u_viewport', 'u_half', 'u_progress', 'u_core', 'u_blur',
-  'u_dashes', 'u_dash_on', 'u_color', 'u_casing',
+  'u_dashes', 'u_dash_on', 'u_color', 'u_casing', 'u_lift',
   ...Object.values(PROJECTION_UNIFORMS),
 ] as const;
 
@@ -768,7 +780,8 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
       prev.complete === next.complete &&
       samePoint(prev.head, next.head) &&
       prev.paths === next.paths &&
-      prev.headS === next.headS
+      prev.headS === next.headS &&
+      !prev.drapeSurface === !next.drapeSurface
     );
   }
 
@@ -862,6 +875,21 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
     return entry;
   }
 
+  /**
+   * 3D terrain: the ground height (exaggeration included) under stop `i` as
+   * this frame draws it, or 0 where no drawn tile covers it and without
+   * terrain. Drawn tiles only, never MapLibre's cached fallbacks, so the
+   * answer depends on the camera alone, not on which tiles earlier frames
+   * happened to load (invariant 1).
+   */
+  private groundAt(i: number): number {
+    const c = this.payload.stops[i]?.coord;
+    const terrain = (this.map as { terrain?: { getDrawnElevationForLngLat?(ll: { lng: number; lat: number }): number | undefined } | null }).terrain;
+    if (!c || !terrain?.getDrawnElevationForLngLat) return 0;
+    const m = terrain.getDrawnElevationForLngLat({ lng: c[0], lat: c[1] });
+    return typeof m === 'number' && Number.isFinite(m) ? m : 0;
+  }
+
   private render(gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
     const draws = arcDraws(this.payload, this.upcoming.get());
     if (draws.length === 0 || this.geometry.ranges.length === 0) return;
@@ -929,6 +957,7 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
         gl.uniform4fv(loc.u_color, ahead);
       }
       gl.uniform1f(loc.u_progress, draw.progress);
+      gl.uniform2f(loc.u_lift, this.groundAt(draw.leg), this.groundAt(draw.leg + 1));
       gl.drawArrays(gl.TRIANGLE_STRIP, range.first, range.count);
     }
     gl.bindVertexArray(null);
