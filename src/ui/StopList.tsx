@@ -14,7 +14,6 @@
  */
 
 import { useLayoutEffect, useRef, useState } from 'react';
-import { flagEmoji, measureFlag, normaliseCountry } from '../hud/flag';
 import {
   DndContext,
   KeyboardSensor,
@@ -54,12 +53,6 @@ const MODE_OPTIONS: SelectOption<TransportMode>[] = Object.values(TRANSPORTS).ma
   value: m.mode,
   label: m.label,
 }));
-
-/** The stop's flag emoji, as the video draws it; empty where the browser draws no colour flags. */
-function stopFlag(code: string | undefined): string {
-  const c = normaliseCountry(code);
-  return c && measureFlag() ? flagEmoji(c) : '';
-}
 
 /**
  * Inline stop editor: the name, and beside it the short label pills show from
@@ -216,7 +209,6 @@ function StopRow({ stop, index: i, count, prev, editing, onEdit }: RowProps) {
               title="Centre the globe here. Double-click or F2 to rename."
             >
               <span className="fv-stop-name">
-                {stopFlag(stop.countryCode) && <span aria-hidden="true">{stopFlag(stop.countryCode)} </span>}
                 {stop.name}
               </span>
               {stop.context && <span className="fv-stop-context">{stop.context}</span>}
