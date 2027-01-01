@@ -1,5 +1,11 @@
 /**
- * Road routing for car legs (FV-43). Keyless by default.
+ * Ground routing for car legs (FV-43) and walking legs. Keyless by default.
+ *
+ * One provider answers for every routed mode; the mode picks an OSRM
+ * *profile* (`ROUTE_PROFILES`): car → `driving` (roads), walk → `foot`
+ * (footpaths, trails, pedestrian streets). Each profile has its own
+ * plausibility limits (`ROUTE_LIMITS`), because a hike's switchbacks and a
+ * motorway's ferry detour are different kinds of "longer than the line".
  *
  * The default provider is the FOSSGIS OSRM instance behind
  * routing.openstreetmap.de. Its fair-use policy is light use from real users,
@@ -21,6 +27,7 @@
 
 import simplify from 'simplify-js';
 import { distanceKm, type LngLat } from './greatCircle';
+import type { TransportMode } from '../trip';
 
 /** docs/SPEC.md § Road routing — every number here is mirrored there. */
 export const ROUTING = {
@@ -35,6 +42,69 @@ export const ROUTING = {
   maxLengthSlackKm: 50,
 } as const;
 
+/** What a routed leg is routed *as*: roads for a drive, paths for a walk. */
+export type RouteProfile = 'driving' | 'foot';
+
+/** The modes that follow a routed path, and the profile each asks for. */
+export const ROUTE_PROFILES: Partial<Record<TransportMode, RouteProfile>> = {
+  car: 'driving',
+  walk: 'foot',
+};
+
+/** The profile `mode` is routed with, or `null` for a great-circle mode. */
+export function routeProfileOf(mode: TransportMode): RouteProfile | null {
+  return ROUTE_PROFILES[mode] ?? null;
+}
+
+/** True for the modes whose legs follow a routed ground path (car, walk). */
+export function isRoutedMode(mode: TransportMode): boolean {
+  return routeProfileOf(mode) !== null;
+}
+
+export interface RouteLimits {
+  maxSnapKm: number;
+  minLengthRatio: number;
+  maxLengthRatio: number;
+  maxLengthSlackKm: number;
+  /** Legs longer than this in a straight line are not routed at all. */
+  maxStraightKm: number;
+}
+
+/**
+ * Plausibility limits per profile — docs/SPEC.md § Road routing mirrors them.
+ *
+ * Walking is tighter than driving on length: a foot route more than
+ * 3 × the straight line + 8 km is a walk around a lake or bay the person
+ * almost certainly did not take (or a wrong snap), so the leg keeps its
+ * straight line. The ratio alone would reject real hikes — Yosemite Valley →
+ * Glacier Point is 2.1 km as the crow flies and 9.8 km up the Four Mile Trail
+ * (4.6 ×) — which is what the slack is for. Walk legs over 100 km in a straight
+ * line are multi-day treks, drawn at a zoom where trail detail is invisible;
+ * they stay a straight line and are not sent to the keyless service at all.
+ */
+export const ROUTE_LIMITS: Record<RouteProfile, RouteLimits> = {
+  driving: {
+    maxSnapKm: ROUTING.maxSnapKm,
+    minLengthRatio: ROUTING.minLengthRatio,
+    maxLengthRatio: ROUTING.maxLengthRatio,
+    maxLengthSlackKm: ROUTING.maxLengthSlackKm,
+    maxStraightKm: Infinity,
+  },
+  foot: {
+    maxSnapKm: 2,
+    minLengthRatio: ROUTING.minLengthRatio,
+    maxLengthRatio: 3,
+    maxLengthSlackKm: 8,
+    maxStraightKm: 100,
+  },
+};
+
+/** True when the leg `from → to` by `mode` is sent to the router. */
+export function isRoutedLeg(from: LngLat, to: LngLat, mode: TransportMode): boolean {
+  const profile = routeProfileOf(mode);
+  return profile !== null && distanceKm(from, to) <= ROUTE_LIMITS[profile].maxStraightKm;
+}
+
 export type RouteFailure = 'no-route' | 'invalid' | 'unavailable';
 
 export type RouteResult =
@@ -46,7 +116,8 @@ export interface RoutingProvider {
   id: string;
   label: string;
   keyed: boolean;
-  route(from: LngLat, to: LngLat, signal?: AbortSignal): Promise<RouteResult>;
+  /** `profile` defaults to `driving`, the only profile before walk routing. */
+  route(from: LngLat, to: LngLat, signal?: AbortSignal, profile?: RouteProfile): Promise<RouteResult>;
 }
 
 const fail = (reason: RouteFailure, message: string): RouteResult => ({ ok: false, reason, message });
@@ -72,7 +143,12 @@ function polylineKm(points: LngLat[]): number {
  * Validate an OSRM-shaped JSON body (OSRM, Mapbox Directions) by content.
  * Pure, so it is tested against the saved real response.
  */
-export function parseOsrmResponse(body: unknown, from: LngLat, to: LngLat): RouteResult {
+export function parseOsrmResponse(
+  body: unknown,
+  from: LngLat,
+  to: LngLat,
+  limits: RouteLimits = ROUTE_LIMITS.driving,
+): RouteResult {
   if (typeof body !== 'object' || body === null) return fail('invalid', 'Not a JSON object');
   const b = body as Record<string, unknown>;
   if (b.code === 'NoRoute' || b.code === 'NoSegment') {
@@ -83,7 +159,7 @@ export function parseOsrmResponse(body: unknown, from: LngLat, to: LngLat): Rout
   const waypoints = Array.isArray(b.waypoints) ? b.waypoints : [];
   for (const w of waypoints) {
     const snapM = (w as { distance?: unknown })?.distance;
-    if (typeof snapM === 'number' && snapM / 1000 > ROUTING.maxSnapKm) {
+    if (typeof snapM === 'number' && snapM / 1000 > limits.maxSnapKm) {
       return fail('no-route', `Nearest road is ${Math.round(snapM / 1000)} km from the stop`);
     }
   }
@@ -96,10 +172,10 @@ export function parseOsrmResponse(body: unknown, from: LngLat, to: LngLat): Rout
   const points = coords.map((c) => [c[0], c[1]] as LngLat);
   const lengthKm = polylineKm(points);
   const gcKm = distanceKm(from, to);
-  if (lengthKm < gcKm * ROUTING.minLengthRatio) {
+  if (lengthKm < gcKm * limits.minLengthRatio) {
     return fail('invalid', 'Route is shorter than the straight line');
   }
-  if (lengthKm > gcKm * ROUTING.maxLengthRatio + ROUTING.maxLengthSlackKm) {
+  if (lengthKm > gcKm * limits.maxLengthRatio + limits.maxLengthSlackKm) {
     return fail('no-route', 'Route is implausibly long for this distance');
   }
   return { ok: true, points, lengthKm };
@@ -127,7 +203,13 @@ function osrmCoords(from: LngLat, to: LngLat): string {
   return `${f(from[0])},${f(from[1])};${f(to[0])},${f(to[1])}`;
 }
 
-async function fetchOsrmShaped(url: string, from: LngLat, to: LngLat, signal?: AbortSignal): Promise<RouteResult> {
+async function fetchOsrmShaped(
+  url: string,
+  from: LngLat,
+  to: LngLat,
+  signal: AbortSignal | undefined,
+  profile: RouteProfile,
+): Promise<RouteResult> {
   let res: Response;
   try {
     res = await fetch(url, { signal, referrerPolicy: 'no-referrer', credentials: 'omit' });
@@ -142,7 +224,7 @@ async function fetchOsrmShaped(url: string, from: LngLat, to: LngLat, signal?: A
     if ((err as Error)?.name === 'AbortError') throw err;
     return fail(res.ok ? 'invalid' : 'unavailable', `Routing service returned no JSON (HTTP ${res.status})`);
   }
-  const result = parseOsrmResponse(body, from, to);
+  const result = parseOsrmResponse(body, from, to, ROUTE_LIMITS[profile]);
   // A 5xx with an unparseable body is an outage, not a verdict on the route.
   if (!result.ok && result.reason === 'invalid' && res.status >= 500) {
     return fail('unavailable', `Routing service error (HTTP ${res.status})`);
@@ -154,11 +236,13 @@ export const fossgisOsrm: RoutingProvider = {
   id: 'osrm-fossgis',
   label: 'OSRM (FOSSGIS)',
   keyed: false,
-  route(from, to, signal) {
+  route(from, to, signal, profile = 'driving') {
+    // FOSSGIS runs one OSRM per profile; the path names both.
+    const base = profile === 'foot' ? 'routed-foot/route/v1/foot' : 'routed-car/route/v1/driving';
     const url =
-      `https://routing.openstreetmap.de/routed-car/route/v1/driving/${osrmCoords(from, to)}` +
+      `https://routing.openstreetmap.de/${base}/${osrmCoords(from, to)}` +
       '?overview=full&geometries=geojson&steps=false&alternatives=false';
-    return fetchOsrmShaped(url, from, to, signal);
+    return fetchOsrmShaped(url, from, to, signal, profile);
   },
 };
 
@@ -167,11 +251,12 @@ export function mapboxDirections(token: string): RoutingProvider {
     id: 'mapbox',
     label: 'Mapbox Directions',
     keyed: true,
-    route(from, to, signal) {
+    route(from, to, signal, profile = 'driving') {
+      const mbProfile = profile === 'foot' ? 'walking' : 'driving';
       const url =
-        `https://api.mapbox.com/directions/v5/mapbox/driving/${osrmCoords(from, to)}` +
+        `https://api.mapbox.com/directions/v5/mapbox/${mbProfile}/${osrmCoords(from, to)}` +
         `?overview=full&geometries=geojson&steps=false&alternatives=false&access_token=${encodeURIComponent(token)}`;
-      return fetchOsrmShaped(url, from, to, signal);
+      return fetchOsrmShaped(url, from, to, signal, profile);
     },
   };
 }
@@ -182,14 +267,15 @@ const MAPBOX_TOKEN: string =
 /** The road-routing provider in use: keyed when configured, keyless otherwise. */
 export const roadProvider: RoutingProvider = MAPBOX_TOKEN ? mapboxDirections(MAPBOX_TOKEN) : fossgisOsrm;
 
-/** Fetch, validate and simplify one road route. Rejects only on abort. */
+/** Fetch, validate and simplify one route (road or foot). Rejects only on abort. */
 export async function fetchRoadRoute(
   provider: RoutingProvider,
   from: LngLat,
   to: LngLat,
   signal?: AbortSignal,
+  profile: RouteProfile = 'driving',
 ): Promise<RouteResult> {
-  const r = await provider.route(from, to, signal);
+  const r = await provider.route(from, to, signal, profile);
   if (!r.ok) return r;
   const points = simplifyRoute(r.points, r.lengthKm);
   return { ok: true, points, lengthKm: polylineKm(points) };

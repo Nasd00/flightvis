@@ -538,3 +538,28 @@ test('FV-45: zoomed out, the look-ahead grows with the car, so a long car does n
   assert.ok(spread(0) > 20, `a small car follows the switchbacks (${spread(0).toFixed(1)}°)`);
   assert.ok(spread(15) < 6, `a 15 km car holds the general course (${spread(15).toFixed(1)}°)`);
 });
+
+/* ─────────────── Walk routing: a walker follows switchbacks a car would iron out ─────────────── */
+
+import { roadLookaheadKm, WALK_LOOKAHEAD_KM } from './vehicle3d';
+
+test('walk routing: the walker faces along each switchback; the car look-ahead would cut across them', () => {
+  assert.equal(roadLookaheadKm('walk'), WALK_LOOKAHEAD_KM);
+  assert.equal(roadLookaheadKm('car'), ROAD_LOOKAHEAD_KM);
+  assert.ok(WALK_LOOKAHEAD_KM < ROAD_LOOKAHEAD_KM);
+  // A trail climbing north in 0.5 km switchbacks running east and west, 8 km in all.
+  const kmLng = 111.32 * Math.cos((46 * Math.PI) / 180);
+  const at = (eKm: number, nKm: number): LngLat => [7.7 + eKm / kmLng, 46 + nKm / 110.57];
+  const pts: LngLat[] = [];
+  for (let leg = 0; leg < 16; leg++) {
+    for (let x = 0; x <= 0.5; x += 0.01) pts.push(at(leg % 2 ? 0.5 - x : x, leg * 0.02));
+  }
+  const trail = polylinePath(pts, 'surface');
+  // Middle of the 8th run (running west) — well clear of its turns.
+  const s = (7.25 * 0.52) / trail.lengthKm;
+  const [lng, lat] = trail.pointAt(s);
+  const walker = compassOf(roadHeadingAt(trail, s, 0, roadLookaheadKm('walk')), lng, lat);
+  const car = compassOf(roadHeadingAt(trail, s, 0, roadLookaheadKm('car')), lng, lat);
+  assert.ok(turnDeg(walker, 270) < 20, `walker faces ${walker.toFixed(0)}°, the run goes west`);
+  assert.ok(turnDeg(car, 270) > 45, `car look-ahead ${car.toFixed(0)}° averages across the switchbacks`);
+});

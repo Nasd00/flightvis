@@ -51,6 +51,7 @@
 
 import { distanceKm, EARTH_RADIUS_KM, interpolate, type LngLat } from '../geo/greatCircle';
 import type { LegPath } from '../geo/legPath';
+import { isRoutedMode } from '../geo/routing';
 import { autoEase, type Timeline } from './timeline';
 
 /** Internal sampling step of the precomputed path, ms. */
@@ -233,11 +234,14 @@ function trackAt(track: readonly Vec3[], s: number): Vec3 {
   return slerpVec(track[i], track[i + 1], x - i);
 }
 
-/** FV-45: the road a car leg is driven along, or `null` for every other leg. */
+/**
+ * FV-45: the road a car leg is driven along — or the trail a walk follows —
+ * or `null` for every other leg.
+ */
 function roadOf(timeline: Timeline, legIndex: number): LegPath | null {
   const path = timeline.paths?.[legIndex];
   const leg = timeline.legs[legIndex];
-  return leg?.transport.mode === 'car' && path?.kind === 'surface' && path.lengthKm > 1e-6 ? path : null;
+  return leg && isRoutedMode(leg.transport.mode) && path?.kind === 'surface' && path.lengthKm > 1e-6 ? path : null;
 }
 
 /**

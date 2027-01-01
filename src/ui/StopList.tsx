@@ -36,7 +36,8 @@ import { TRANSPORTS, stopEditPatch, type Stop, type TransportMode } from '../tri
 import { derivedShortName } from '../map/labelText';
 import { distanceKm } from '../geo/greatCircle';
 import { useTripStore } from '../store/trip';
-import { legRouteState, routeKey, PATH_PROVIDERS, useRoutesStore } from '../store/routes';
+import { legRouteState, routeKey, useRoutesStore } from '../store/routes';
+import { isRoutedLeg } from '../geo/routing';
 import { focusStop } from '../store/playback';
 import { useActiveStopHighlight } from './useActiveStop';
 import { Icon } from './icons';
@@ -121,11 +122,12 @@ function StopRow({ stop, index: i, count, prev, editing, onEdit }: RowProps) {
     useSortable({ id: stop.id });
   const routeProvider = useRoutesStore((s) => s.providerId);
   const key =
-    prev && PATH_PROVIDERS[stop.mode] === 'road'
+    prev && isRoutedLeg(prev.coord, stop.coord, stop.mode)
       ? routeKey(prev.coord, stop.coord, stop.mode, routeProvider)
       : null;
   const route = useRoutesStore((s) => (key ? s.entries[key] : undefined));
   const routeState = legRouteState(route, key);
+  const routeWord = stop.mode === 'walk' ? 'walking' : 'driving';
   const legKm = !prev
     ? null
     : route?.status === 'ok'
@@ -157,7 +159,7 @@ function StopRow({ stop, index: i, count, prev, editing, onEdit }: RowProps) {
           {routeState === 'pending' && (
             <span className="fv-leg-status" role="status" data-route-state="pending">
               <span className="fv-spinner" aria-hidden="true" />
-              Finding driving route…
+              Finding {routeWord} route…
             </span>
           )}
           {routeState === 'failed' && route?.status === 'failed' && (
@@ -169,7 +171,7 @@ function StopRow({ stop, index: i, count, prev, editing, onEdit }: RowProps) {
             >
               {route.reason === 'unavailable'
                 ? 'Routing unavailable — showing straight line'
-                : 'No driving route — showing straight line'}
+                : `No ${routeWord} route — showing straight line`}
             </span>
           )}
         </div>

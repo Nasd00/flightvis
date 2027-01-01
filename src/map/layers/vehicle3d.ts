@@ -94,6 +94,17 @@ export const VEHICLE_TILT_MAX_DEG = 12;
  */
 export const ROAD_LOOKAHEAD_KM = 2;
 /**
+ * A walk's trail bends every hundred metres (switchbacks, street corners), and
+ * the walker crosses it at walking zoom, so its look-ahead is much shorter than
+ * a road's. The car-lengths floor below still applies when zoomed out.
+ */
+export const WALK_LOOKAHEAD_KM = 0.1;
+
+/** The look-ahead base distance for a ground leg travelled by `mode`. */
+export function roadLookaheadKm(mode: TransportMode | undefined): number {
+  return mode === 'walk' ? WALK_LOOKAHEAD_KM : ROAD_LOOKAHEAD_KM;
+}
+/**
  * ...or this many of the car's own lengths on the ground, if that is more: zoomed
  * out, the drawn car can be tens of km long, and a nose that followed every
  * 2 km bend would swing back and forth faster than the car covers its length.
@@ -481,13 +492,13 @@ export function headingVector(lng: number, lat: number, deg: number): Vec3 {
  * off them, so the nose keeps following the road to the stop and arrives along
  * its last stretch (FV-41's turn starts from there).
  */
-export function roadHeadingAt(path: LegPath, s: number, carKm = 0): Vec3 {
+export function roadHeadingAt(path: LegPath, s: number, carKm = 0, lookaheadKm = ROAD_LOOKAHEAD_KM): Vec3 {
   const x = clamp01(s);
   const [lng, lat] = path.pointAt(x);
   const frame = enuFrame(lng, lat);
   const L = path.lengthKm;
   if (!(L > 0)) return frame.north;
-  const reach = Math.max(ROAD_LOOKAHEAD_KM, ROAD_LOOKAHEAD_CAR_LENGTHS * carKm);
+  const reach = Math.max(lookaheadKm, ROAD_LOOKAHEAD_CAR_LENGTHS * carKm);
   const ahead = Math.min(reach, ROAD_HEADING_MAX_FRACTION * L);
   const window = Math.min(ROAD_HEADING_WINDOW * reach, ROAD_HEADING_MAX_FRACTION * L);
   let e = 0;
@@ -520,11 +531,12 @@ export function roadPoseAt(
   turn?: { from: LegArc | Vec3; w: number },
   carKm = 0,
   groundM = 0,
+  lookaheadKm = ROAD_LOOKAHEAD_KM,
 ): Pose {
   const [lng, lat] = path.pointAt(clamp01(s));
   const anchor = toEcef(lng, lat, groundM);
   const radial = norm(anchor);
-  let horizontal = roadHeadingAt(path, s, carKm);
+  let horizontal = roadHeadingAt(path, s, carKm, lookaheadKm);
   if (turn && turn.w < 1) {
     horizontal = blendHeading(arrivalHeadingOf(turn.from), horizontal, radial, turn.w);
   }
@@ -1106,7 +1118,7 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
   /** Where leg `leg` ends, facing which way: the FV-41 turn starts from here. */
   private arrivalFor(leg: number, carKm: number): LegArc | Vec3 | null {
     const road = this.roadFor(leg);
-    return road ? roadHeadingAt(road, 1, carKm) : this.arcFor(leg);
+    return road ? roadHeadingAt(road, 1, carKm, roadLookaheadKm(this.payload.stops[leg + 1]?.mode)) : this.arcFor(leg);
   }
 
   /** `box`: the sprite box in metres, which sets the car's ground length for its look-ahead. */
@@ -1115,7 +1127,9 @@ export class Vehicle3DLayer implements MapLayer<Vehicle3DPayload> {
     const from = d.turn !== undefined ? this.arrivalFor(d.leg - 1, carKm) : null;
     const turn = from && d.turn !== undefined ? { from, w: d.turn } : undefined;
     const road = this.roadFor(d.leg);
-    if (road) return roadPoseAt(road, d.s, turn, carKm, this.groundAt(road.pointAt(d.s)));
+    if (road) {
+      return roadPoseAt(road, d.s, turn, carKm, this.groundAt(road.pointAt(d.s)), roadLookaheadKm(d.mode));
+    }
     const arc = this.arcFor(d.leg);
     if (!arc) return null;
     const pose = poseAt(arc, d.s, turn);
