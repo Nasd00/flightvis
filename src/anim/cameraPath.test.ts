@@ -16,6 +16,9 @@ import {
   LEAD_FRAME_FRACTION,
   PATH_STEP_MS,
   sampleCameraPath,
+  sampleTable,
+  smoothTable,
+  ZOOM_DAMPING_TAU_MS,
 } from './cameraPath';
 import { buildTimeline, DEFAULT_TIMELINE, sampleFrame, type Timeline } from './timeline';
 import { distanceKm } from '../geo/greatCircle';
@@ -302,4 +305,24 @@ test('FV-45: …but it does follow the road\'s general course when the road bows
   const carOff = offLine(mid.position);
   assert.ok(carOff > 50, `the car is ${carOff.toFixed(0)} km off the straight line`);
   assert.ok(offLine(centre) > 0.5 * carOff, `camera ${offLine(centre).toFixed(0)} km off the line, car ${carOff.toFixed(0)}`);
+});
+
+test('FV-53: smoothTable is zero-phase and never overshoots; sampleTable interpolates it', () => {
+  // A ramp between two holds, sampled every PATH_STEP_MS.
+  const n = 401;
+  const ramp = (i: number) => Math.min(1, Math.max(0, (i - 150) / 100));
+  const a = smoothTable(Float64Array.from({ length: n }, (_, i) => ramp(i)), ZOOM_DAMPING_TAU_MS);
+  for (let i = 0; i < n; i++) {
+    assert.ok(a[i] >= -1e-12 && a[i] <= 1 + 1e-12, `overshoot at ${i}: ${a[i]}`);
+    if (i > 0) assert.ok(a[i] >= a[i - 1] - 1e-12, `not monotone at ${i}`);
+    // Zero phase: symmetric about the ramp's midpoint (away from the table's ends).
+    if (i >= 100 && i <= n - 101) assert.ok(Math.abs(a[i] + a[n - 1 - i] - 1) < 1e-4, `asymmetric at ${i}`);
+  }
+  assert.ok(Math.abs(a[200] - 0.5) < 1e-5, `midpoint stays put: ${a[200]}`);
+  const total = (n - 1) * PATH_STEP_MS;
+  assert.equal(sampleTable(a, total, 200 * PATH_STEP_MS), a[200]);
+  const mid = sampleTable(a, total, 200.5 * PATH_STEP_MS);
+  assert.ok(mid > a[200] && mid < a[201]);
+  assert.ok(Math.abs(sampleTable(a, total, -50) - a[0]) < 1e-12, 'clamped at the start');
+  assert.ok(Math.abs(sampleTable(a, total, total + 50) - a[n - 1]) < 1e-12, 'clamped at the end');
 });

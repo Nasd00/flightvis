@@ -9,7 +9,9 @@
  * Since FV-32 the centre is not the vehicle: it follows its own planned path
  * (`cameraPath.ts`), damped by a precomputed, zero-phase filter over the whole
  * timeline — still a lookup by `t`, never state carried between frames. Zoom
- * holds one home zoom and departs from it only when a leg needs it.
+ * holds one home zoom and departs from it only when a leg needs it; since
+ * FV-53 it is one keyframed timeline through the same damper, so a zoom that
+ * spans two legs is one move, not one per segment.
  *
  * Orientation is north-up by default. That is measured, not assumed: in the
  * reference footage east is right and north is up for the entire video, and all
@@ -27,7 +29,16 @@ import {
   type LngLat,
 } from '../geo/greatCircle';
 import { OUTRO_PILL_HEADROOM } from '../map/labelPlacement';
-import { cameraPathFor, outroEase, sampleCameraPath, type PathZooms } from './cameraPath';
+import {
+  cameraPathFor,
+  outroEase,
+  PATH_STEP_MS,
+  sampleCameraPath,
+  sampleTable,
+  smoothTable,
+  ZOOM_DAMPING_TAU_MS,
+  type PathZooms,
+} from './cameraPath';
 import { outroAnchor, placesOf, statsBandTop, tripStats } from './stats';
 import {
   ANTICIPATION_IN,
@@ -36,7 +47,6 @@ import {
   autoEase,
   departureFramingWeight,
   flightT,
-  LATE_APPROACH_FRACTION,
   LONG_LEG_KM,
   MEDIUM_LEG_KM,
   type FrameState,
@@ -254,21 +264,26 @@ export const MAX_ZOOM_RATE = 0.015;
 const CLOSE_IN_BUDGET_SOFTNESS = 1;
 
 /**
- * Bounds on a zoom-in FV-51 has scheduled (an arrival `timeline.ts` extended),
+ * Bound on a zoom-in FV-51 has scheduled (an arrival `timeline.ts` extended),
  * checked by `camera.test.ts` across 2,000–19,000 km flights into 2–20 km
- * hops. The extension is sized so the approach averages
- * `ZOOM_TRANSITION_RATE`, i.e. `MAX_ZOOM_RATE` at its steepest; the
- * distance-paced blend overshoots that by up to this factor (measured ≤ 5 %).
- * Ordinary arrivals keep FV-52's late blend untouched, including its
- * acceleration (≈ 140 levels/s² on the reference trip's Pittsburgh → CMU).
+ * hops: at most this factor over `MAX_ZOOM_RATE`.
  */
 export const SCHEDULED_ZOOM_RATE_TOLERANCE = 1.06;
-/** Acceleration bound on a scheduled zoom-in, levels/s² (measured ≤ 75; ≈ 130 before FV-51). */
-export const MAX_ZOOM_ACCEL = 80;
 /**
- * Minimum departure framing (FV-51): where an arrival was extended, the hop
- * departs within this many levels of its own framing (`legZoomFor`). 0.25
- * level is ≥ 84 % of its framed span; before FV-51 it was ≈ 46 %.
+ * Zoom speed bound after the intro on ordinary trips (FV-53), levels/s.
+ * Measured ≤ 4.9 on the reference trip (7.7 before FV-53).
+ */
+export const MAX_ZOOM_SPEED = 8;
+/**
+ * Zoom acceleration bound after the intro (FV-53), levels/s². Measured
+ * ≤ 12 on the reference trip (67 before FV-53; ≈ 140 before FV-51).
+ */
+export const MAX_ZOOM_ACCEL = 40;
+/**
+ * Minimum departure framing (FV-51): where an arrival was extended for a
+ * zoom-in, the next leg departs within this many levels of its own framing
+ * (`legZoomFor`). 0.25 level is ≥ 84 % of its framed span; before FV-51 it
+ * was ≈ 46 %.
  */
 export const DEPARTURE_FRAMING_TOLERANCE = 0.25;
 
@@ -286,19 +301,17 @@ export { ANTICIPATION_IN };
 
 /**
  * Fraction of a short leg's flight over which it closes the remaining
- * `1 − ANTICIPATION_IN` of its zoom-in; it then holds its framing until
- * the late anticipation begins (a plateau, not FV-32's sin⁴ peak at mid-flight).
+ * `1 − ANTICIPATION_IN` of its zoom-in. Since FV-53 the zoom itself comes from
+ * the zoom timeline (`zoomKeyframes`); this still sizes the close-in budget
+ * in `legZoomFor`, so the close-ins themselves are unchanged.
  */
 export const CLOSE_IN_RISE = 0.3;
 
 /**
  * Peak zoom slope, per unit of close-in excess and unit flight time: the rise
  * of `(1 − ANTICIPATION_IN)·excess` over `CLOSE_IN_RISE` of the flight at
- * smootherstep's peak slope 15/8. The return (`peak − D·late²`) is gentler.
+ * smootherstep's peak slope 15/8.
  */
-/** Fraction of a flight over which it returns from a close-in stop to its own framing. */
-export const CLOSE_IN_RETURN = 0.5;
-
 const CLOSE_IN_SLOPE = ((1 - ANTICIPATION_IN) * (15 / 8)) / CLOSE_IN_RISE;
 
 /**
@@ -509,8 +522,10 @@ function travelProgress(timeline: Timeline, frame: FrameState): number {
  *
  * Where `timeline.ts` extended the arrival (FV-51, a band change), this is the
  * zoom the stop *departs* at: moved toward the outbound leg's own framing.
- * A zoom-in reaches it by the end of the extension; a zoom-out lands on
- * `arrivalZoom` and widens to it while parked.
+ *
+ * Since FV-53 the camera does not stop at these zooms: they pin the intro
+ * and the outro, hold a stop that is a turning point or a manual dwell, and
+ * bound a wide leg's framing (`zoomKeyframes`). Lead room is framed for them.
  */
 export function boundaryZoom(
   timeline: Timeline,
@@ -521,9 +536,9 @@ export function boundaryZoom(
 }
 
 /**
- * The zoom a flight lands on at stop `stopIndex`: `boundaryZoom`, except where
- * the arrival was extended ahead of a zoom-out (FV-51 band change), which lands
- * on FV-37's anticipation and zooms out to `boundaryZoom` while parked.
+ * The closer of a stop's zooms at `stopIndex`: `boundaryZoom`, except where
+ * the arrival was extended ahead of a zoom-out (FV-51 band change), where it
+ * is FV-37's anticipation before the stop moves toward the wider leg.
  */
 export function arrivalZoom(
   timeline: Timeline,
@@ -538,10 +553,6 @@ interface StopFraming {
   arrive: number;
   /** Zoom the outbound flight departs from (`boundaryZoom`). */
   depart: number;
-  /** Adaptive arrival dwell, ms (0 where none). */
-  ext: number;
-  /** True where the extension is spent zooming out while parked. */
-  zoomOut: boolean;
 }
 
 function stopFraming(timeline: Timeline, stopIndex: number, pitch: number): StopFraming {
@@ -561,16 +572,12 @@ function stopFraming(timeline: Timeline, stopIndex: number, pitch: number): Stop
     base = Math.max(H, Math.min(I, O), H + a * (I - H), H + a * (O - H));
   }
   const ext = adaptiveDwellAt(timeline, stopIndex);
-  if (ext <= 0 || O === base) return { arrive: base, depart: base, ext, zoomOut: false };
+  if (ext <= 0 || O === base) return { arrive: base, depart: base };
   // Minimum departure framing (FV-51): the stop moves from FV-37's
   // anticipation toward the outbound leg's own framing `O` by
-  // `departureFramingWeight` of the extension, so it departs framed. A
-  // zoom-in reaches it by the end of the extension (the inbound late blend
-  // runs on); a zoom-out lands on the anticipation and widens while parked.
+  // `departureFramingWeight` of the extension.
   const depart = base + (O - base) * departureFramingWeight(ext);
-  return O > base
-    ? { arrive: depart, depart, ext, zoomOut: false }
-    : { arrive: base, depart, ext, zoomOut: true };
+  return O > base ? { arrive: depart, depart } : { arrive: base, depart };
 }
 
 /**
@@ -584,136 +591,177 @@ function adaptiveDwellAt(timeline: Timeline, stopIndex: number): number {
 }
 
 /**
- * Flight zoom, both pacing modes: run from the departure stop's boundary zoom
- * to this leg's own target (`legZoomFor`), then — late — on to the arrival
- * stop's boundary zoom.
- *
- * Since FV-52 a flight's zoom is two parts:
- *
- * - **Own framing**, over the whole flight: from the departure boundary toward
- *   the leg's own target, clamped between the two stops' zooms. A zoom-out is pulled to the target by mid-flight
- *   with the sin⁴(πt) excursion, so a long leg is framed while it is flown;
- *   leaving a close-in stop, or settling in from a wider stop, completes in
- *   the first `CLOSE_IN_RETURN` of the flight, while the camera is still
- *   slow; a close-in rises over `CLOSE_IN_RISE` and holds.
- * - **Anticipation** of the next leg, `to − own`: weighted by
- *   `lateBlend(progress)`, zero until `ANTICIPATION_LATE_START` of the leg's
- *   distance, smootherstep in distance thereafter.
- *
- * Every weight is flat at both ends, so zoom has zero velocity and
- * acceleration at each join: C², no jerk spike. Targets, boundary zooms and
- * durations are unchanged; only when their influence applies moved.
+ * The window of a leg's distance over which it holds its own framing
+ * (`legZoomFor`) in the zoom timeline (FV-53), as fractions of the distance
+ * flown. Before it the camera is still arriving from the previous framing;
+ * after it, it is already moving on to the next. Centred a little past
+ * mid-flight; it ends where FV-52's late anticipation
+ * (`ANTICIPATION_LATE_START`) began, which the owner liked (#110).
  */
-function travelZoom(timeline: Timeline, legIndex: number, t: number, pitch: number, afterMs = 0): number {
-  const from = boundaryZoom(timeline, legIndex, pitch);
-  const arrival = stopFraming(timeline, legIndex + 1, pitch);
-  const to = arrival.arrive;
-  const peak = legZoomFor(timeline, legIndex, pitch);
-  // Ahead of a zoom-out there is nothing to stretch: the flight lands on the
-  // anticipation as before and the stop widens while parked (`zoomFor`).
-  const late = arrival.zoomOut ? lateBlend(timeline, t) : extendedLateBlend(timeline, legIndex, t, afterMs);
-  // The leg's own framing, kept between the two stops so a leg that fits at
-  // either never zooms in and back out: the leg's target where it lies
-  // between them, else the nearer stop. What remains, `to − own`, is
-  // anticipation of the next leg.
-  const own = clamp(peak, Math.min(from, to), Math.max(from, to));
-  // Zooming out runs over the whole flight (and the sin⁴ reach below frames a
-  // long leg by mid-flight). Leaving a close-in stop, or settling in from a
-  // stop wider than this leg needs, completes early, while the camera is
-  // still slow, so it does not stack on the mid-flight pan.
-  const early = own > from || from > HOME_ZOOM;
-  const back = early ? smootherstep(t / CLOSE_IN_RETURN) : smootherstep(t);
-  const ramp = from + (own - from) * back + (to - own) * late;
-  if (peak > HOME_ZOOM) {
-    // Close-in: rise to the leg's framing over CLOSE_IN_RISE, hold it, and let
-    // go with the late anticipation. Flat at both ends, so still C².
-    const hold = smootherstep(t / CLOSE_IN_RISE) * (1 - late);
-    return ramp + Math.max(0, peak - ramp) * hold;
+export const LEG_HOLD_WINDOW = [0.3, 0.65] as const;
+
+/**
+ * Levels above home over which a close-in's hold window reaches back from
+ * `LEG_HOLD_WINDOW[0]` to the departure (FV-53), so a hop departs at its own
+ * framing; smootherstep, so a leg barely closer than home is not treated
+ * differently from one barely wider.
+ */
+export const CLOSE_IN_HOLD_FADE = 0.5;
+
+/**
+ * Fraction of a stop's hold before a close-in that is already spent at the
+ * close-in's framing (FV-53): the damper rounds the end of the zoom-in
+ * symmetrically, so without it the hop would depart short of its framing.
+ */
+export const CLOSE_IN_HOLD_LEAD = 0.5;
+
+/** A span of the zoom timeline held at one zoom, ms. */
+export interface ZoomKeyframe {
+  startMs: number;
+  endMs: number;
+  zoom: number;
+}
+
+/** Distance fraction → normalised flight time, inverting the curve `sampleFrame` flies with. */
+function flightTimeAt(timeline: Timeline, distance: number): number {
+  if (distance <= 0) return 0;
+  if (distance >= 1) return 1;
+  const ease = timeline.pacing === 'auto' ? autoEase : smoothstep;
+  let lo = 0;
+  let hi = 1;
+  for (let k = 0; k < 40; k++) {
+    const mid = (lo + hi) / 2;
+    if (ease(mid) < distance) lo = mid;
+    else hi = mid;
   }
-  const s = Math.sin(Math.PI * clamp(t, 0, 1));
-  const reach = peak < HOME_ZOOM ? -Math.max(0, ramp - peak) : 0;
-  return ramp + reach * s * s * s * s;
+  return (lo + hi) / 2;
 }
 
 /**
- * Weight of the next leg's zoom at normalised flight time `t` (FV-52): 0
- * until the vehicle has flown `ANTICIPATION_LATE_START` of the leg's distance,
- * then smootherstep in distance to 1 on landing. Distance is the vehicle's
- * eased progress (`autoEase` in auto pacing, smoothstep in manual — the same
- * curves `sampleFrame` places it with), so the blend tracks how close the
- * vehicle is to the destination rather than the clock, and its slope is
- * steepest only where the camera's lateral speed has already dropped.
+ * The zoom timeline's keyframes (FV-53), in time order. `docs/SPEC.md` §4
+ * "Zoom timeline (FV-53)".
+ *
+ * - **Intro and outro.** The first dwell holds the first stop's zoom
+ *   (`boundaryZoom(0)`), which the intro descends to (FV-25); the final dwell
+ *   holds the last stop's, which the outro pulls back from (FV-35, #113).
+ * - **Legs.** Each leg holds `legZoomFor(i)` over `LEG_HOLD_WINDOW` of its
+ *   distance. A close-in (`CLOSE_IN_HOLD_FADE`), or a leg zoomed in to across
+ *   a band-change dwell, holds it from the departure instead — from
+ *   `CLOSE_IN_HOLD_LEAD` of the hold before it — so it departs framed, unless
+ *   the stop before it is itself held.
+ * - **Stops.** Only a stop whose zoom is a turning point between the two legs
+ *   beside it (`(z − I)(z − O) > 0`) holds it, across its hold. A stop on the
+ *   way from one framing to the next gets none, so a zoom that spans two legs
+ *   is one move. A manual-pacing dwell always holds its stop, as the centre
+ *   path holds its anchor there.
+ *
+ * Between keyframes the target runs linearly; `zoomTimelineFor` smooths it.
  */
-export function lateBlend(timeline: Timeline, t: number): number {
-  const progress = timeline.pacing === 'auto' ? autoEase(t) : smoothstep(t);
-  return smootherstep((progress - ANTICIPATION_LATE_START) / (1 - ANTICIPATION_LATE_START));
+export function zoomKeyframes(timeline: Timeline, pitch: number = PLAIN_GEOMETRY.pitch): ZoomKeyframe[] {
+  const segs = timeline.segments;
+  const lastLeg = timeline.legs.length;
+  const keys: ZoomKeyframe[] = [];
+  // Each leg's framing. As before FV-53, a leg wider than home never zooms in
+  // past both of its stops (a medium hop between two long flights stays
+  // wide); a close-in does, faded in over `CLOSE_IN_HOLD_FADE`.
+  const own = timeline.legs.map((_, i) => {
+    const z = legZoomFor(timeline, i, pitch);
+    const stops = Math.max(boundaryZoom(timeline, i, pitch), arrivalZoom(timeline, i + 1, pitch));
+    return z + (Math.min(z, stops) - z) * (1 - smootherstep((z - HOME_ZOOM) / CLOSE_IN_HOLD_FADE));
+  });
+  segs.forEach((seg, k) => {
+    if (seg.kind === 'dwell') {
+      // First and last dwell always; a manual dwell between legs too.
+      if (k === 0 || k === segs.length - 1 || seg.stopIndex < lastLeg) {
+        keys.push({ startMs: seg.startMs, endMs: seg.startMs + seg.durationMs, zoom: boundaryZoom(timeline, seg.stopIndex, pitch) });
+      }
+      return;
+    }
+    const i = seg.legIndex;
+    const hold = seg.holdMs ?? 0;
+    const depart = seg.startMs + hold;
+    const flight = seg.durationMs - hold;
+    // Whether the stop before this leg holds its own zoom up to the departure.
+    let stopHeld = segs[k - 1]?.kind === 'dwell';
+    if (i > 0 && !stopHeld) {
+      const z = boundaryZoom(timeline, i, pitch);
+      stopHeld = (z - own[i - 1]) * (z - own[i]) > 1e-9;
+      if (stopHeld) keys.push({ startMs: seg.startMs, endMs: depart, zoom: z });
+    }
+    // Departs at its own framing: a close-in, and any leg the camera zooms in
+    // to across a band-change dwell (FV-51), which exists to spend that
+    // zoom-in while parked. A zoom-out is not held back to the departure: it
+    // runs on through the dwell and into the flight.
+    const ext = seg.adaptiveDwellMs ?? 0;
+    const zoomInDwell = i > 0 && ext > 0 && own[i] > own[i - 1] ? departureFramingWeight(ext) : 0;
+    // Where the stop itself is held (a dwell, the intro, a turning point), the
+    // leg closes in from it over the first `LEG_HOLD_WINDOW[0]` instead.
+    const framed = stopHeld
+      ? 0
+      : Math.max(smootherstep((legZoomFor(timeline, i, pitch) - HOME_ZOOM) / CLOSE_IN_HOLD_FADE), zoomInDwell);
+    const from = LEG_HOLD_WINDOW[0] * (1 - framed);
+    keys.push({
+      startMs: depart + flightTimeAt(timeline, from) * flight - framed * CLOSE_IN_HOLD_LEAD * hold,
+      endMs: depart + flightTimeAt(timeline, LEG_HOLD_WINDOW[1]) * flight,
+      zoom: own[i],
+    });
+  });
+  return keys;
+}
+
+/** The piecewise-linear target through `keys` at `t`; `cursor` walks forward. */
+function keyframeTarget(keys: readonly ZoomKeyframe[], t: number, cursor: { k: number }): number {
+  while (cursor.k < keys.length - 1 && t > keys[cursor.k].endMs) cursor.k++;
+  const q = keys[cursor.k];
+  if (t >= q.startMs || cursor.k === 0) return q.zoom;
+  const p = keys[cursor.k - 1];
+  const span = q.startMs - p.endMs;
+  return span > 0 ? p.zoom + ((q.zoom - p.zoom) * (t - p.endMs)) / span : q.zoom;
 }
 
 /**
- * `lateBlend` with FV-51's adaptive arrival dwell: where the arrival stop's
- * hold was extended by `ext` ms, the blend runs on through the first `ext` ms
- * after landing (`afterMs`), so an extreme zoom-in is spread over the approach
- * and the extension instead of the approach alone. Its distance-like
- * parameter carries on past landing at the landing speed (`autoEase'(1) =
- * ½` per flight), rising quadratically to the approach's mean pace: C¹ at
- * touchdown, flat at the end, and exactly `lateBlend` as `ext → 0`.
+ * The zoom timeline (FV-53): `zoomKeyframes` joined by straight ramps,
+ * sampled every `PATH_STEP_MS` and smoothed with the centre path's
+ * zero-phase damper (`ZOOM_DAMPING_TAU_MS`), so one zoom move may span a
+ * landing, a hold and a departure without stopping at them.
  */
-function extendedLateBlend(timeline: Timeline, legIndex: number, t: number, afterMs: number): number {
-  const ext = adaptiveDwellAt(timeline, legIndex + 1);
-  if (ext <= 0) return lateBlend(timeline, t);
-  const seg = timeline.segments.find((s) => s.kind === 'travel' && s.legIndex === legIndex);
-  const T = seg ? Math.max(1, seg.durationMs - (seg.holdMs ?? 0)) : 1;
-  const L = ANTICIPATION_LATE_START;
-  const quad = (s: number) => 0.5 * (s / T) + ((EXTENSION_PACE - 0.5) / (2 * T * ext)) * s * s;
-  const s = clamp(afterMs, 0, ext);
-  const progress = s > 0 ? 1 + quad(s) : autoEase(t);
-  const byDistance = clamp((progress - L) / (1 + quad(ext) - L), 0, 1);
-  // Paced by distance, the blend slows into touchdown (`autoEase'` falls to
-  // ½) and picks up again after it: a visible pulse once the extension is
-  // long. So as the extension grows it hands over to a blend paced by time
-  // across the same window — one even hump — with the departure-framing
-  // weight, which is 0 as `ext → 0` (pure FV-52) and 1 from 500 ms.
-  const windowMs = LATE_APPROACH_FRACTION * T + ext;
-  const byTime = clamp((t * T + s - (1 - LATE_APPROACH_FRACTION) * T) / windowMs, 0, 1);
-  const k = departureFramingWeight(ext);
-  return smootherstep((1 - k) * byDistance + k * byTime);
+export function buildZoomTimeline(timeline: Timeline, pitch: number = PLAIN_GEOMETRY.pitch): Float64Array {
+  const n = Math.max(2, Math.ceil(timeline.totalMs / PATH_STEP_MS) + 1);
+  const table = new Float64Array(n);
+  const keys = zoomKeyframes(timeline, pitch);
+  if (keys.length === 0) return table.fill(HOME_ZOOM);
+  const cursor = { k: 0 };
+  for (let i = 0; i < n; i++) table[i] = keyframeTarget(keys, Math.min(i * PATH_STEP_MS, timeline.totalMs), cursor);
+  return smoothTable(table, ZOOM_DAMPING_TAU_MS);
 }
 
-/**
- * Pace the extended blend's progress reaches at the end of the extension,
- * per flight duration (FV-51). From touchdown's ½ it averages 0.875 — about
- * the late approach's own mean (0.35 of distance over ≈ 0.38 of the flight) —
- * so the post-landing part reads as the same zoom carrying on, not a new move.
- */
-const EXTENSION_PACE = 1.25;
+const zoomCache = new WeakMap<Timeline, Map<number, Float64Array>>();
+
+/** `buildZoomTimeline`, memoised per timeline object and pitch. */
+function zoomTimelineFor(timeline: Timeline, pitch: number): Float64Array {
+  let entry = zoomCache.get(timeline);
+  if (!entry) {
+    entry = new Map();
+    zoomCache.set(timeline, entry);
+  }
+  let table = entry.get(pitch);
+  if (!table) {
+    table = buildZoomTimeline(timeline, pitch);
+    entry.set(pitch, table);
+  }
+  return table;
+}
 
 function zoomFor(timeline: Timeline, frame: FrameState, pitch: number): number {
-  const seg = frame.segment;
-  if (seg.kind !== 'travel') return boundaryZoom(timeline, seg.stopIndex, pitch);
-  // FV-51: the head of an extended hold still belongs to the inbound flight's
-  // zoom-in, which runs on through the extension.
-  const ext = seg.adaptiveDwellMs ?? 0;
-  const heldMs = frame.segmentT * seg.durationMs;
-  if (ext > 0 && seg.legIndex > 0) {
-    const stop = stopFraming(timeline, seg.legIndex, pitch);
-    // A band change to a wider leg: zoom out across the whole hold, parked,
-    // from the zoom the flight landed on to the departure framing. Smootherstep,
-    // so zoom velocity and acceleration are 0 at touchdown and at departure.
-    if (stop.zoomOut) {
-      const hold = seg.holdMs ?? 0;
-      if (heldMs < hold) return stop.arrive + (stop.depart - stop.arrive) * smootherstep(heldMs / hold);
-    } else if (heldMs < ext) {
-      return travelZoom(timeline, seg.legIndex - 1, 1, pitch, heldMs);
-    }
-  }
-  return travelZoom(timeline, seg.legIndex, flightT(seg, frame.segmentT), pitch);
+  if (timeline.legs.length === 0) return boundaryZoom(timeline, frame.segment.stopIndex, pitch);
+  return sampleTable(zoomTimelineFor(timeline, pitch), timeline.totalMs, frame.timeMs);
 }
 
 /**
  * Progress through the intro or outro, eased with smootherstep in both pacing
- * modes (smoothstep before FV-32, linear in manual before FV-31). The flight
- * that follows the intro (and precedes the outro) has zero zoom velocity and
- * acceleration at the join, so the hand-over is jerk-free.
+ * modes (smoothstep before FV-32, linear in manual before FV-31). Flat at the
+ * join, so the intro hands its last frame's velocity — the zoom timeline's —
+ * on to the first flight unchanged (C¹), and the outro takes over likewise.
  */
 function introOutroT(t: number): number {
   return smootherstep(t);

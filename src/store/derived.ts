@@ -34,6 +34,14 @@ import { useTripStore } from './trip';
 const ADAPTIVE_ZOOM =
   typeof location === 'undefined' || new URLSearchParams(location.search).get('adaptiveZoom') !== '0';
 
+/**
+ * A/B switch for FV-53: `?zoomOutDwell=0` keeps FV-51's band-change dwell for
+ * zoom-ins only, so a zoom-out runs on into the next flight without parking.
+ * Read once at load; on by default.
+ */
+const ZOOM_OUT_DWELL =
+  typeof location === 'undefined' || new URLSearchParams(location.search).get('zoomOutDwell') !== '0';
+
 let legsKey: Stop[] | null = null;
 let legsValue: Leg[] = [];
 
@@ -110,6 +118,7 @@ export function selectTimeline(
           totalMs: durationSec * 1000,
           pacing,
           adaptiveZoom: ADAPTIVE_ZOOM,
+          zoomOutDwell: ZOOM_OUT_DWELL,
         }, paths);
   return timelineValue;
 }

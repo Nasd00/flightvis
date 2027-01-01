@@ -80,6 +80,13 @@ export interface TimelineOptions {
    * pre-FV-51 timeline exactly. The app reads `?adaptiveZoom=0` for an A/B.
    */
   adaptiveZoom?: boolean;
+  /**
+   * Auto pacing only, with `adaptiveZoom`: also extend the arrival where the
+   * next leg is *wider* (a zoom-out band change). Defaults to `true`; `false`
+   * keeps the dwell for zoom-ins only, so a zoom-out runs straight on into
+   * the next flight (FV-53 A/B, `?zoomOutDwell=0`).
+   */
+  zoomOutDwell?: boolean;
 }
 
 /**
@@ -473,9 +480,14 @@ export function buildTimeline(
     // parked. It depends on the two legs beside the stop alone, so locality
     // is unchanged.
     const adaptive = options.adaptiveZoom ?? true;
+    const zoomOutDwell = options.zoomOutDwell ?? true;
     push({ kind: 'dwell', legIndex: -1, stopIndex: 0, durationMs: options.dwellMs });
     legs.forEach((leg, i) => {
-      const extra = adaptive && i > 0 ? adaptiveDwellMs(legs[i - 1].distanceKm, flights[i - 1], leg.distanceKm) : 0;
+      const zoomIn = i > 0 && legZoomEstimate(leg.distanceKm) > legZoomEstimate(legs[i - 1].distanceKm);
+      const extra =
+        adaptive && i > 0 && (zoomOutDwell || zoomIn)
+          ? adaptiveDwellMs(legs[i - 1].distanceKm, flights[i - 1], leg.distanceKm)
+          : 0;
       const holdMs = i > 0 ? hold + extra : 0;
       push({
         kind: 'travel',

@@ -65,6 +65,13 @@ export const PATH_STEP_MS = 5;
 export const DAMPING_TAU_MS = 80;
 
 /**
+ * Time constant of the same damper applied to the zoom timeline (FV-53), ms:
+ * σ = 2τ = 220 ms. A little longer than the centre's, because zoom keyframes
+ * are joined by straight ramps whose corners it has to round into C² motion.
+ */
+export const ZOOM_DAMPING_TAU_MS = 110;
+
+/**
  * Lead room, as a fraction of the frame's short side: how far ahead of the
  * aircraft's direction of travel the framing centre sits.
  */
@@ -347,6 +354,25 @@ function damp(a: Float64Array, alpha: number, reverse: boolean): void {
 }
 
 /**
+ * Smooth a scalar table sampled every `PATH_STEP_MS` with the centre path's
+ * forward-backward critically damped filter, in place (FV-53: the zoom
+ * timeline). Zero-phase, non-negative kernel: no lag, no overshoot.
+ */
+export function smoothTable(a: Float64Array, tauMs: number): Float64Array {
+  const alpha = 1 - Math.exp(-PATH_STEP_MS / tauMs);
+  damp(a, alpha, false);
+  damp(a, alpha, true);
+  return a;
+}
+
+/** A table built by `smoothTable`, read at `timeMs` with Catmull-Rom (C¹ between samples). */
+export function sampleTable(a: Float64Array, totalMs: number, timeMs: number): number {
+  const t = Math.min(Math.max(timeMs, 0), totalMs) / PATH_STEP_MS;
+  const i = Math.max(0, Math.min(Math.floor(t), a.length - 2));
+  return catmull(a, i, t - i);
+}
+
+/**
  * `outro`: the closing anchor the final dwell glides to (FV-35), or `null`
  * for a camera that stays on the last stop.
  */
@@ -374,11 +400,7 @@ export function buildCameraPath(
     y[i] = vy;
     z[i] = vz;
   }
-  const alpha = 1 - Math.exp(-PATH_STEP_MS / DAMPING_TAU_MS);
-  for (const arr of [x, y, z]) {
-    damp(arr, alpha, false);
-    damp(arr, alpha, true);
-  }
+  for (const arr of [x, y, z]) smoothTable(arr, DAMPING_TAU_MS);
   return { x, y, z, totalMs: timeline.totalMs };
 }
 
