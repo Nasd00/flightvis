@@ -384,8 +384,6 @@ h1, h2, h3 { line-height: var(--lh-tight); font-weight: var(--fw-strong); }
 /* Disabled primary goes neutral rather than a muddy, faded amber. */
 .fv-btn-primary:disabled { opacity: 1; color: var(--muted); background: var(--surface-3); }
 
-.fv-btn-quiet { background: transparent; border-color: transparent; color: var(--muted); }
-.fv-btn-quiet:hover:not(:disabled) { color: var(--text); }
 .fv-btn-danger:hover:not(:disabled) { color: var(--danger); }
 
 .fv-icon-btn {

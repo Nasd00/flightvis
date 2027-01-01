@@ -180,12 +180,6 @@ export function selectRoutesPending(stops: Stop[]): (s: RoutesState) => boolean 
   return (s) => anyRoutePending(stops, s.entries, s.providerId);
 }
 
-/** The live `LegPath`s for the current trip — what FV-44/45 read. */
-export function currentLegPaths(stops: Stop[]): LegPath[] {
-  const { entries, providerId } = useRoutesStore.getState();
-  return legPathsFor(stops, entries, providerId);
-}
-
 export interface RoutingDeps {
   provider?: RoutingProvider;
   /** Wait after the last stop change before asking the network. */

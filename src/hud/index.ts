@@ -29,7 +29,6 @@ export { collectElements, isHudElement, sortElements } from './registry';
 export { watermark, WATERMARK_TEXT } from './elements/watermark';
 export * from './easing';
 export * from './text';
-export * from './timing';
 
 /** Everything drawn by default: every element under `elements/`, in paint order. */
 export const DEFAULT_HUD_ELEMENTS: readonly HudElement[] = DISCOVERED_HUD_ELEMENTS;

@@ -33,7 +33,7 @@ Then open http://localhost:5173.
 1. Search for a place and press Enter to add it.
 2. Keep adding stops in the order you travelled. Reorder with ↑/↓, or set dates
    and press **Sort by date**.
-3. Pick how you arrived at each stop (plane, train, car, boat, walk).
+3. Pick how you arrived at each stop (plane, car, walk).
 4. Choose a map style, camera mode and length, then press play.
 5. **Export video** renders the animation to a WebM file.
 
