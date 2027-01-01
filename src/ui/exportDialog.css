@@ -1,7 +1,7 @@
 /* Export dialog (FV-17). Tokens only. */
 
 .fv-export-dialog {
-  width: min(400px, calc(100vw - 2 * var(--gutter)));
+  width: min(var(--dialog-w), calc(100vw - 2 * var(--gutter)));
   padding: var(--sp-5);
   color: var(--text);
   background: var(--surface);

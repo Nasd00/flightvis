@@ -89,30 +89,30 @@ export function SearchBox({ onPick }: Props) {
         Add a place
       </label>
       <div className="fv-search-field">
-      {/* The leading glyph becomes the spinner while searching, so the native clear button keeps its slot. */}
-      {pending ? (
-        <span className="fv-spinner fv-search-icon" aria-hidden="true" />
-      ) : (
-        <Icon name="search" className="fv-search-icon" />
-      )}
-      <input
-        id={SEARCH_INPUT_ID}
-        className="fv-input"
-        type="search"
-        role="combobox"
-        value={query}
-        placeholder="City, landmark, or lat, lng"
-        aria-expanded={listVisible && items.length > 0}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        aria-busy={pending}
-        aria-activedescendant={listVisible && items.length > 0 ? optionId(hl) : undefined}
-        autoComplete="off"
-        onChange={(e) => onChange(e.target.value)}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
-        onKeyDown={onKeyDown}
-      />
+        {/* The leading glyph becomes the spinner while searching, so the native clear button keeps its slot. */}
+        {pending ? (
+          <span className="fv-spinner fv-search-icon" aria-hidden="true" />
+        ) : (
+          <Icon name="search" className="fv-search-icon" />
+        )}
+        <input
+          id={SEARCH_INPUT_ID}
+          className="fv-input"
+          type="search"
+          role="combobox"
+          value={query}
+          placeholder="City, landmark, or lat, lng"
+          aria-expanded={listVisible && items.length > 0}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-busy={pending}
+          aria-activedescendant={listVisible && items.length > 0 ? optionId(hl) : undefined}
+          autoComplete="off"
+          onChange={(e) => onChange(e.target.value)}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={onKeyDown}
+        />
       </div>
       <span className="fv-sr" role="status" aria-live="polite">
         {status || (q.length >= 2 ? `${items.length} ${items.length === 1 ? 'place' : 'places'}` : '')}

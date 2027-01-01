@@ -25,6 +25,8 @@
   --control-h-sm: 28px;  /* inline row controls: mode, date, trip actions */
   --icon-btn: 28px;      /* icon-only hit area; the glyph is 16 px */
   --icon: 16px;
+  --play: 40px;         /* transport play button, the one round control */
+  --dialog-w: 400px;
   --radius-control: 6px;
   --radius-panel: 10px;
   --radius-pill: 999px;
@@ -496,8 +498,8 @@ input[type='range']:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .fv-play {
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: var(--play);
+  height: var(--play);
   display: grid;
   place-items: center;
   color: var(--accent-ink);
@@ -536,7 +538,7 @@ input[type='range']:disabled { opacity: 0.45; cursor: not-allowed; }
 /* ============================================================ narrow ===== */
 
 @media (max-width: 900px) {
-  :root { --bar-h: 56px; --gutter: var(--sp-3); }
+  :root { --bar-h: 56px; --gutter: var(--sp-3); --play: 36px; }
 
   .fv-app {
     grid-template-columns: minmax(0, 1fr);
@@ -551,7 +553,6 @@ input[type='range']:disabled { opacity: 0.45; cursor: not-allowed; }
   .fv-head { display: none; }
   .fv-tabs { margin-top: var(--sp-3); }
   .fv-controls { gap: var(--sp-2); }
-  .fv-play { width: 36px; height: 36px; }
   .fv-hide-narrow { display: none; }
   .fv-readout .fv-now { display: none; }
 }
