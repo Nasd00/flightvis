@@ -31,12 +31,12 @@ merged PRs for detail, `docs/SPEC.md` for every value.
 - **HUD:** distance readout, country titles, intro descent, closing stats screen.
 - **Editor:** Trip/Style/Export tabs, search (Photon, US-first, trip stops first), reorder,
   rename + short names, undo, autosave, trip library, GPX/KML/GeoJSON import, share links.
+  Country flags on place pills and in the stop list (#130; emoji, so none on Windows Chrome).
 
 ## Open
 
 - **#128 FV-54** walking camera (tilted, closer framing, longer walks) — owner-approved
   pure-core change to `camera.ts` / `cameraPath.ts` / `timeline.ts`.
-- **Label flags** — country flags on place pills (owner request 2027-01-01).
 - **#85** globe colours — no body yet; needs the owner's direction.
 - **#32** session handoff issue (historical).
 
