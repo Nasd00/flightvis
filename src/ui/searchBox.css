@@ -1,4 +1,55 @@
-/* Search results (FV-21). Tokens only; nothing here redefines the scale. */
+/* Place search (FV-21). Tokens only. */
 
-.fv-result-heading { padding-bottom: 0; }
-.fv-results > .fv-result { cursor: pointer; }
+/* Sticky at the top of the Trip tab, so adding a place never needs a scroll. */
+.fv-search {
+  position: sticky;
+  top: calc(-1 * var(--sp-4));
+  z-index: 4;
+  display: grid;
+  gap: var(--sp-1);
+  margin: 0 calc(-1 * var(--gutter)) var(--sp-3);
+  padding: var(--sp-2) var(--gutter);
+  background: var(--surface);
+}
+.fv-search-label { font-size: var(--fs-small); font-weight: var(--fw-medium); color: var(--muted); }
+.fv-search-field { position: relative; }
+.fv-search-field .fv-input { padding-left: var(--sp-8); }
+.fv-search-icon {
+  position: absolute;
+  left: var(--sp-3);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+/* The spinner takes the search glyph's place (same footprint), never the clear button's. */
+.fv-search-icon.fv-spinner { margin-top: calc(-1 * var(--sp-3) / 2); transform: none; top: 50%; }
+
+.fv-results {
+  position: absolute;
+  left: var(--gutter);
+  right: var(--gutter);
+  top: calc(100% - var(--sp-1));
+  margin: 0;
+  padding: var(--sp-1);
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-1);
+  max-height: var(--results-max-h);
+  overflow-y: auto;
+  z-index: 5;
+}
+.fv-result {
+  display: block;
+  padding: var(--sp-2);
+  /* concentric with the list: 10 px outer, 4 px padding + 1 px border */
+  border-radius: max(0px, calc(var(--radius-panel) - var(--sp-1) - 1px));
+  cursor: pointer;
+}
+.fv-result.is-active { background: var(--accent-wash); }
+.fv-result-name { display: block; }
+.fv-result-context { display: block; font-size: var(--fs-small); color: var(--muted); }
+.fv-result-empty { padding: var(--sp-2); font-size: var(--fs-small); color: var(--muted); }
+.fv-result-heading { padding-bottom: 0; font-weight: var(--fw-medium); }

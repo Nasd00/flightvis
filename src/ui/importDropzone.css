@@ -1,68 +1,47 @@
 /* Route import (FV-20). Tokens only. */
 
-.fv-import { padding: 0 var(--gutter) var(--sp-3); }
+.fv-import { margin-top: var(--sp-6); }
 
 .fv-import-zone {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
-  font-size: var(--fs-control-sm);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
+  font-size: var(--fs-small);
   color: var(--muted);
-  background: var(--fill-1);
-  border: 1px dashed var(--line-soft);
-  border-radius: var(--radius-control);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-panel);
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 .fv-import-zone[data-over='true'] {
   color: var(--text);
   background: var(--accent-wash);
-  border-color: var(--accent);
+  border-color: var(--accent-text);
 }
-.fv-import-zone button,
-.fv-import-actions button {
-  padding: var(--sp-1) var(--sp-2h);
-  font: inherit;
-  font-size: var(--fs-control-sm);
-  color: var(--text);
-  background: var(--fill-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.fv-import-zone button:hover:not(:disabled),
-.fv-import-actions button:hover:not(:disabled) { background: var(--fill-5); }
-.fv-import-zone button:disabled { opacity: 0.4; cursor: default; }
+.fv-import-text { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
 .fv-import-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
 .fv-import-card {
   display: grid;
   gap: var(--sp-2);
   padding: var(--sp-3);
-  background: var(--fill-1);
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
 }
-.fv-import-card h2 { margin: 0; font-size: var(--fs-button); font-weight: 600; }
-.fv-import-card p { margin: 0; font-size: var(--fs-note); color: var(--muted); }
+.fv-import-card h2 { font-size: var(--fs-body); overflow-wrap: anywhere; }
+.fv-import-card p { font-size: var(--fs-small); color: var(--muted); }
+.fv-import-card p.fv-notice { color: var(--accent-text); }
 .fv-import-list {
-  margin: 0; padding: 0; list-style: none;
-  font-size: var(--fs-control-sm);
-  display: grid; gap: var(--sp-1);
+  display: grid;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-small);
 }
 .fv-import-list li { display: flex; justify-content: space-between; gap: var(--sp-2); }
 .fv-import-list span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
-.fv-import-actions { display: flex; gap: var(--sp-2); justify-content: flex-end; }
-.fv-import-actions button[data-primary='true'] {
-  color: var(--accent-ink);
-  background: var(--accent);
-  border-color: var(--accent);
-  font-weight: 600;
-}
-.fv-import-actions button[data-primary='true']:hover:not(:disabled) { filter: brightness(1.08); }
-.fv-import-error {
-  margin: var(--sp-2) 0 0;
-  font-size: var(--fs-note);
-  color: var(--danger);
-}
+.fv-import-actions { display: flex; gap: var(--sp-2); justify-content: flex-end; margin-top: var(--sp-1); }
+.fv-import-error { margin-top: var(--sp-2); }

@@ -1,0 +1,119 @@
+/* The itinerary (FV-18, FV-19). Tokens only. */
+
+.fv-stops { margin: 0; padding: 0; list-style: none; }
+
+.fv-stop { border-radius: var(--radius-panel); }
+.fv-stop.is-active .fv-stop-row { background: var(--accent-wash); }
+.fv-stop.is-dragging {
+  position: relative;
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+/* index | name + date | tools + grip */
+.fv-stop-row {
+  display: grid;
+  grid-template-columns: var(--sp-6) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--radius-panel);
+}
+
+.fv-stop-index {
+  display: grid;
+  place-items: center;
+  width: var(--sp-6);
+  height: var(--sp-6);
+  margin-top: var(--sp-half);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-strong);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--surface-3);
+  border-radius: var(--radius-pill);
+}
+.fv-stop.is-active .fv-stop-index { background: var(--accent); color: var(--accent-ink); }
+
+.fv-stop-body { display: grid; gap: var(--sp-1); min-width: 0; justify-items: start; }
+
+.fv-stop-main {
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.fv-stop-main:hover .fv-stop-name { color: var(--accent-text); }
+.fv-stop-name,
+.fv-stop-context { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fv-stop-name { font-weight: var(--fw-medium); }
+.fv-stop-context { font-size: var(--fs-small); color: var(--muted); }
+
+/* Quiet until touched: a date is optional, so it reads as metadata. */
+.fv-date {
+  width: auto;
+  margin-left: calc(-1 * var(--sp-2));
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.fv-date:hover:not(:disabled),
+.fv-date:focus { color: var(--text); background: var(--surface-2); border-color: var(--border-strong); }
+
+.fv-stop-editor { display: grid; gap: var(--sp-1); width: 100%; min-width: 0; }
+
+.fv-stop-actions { display: flex; align-items: center; gap: var(--sp-half); }
+.fv-stop-tools { display: flex; gap: var(--sp-half); }
+.fv-grip { cursor: grab; touch-action: none; }
+.fv-grip:active { cursor: grabbing; }
+
+/*
+ * On a pointer that can hover, a row's edit tools appear on hover or focus, so
+ * a long list reads as places rather than a wall of buttons. They keep their
+ * space while hidden, so nothing shifts. Touch screens always show them.
+ */
+@media (hover: hover) {
+  .fv-stop-tools { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+  .fv-stop:hover .fv-stop-tools,
+  .fv-stop:focus-within .fv-stop-tools,
+  .fv-stop.is-active .fv-stop-tools { opacity: 1; }
+}
+
+/* The leg into a stop: a rail aligned to the index badges' centre line. */
+.fv-leg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  margin-left: calc(var(--sp-2) + var(--sp-3) - 1px);
+  padding: var(--sp-1) 0 var(--sp-1) calc(var(--sp-3) + var(--sp-2) - 1px);
+  border-left: 2px dashed var(--border-strong);
+}
+.fv-mode { width: auto; }
+.fv-leg-dist,
+.fv-leg-status { font-size: var(--fs-small); color: var(--muted); font-variant-numeric: tabular-nums; }
+.fv-leg-status { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.fv-leg-failed { color: var(--accent-text); }
+
+.fv-stop-foot { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
+
+/* First use: say what belongs here, and offer the first action. */
+.fv-empty {
+  display: grid;
+  gap: var(--sp-2);
+  justify-items: start;
+  padding: var(--sp-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-panel);
+}
+.fv-empty h2 { font-size: var(--fs-body); }
+.fv-empty p { color: var(--muted); max-inline-size: 65ch; }
+.fv-empty .fv-btn { margin-top: var(--sp-1); }
