@@ -210,7 +210,7 @@ export const ANTICIPATION_MAX = 1.0;
 export const ZOOM_TRANSITION_RATE = 8;
 
 /** The most the adaptive dwell may extend one arrival, ms (FV-51; the issue proposes ≈ 1.5 s). */
-export const ADAPTIVE_DWELL_CAP_MS = 1500;
+export const ADAPTIVE_DWELL_CAP_MS = 1100;
 
 /**
  * Adaptive dwell over which the stop's zoom moves from FV-37's anticipation
@@ -218,7 +218,7 @@ export const ADAPTIVE_DWELL_CAP_MS = 1500;
  * (FV-51 minimum departure framing): the extra time is what lets the hop be
  * framed when it departs. Smootherstep, so continuous in the extension.
  */
-export const DEPARTURE_FRAMING_RAMP_MS = 500;
+export const DEPARTURE_FRAMING_RAMP_MS = 350;
 
 /**
  * The camera's framing reduced to distances (FV-51), so the timeline can size
@@ -294,14 +294,14 @@ export function legBand(km: number): 0 | 1 | 2 {
  * leg is in a different distance band from the one just flown, the stop holds
  * at least this long, ms, so the camera changes perspective while parked.
  */
-export const BAND_CHANGE_DWELL_FLOOR_MS = 500;
+export const BAND_CHANGE_DWELL_FLOOR_MS = 350;
 
 /**
  * Band-change dwell added per level of zoom change between the two legs'
  * framings (`legZoomEstimate`), ms. Reaches `ADAPTIVE_DWELL_CAP_MS` at 8
  * levels, about the widest gap there is (≈ 8.6).
  */
-export const BAND_CHANGE_DWELL_PER_LEVEL_MS = 125;
+export const BAND_CHANGE_DWELL_PER_LEVEL_MS = 90;
 
 /**
  * FV-51's zoom-in shortfall (see `adaptiveDwellMs`), uncapped above at the cap.
