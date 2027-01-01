@@ -102,6 +102,15 @@ npm run build && npm test && npm run lint   # must be green before you start
    perspective while parked. Auto pacing only; `?adaptiveZoom=0` disables. Owner to judge values,
    band-edge floor fade, manual pacing.
 
+8. ✅ **Shorter band-change dwell** (#119): 350 ms + 90 ms/level, cap 1.1 s.
+9. ✅ **Search** (#121): trip stops and recents first while typing; US-first ranking; dual Photon
+   request (world + US bbox). Owner to judge "par" balance and two requests per search.
+10. ✅ **UI revamp** (#122, closes #86): tokens in `src/styles.css`, Trip/Style/Export tabs, pinned
+    Export. Owner: theme follows OS; system font + amber; OG image Esri credit; (i) over watermark.
+11. ✅ **FV-53 continuous zoom timeline** (#123, closes #120): one damped zoom timeline, no splits.
+    `?zoomOutDwell=0` drops zoom-out dwell (default on). Owner: dwell on/off; hop softening.
+12. In flight: terrain toggle + walking-leg terrain (agent, worktree ../fv-terrain, port 5199).
+
 **Next after those:** FV-25 (intro). #85 (globe colours)
 and #86 (controls revamp) have no body — need the owner's direction before an agent can run.
 
