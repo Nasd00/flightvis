@@ -13,7 +13,7 @@
  * re-render a single row.
  */
 
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import {
   DndContext,
   KeyboardSensor,
@@ -44,9 +44,15 @@ import { Icon } from './icons';
 import { formatKm } from './panelLogic';
 import { SEARCH_INPUT_ID } from './SearchBox';
 import { countRender } from './renderLog';
+import { Select, type SelectOption } from './Select';
 import './stopList.css';
 
-const MODES = Object.values(TRANSPORTS);
+// Three modes, but one picker per leg: a menu keeps a long itinerary reading as
+// places rather than rows of buttons; a segmented control per leg would not.
+const MODE_OPTIONS: SelectOption<TransportMode>[] = Object.values(TRANSPORTS).map((m) => ({
+  value: m.mode,
+  label: m.label,
+}));
 
 /**
  * Inline stop editor: the name, and beside it the short label pills show from
@@ -139,22 +145,19 @@ function StopRow({ stop, index: i, count, prev, editing, onEdit }: RowProps) {
       ref={setNodeRef}
       className={isDragging ? 'fv-stop is-dragging' : 'fv-stop'}
       data-stop-index={i}
+      data-stop-id={stop.id}
       style={{ transform: CSS.Translate.toString(transform), transition }}
     >
       {legKm !== null && (
         <div className="fv-leg">
-          <select
-            className="fv-select fv-select-sm fv-mode"
+          <Select
+            size="sm"
+            className="fv-mode"
             aria-label={`How you travelled to ${stop.name}`}
             value={stop.mode}
-            onChange={(e) => updateStop(i, { mode: e.target.value as TransportMode })}
-          >
-            {MODES.map((m) => (
-              <option key={m.mode} value={m.mode}>
-                {m.label}
-              </option>
-            ))}
-          </select>
+            options={MODE_OPTIONS}
+            onChange={(mode) => updateStop(i, { mode })}
+          />
           <span className="fv-leg-dist">{formatKm(legKm)}</span>
           {routeState === 'pending' && (
             <span className="fv-leg-status" role="status" data-route-state="pending">
@@ -288,6 +291,42 @@ export function StopList() {
   const listRef = useRef<HTMLOListElement>(null);
   useActiveStopHighlight(listRef);
 
+  // Motion (editor chrome only). A list that appears whole — first load, a
+  // trip switch — staggers in; a single added row just fades in. When rows
+  // move (reorder, removal, insertion) the others glide to their new place
+  // (FLIP) rather than jumping. A drag already showed the move, so a drop
+  // does not replay it.
+  const knownIds = useRef(new Set<string>());
+  const rowTops = useRef(new Map<string, number>());
+  const justDropped = useRef(false);
+  useLayoutEffect(() => {
+    const wholeListEntering = !stops.some((s) => knownIds.current.has(s.id));
+    knownIds.current = new Set(stops.map((s) => s.id));
+    const list = listRef.current;
+    const skip = justDropped.current || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    justDropped.current = false;
+    const next = new Map<string, number>();
+    if (list) {
+      const css = getComputedStyle(document.documentElement);
+      const duration = parseFloat(css.getPropertyValue('--dur-base')) || 180;
+      const easing = css.getPropertyValue('--ease-in-out').trim() || 'ease-in-out';
+      if (wholeListEntering) {
+        // Before anything reads layout, so the rows' entrance starts with its delay.
+        [...list.children].forEach((el, i) => (el as HTMLElement).style.setProperty('--fv-i', String(i)));
+      }
+      for (const el of list.children) {
+        if (!(el instanceof HTMLElement) || !el.dataset.stopId) continue;
+        const top = el.offsetTop;
+        const before = rowTops.current.get(el.dataset.stopId);
+        next.set(el.dataset.stopId, top);
+        if (!skip && before !== undefined && before !== top) {
+          el.animate([{ translate: `0 ${before - top}px` }, { translate: '0 0' }], { duration, easing });
+        }
+      }
+    }
+    rowTops.current = next;
+  }, [stops]);
+
   // Distance gate so a click on the grip is not a zero-length drag.
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -309,6 +348,7 @@ export function StopList() {
 
   function onDragEnd({ active, over }: DragEndEvent) {
     if (!over || active.id === over.id) return;
+    justDropped.current = true;
     const from = stops.findIndex((s) => s.id === active.id);
     const to = stops.findIndex((s) => s.id === over.id);
     if (from >= 0 && to >= 0) moveStopTo(from, to);

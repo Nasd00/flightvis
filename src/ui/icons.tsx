@@ -30,6 +30,7 @@ const PATHS = {
   down: <path d="M8 3v9.5M4 8.5l4 4 4-4" />,
   close: <path d="m4.5 4.5 7 7m0-7-7 7" />,
   chevron: <path d="m6.5 4 4 4-4 4" />,
+  check: <path d="m3.5 8.5 3 3 6-7" />,
   plus: <path d="M8 3.5v9M3.5 8h9" />,
   link: (
     <path d="M7 9a2.5 2.5 0 0 0 3.5 0l2-2A2.5 2.5 0 0 0 9 3.5l-.75.75M9 7a2.5 2.5 0 0 0-3.5 0l-2 2A2.5 2.5 0 0 0 7 12.5l.75-.75" />

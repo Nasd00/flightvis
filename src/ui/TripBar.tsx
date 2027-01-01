@@ -26,6 +26,7 @@ import { redo, undo } from '../store/trip';
 import { copyShareLink } from '../share/link';
 import { Icon } from './icons';
 import { countRender } from './renderLog';
+import { Select } from './Select';
 import './tripBar.css';
 
 function UndoPair() {
@@ -148,20 +149,16 @@ export function TripBar() {
 
         {/* Only useful once there is a second trip; until then the row holds the actions alone. */}
         {trips.length > 1 && (
-          <select
-            className="fv-select fv-select-sm"
+          <Select
+            size="sm"
+            className="fv-trip-switch"
             value={activeId ?? ''}
             disabled={!ready}
             aria-label="Switch trip"
             title="Switch trip"
-            onChange={(e) => void switchTrip(e.target.value)}
-          >
-            {trips.map((trip) => (
-              <option key={trip.id} value={trip.id}>
-                {trip.name} ({trip.stopCount})
-              </option>
-            ))}
-          </select>
+            options={trips.map((trip) => ({ value: trip.id, label: `${trip.name} (${trip.stopCount})` }))}
+            onChange={(id) => void switchTrip(id)}
+          />
         )}
 
         <button

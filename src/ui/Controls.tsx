@@ -25,6 +25,9 @@ import { useTripStore } from '../store/trip';
 import { Icon } from './icons';
 import { formatClock, formatKm } from './panelLogic';
 import { countRender } from './renderLog';
+import { Select, type SelectOption } from './Select';
+
+const SPEED_OPTIONS: SelectOption<number>[] = PLAYBACK_SPEEDS.map((s) => ({ value: s, label: `${s}×` }));
 
 function ScrubBar({ disabled }: { disabled: boolean }) {
   countRender('ScrubBar');
@@ -83,21 +86,15 @@ export function Controls() {
 
       <ScrubBar disabled={disabled} />
 
-      <label className="fv-speed">
-        <span className="fv-sr">Playback speed</span>
-        <select
-          className="fv-select fv-select-sm"
-          value={speed}
-          disabled={disabled}
-          onChange={(e) => setSpeed(Number(e.target.value))}
-        >
-          {PLAYBACK_SPEEDS.map((s) => (
-            <option key={s} value={s}>
-              {s}×
-            </option>
-          ))}
-        </select>
-      </label>
+      <Select
+        size="sm"
+        className="fv-speed"
+        aria-label="Playback speed"
+        value={speed}
+        options={SPEED_OPTIONS}
+        disabled={disabled}
+        onChange={setSpeed}
+      />
 
       <button
         type="button"

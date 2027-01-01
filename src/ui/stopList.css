@@ -2,7 +2,18 @@
 
 .fv-stops { margin: 0; padding: 0; list-style: none; }
 
-.fv-stop { border-radius: var(--radius-panel); }
+.fv-stop {
+  border-radius: var(--radius-panel);
+  /* Enter: fade and settle. A whole list staggers 30 ms a row, capped (--fv-i is set only then). */
+  animation: fv-row-in var(--dur-base) var(--ease-out) backwards;
+  animation-delay: calc(min(var(--fv-i, 0), var(--stagger-cap)) * var(--stagger));
+}
+@keyframes fv-row-in {
+  from { opacity: 0; translate: 0 var(--enter-shift); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fv-stop { animation: none; }
+}
 .fv-stop.is-active .fv-stop-row { background: var(--accent-wash); }
 .fv-stop.is-dragging {
   position: relative;
