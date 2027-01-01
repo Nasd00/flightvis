@@ -1,24 +1,9 @@
 /**
- * Deterministic place-label placement (FV-39).
+ * Deterministic pill placement (FV-39).
  *
- * MapLibre's own symbol collision decides which pills survive from what it
- * placed on *previous* frames, so a scrub and a playback could disagree
- * (CLAUDE.md invariant 1; the manual-mode outro hash mismatch in STATUS). The
- * pill layer now lets every icon overlap and asks this module instead.
- *
- * Everything here is pure: screen geometry in, offsets and opacities out. The
- * geometry is itself a pure function of timeline position (the camera pose and
- * the vehicle's position both are), so placement is too.
- *
- * **No flicker without state.** Each instant's decision is a hard choice
- * (cheapest anchor), so a pill never hangs between two places. Decisions are
- * taken only at knots on a fixed timeline grid (plus every arrival) and
- * crossfaded between consecutive knots (`knotsAround`, `drawnBetween`): at
- * most one anchor change per grid step, always over a whole step, and with
- * no memory of earlier frames — each knot's decision depends only on the
- * scene at that knot, so a scrub lands on the same frame as playback.
- *
- * Values: `docs/SPEC.md` §2 "Label placement (FV-39)".
+ * Pure scene geometry selects anchors and opacities at fixed timeline knots;
+ * adjacent choices crossfade over a full step. No frame history is used, so
+ * scrubbing matches playback. See `docs/SPEC.md` §2.
  */
 
 import { PILL, PILL_MIN_SCALE } from './sprites/pill';

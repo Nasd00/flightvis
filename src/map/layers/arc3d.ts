@@ -31,7 +31,7 @@
  *     handle, and the next `render` rebuilds from the CPU-side arrays.
  *
  * **Surface legs (FV-44).** A leg whose `LegPath` is `kind: 'surface'` — a
- * road-routed drive, or a train/boat/walk great circle — is drawn in this same
+ * road-routed drive or another ground mode — is drawn in this same
  * pass, flat on the ground along its path's own vertices, with `s` the
  * vertex's fraction of the path's *distance* (`cumKm / lengthKm`). Its
  * progress is the timeline's distance fraction (`headS`), not the
@@ -476,17 +476,21 @@ export function arcDraws(p: ArcPayload, showAhead: boolean): ArcDraw[] {
   const inFlight = p.head !== null && p.complete < p.legCount;
   const aheadFrom = inFlight ? p.complete + 1 : p.complete;
   if (showAhead) {
-    for (let i = aheadFrom; i < p.legCount; i++) out.push({ leg: i, progress: 1, style: 'ahead' });
+    for (let i = aheadFrom; i < p.legCount; i++) {
+      if (p.drapeSurface && isSurfaceLeg(p.paths, i)) continue;
+      out.push({ leg: i, progress: 1, style: 'ahead' });
+    }
   }
   // The current leg is the one in flight, or at rest the one just landed.
   const current = inFlight ? p.complete : p.complete - 1;
   for (let i = 0; i < p.complete; i++) {
+    if (p.drapeSurface && isSurfaceLeg(p.paths, i)) continue;
     out.push(i === current ? { leg: i, progress: 1, style: 'flown' } : { leg: i, progress: 1, style: 'flown', past: true });
   }
-  if (inFlight && p.head) {
+  if (inFlight && p.head && !(p.drapeSurface && isSurfaceLeg(p.paths, p.complete))) {
     out.push({ leg: p.complete, progress: legHeadProgress(p, p.complete, p.head), style: 'flown' });
   }
-  return p.drapeSurface ? out.filter((d) => !isSurfaceLeg(p.paths, d.leg)) : out;
+  return out;
 }
 
 /** Dash count for a look-ahead leg of `km`. */

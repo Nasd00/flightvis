@@ -1,38 +1,9 @@
 /**
- * Visited places: the dot and its name pill (FV-12).
+ * Visited-place dots and name pills (FV-12).
  *
- * One source, two layers, and a payload that changes only on arrival — three
- * numbers and a stop array the store hands over by reference. That makes it the
- * clearest case for skipping redundant writes: on the 50-stop fixture a stop
- * collection was being rebuilt and re-parsed every frame to produce byte-identical
- * GeoJSON for roughly 1.2 seconds at a time.
- *
- * `active` is encoded as a radius in the feature rather than a `['case', …]`
- * over a boolean, so FV-12's pill treatment can vary sizing per stop without
- * rewriting the paint expression.
- *
- * The ring that radiates out of a stop on arrival (FV-08) is deliberately *not*
- * here: it changes every frame and this payload changes once per arrival, so
- * sharing a source would mean rebuilding the stop collection sixty times a
- * second to redraw one circle. It lives in `arrivalRing.ts`, one layer below the
- * dot.
- *
- * FV-38: pills scale with zoom and swap to a short name from a distance. The
- * size is an `icon-size` zoom expression (smooth, evaluated by MapLibre at the
- * frame's zoom). The name crossfade is a per-stop sprite chosen from cached
- * blend steps: one bearer symbol per stop keeps collisions exact, which two
- * opacity-faded layers could not (each stop's full and short pill would collide
- * with each other). The step is a pure function of camera zoom, itself pure in
- * timeline position, and is re-chosen on `move` because the player applies
- * layers before it moves the camera.
- *
- * FV-39: MapLibre no longer decides which pills survive. Its symbol placement
- * depends on earlier frames, so a scrub and a playback could disagree; every
- * pill now overlaps freely (`icon-allow-overlap`, `icon-ignore-placement`) and
- * `labelPlacement.ts` chooses each pill's anchor, offset and fade from this
- * frame's geometry alone — the dots and the vehicle as projected under the
- * current camera, the HUD's regions and the frame's safe margin. That runs on
- * every `move` too, for the same reason as the name crossfade.
+ * Stop data changes on arrival; separate layers handle the frame-by-frame
+ * ring. Zoom selects cached pill sprites, while `labelPlacement.ts` computes
+ * anchors from the current scene to keep scrubbing deterministic.
  */
 
 import type { GeoJSONSource, Map as MLMap } from 'maplibre-gl';

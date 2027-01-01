@@ -1,33 +1,10 @@
 /**
- * Search result ranking: places the user has already used come first, then
- * Photon results with United States places ahead of the rest.
+ * Pure search ranking and matching.
  *
- * Pure functions only — no fetch, no storage, no React — so the whole rule is
- * covered by `searchRank.test.ts`.
- *
- * The rule, in order:
- *
- * 1. **In this trip** — stops already in the open trip whose name (or
- *    "name, context") matches the query.
- * 2. **Recent** — recently picked places that match, minus any already listed.
- * 3. **Results** — Photon results, minus anything already listed above (same
- *    id, or same name within 1 km), ordered:
- *    a. the *headliner*: Photon's own top hit, when it is an administrative
- *       place (city / state / country) whose name is exactly the query. This is
- *       what keeps "London" → London, England and "Paris" → Paris, France at
- *       the top even though US-first would otherwise push them below every
- *       London, KY and Paris, TX. A partial query ("par") has no headliner, so
- *       US places lead.
- *    b. then three bands, each with US places first:
- *       major places (city, state, country) → minor places (district,
- *       locality) → everything else (streets, landmarks, airports).
- *       So Paris, TX precedes Paris, France's suburbs, but a US neighbourhood
- *       ("Kyote, TX" for "kyo") does not outrank Japanese cities.
- *    Within each group Photon's own order is kept.
- *
- * Matching ignores case, diacritics and punctuation, and accepts a prefix of
- * the name, a prefix of "name, context" ("pittsburgh, penn"), or every query
- * word prefixing some word of the place ("york new" → "New York").
+ * Results rank matching trip stops, recents, Photon's exact administrative
+ * headliner, then US-first major places, minor places and other results,
+ * preserving provider order within each group. Matching ignores case,
+ * accents and punctuation and supports word prefixes.
  */
 
 import type { Place } from './geocode';

@@ -1,26 +1,9 @@
 /**
- * The composite capture target (A1 in `CLAUDE.md`).
+ * Composite capture target (A1).
  *
- * Why this exists: `canvas.captureStream()` captures one canvas, and nothing in
- * the DOM is part of it. The plane used to be a `maplibregl.Marker` — a DOM
- * element over the canvas — so every exported frame showed the trail ending at
- * a blank tip (`docs/SPEC.md` § 1). Invariant 3 follows from that: if it must
- * be in the export, it is in the map canvas or the HUD canvas.
- *
- * So the renderer is three canvases:
- *
- *   map canvas (WebGL, MapLibre)  ─┐
- *                                  ├─→ composite canvas  →  preview *and* export
- *   HUD canvas (2D, screen-space) ─┘
- *
- * The composite canvas is one object used by both paths. That is the point: the
- * preview is not a reconstruction of what the export will look like, it is the
- * same pixels, so "preview and export agree" (invariant 2) is structural rather
- * than something we try to keep true by hand.
- *
- * Map-anchored elements do **not** come here — they stay inside MapLibre so
- * they keep label collision and occlusion behind the globe's horizon. The HUD
- * is screen space only.
+ * The compositor draws the MapLibre canvas and screen-space HUD onto one
+ * canvas shared by preview and export. Map-anchored elements remain in
+ * MapLibre for collision and globe occlusion; DOM content is never captured.
  */
 
 import type { Map as MLMap } from 'maplibre-gl';

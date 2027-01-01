@@ -1,52 +1,10 @@
 /**
- * The camera's own trajectory, decoupled from the aircraft (FV-32).
+ * Precomputed camera centre and zoom paths (FV-32, FV-53).
  *
- * Before FV-32 the camera centre *was* the vehicle position, so every change in
- * the vehicle's speed or heading went straight into the viewport. Now the
- * centre follows an independent path planned from the itinerary:
- *
- * 1. **Anchors.** One per stop — the stop itself, nudged ahead toward the
- *    next stop to leave lead room — and one per leg, a little past the leg's
- *    midpoint. A manual dwell holds its stop's anchor, so the camera settles.
- * 2. **Target path.** In flight the target blends a *tracking* point (the
- *    aircraft plus lead room that turns from the departure's lead, through
- *    lead along the leg, into the arrival's lead toward the following leg)
- *    with the leg's anchor, which takes over by up to `FRAME_HOLD` mid-flight
- *    — so the aircraft crosses a frame that holds the whole leg instead of
- *    sitting pinned at its centre. Sampled at a fixed internal step.
- * 3. **Critically damped smoothing, without state.** The samples are passed
- *    forward and then backward through a critically damped filter (two
- *    cascaded first-order lags each way). The forward pass alone would lag;
- *    the backward pass cancels that lag, so the camera *anticipates* each
- *    departure and *follows through* after each arrival by the same amount,
- *    and never overshoots (the kernel is non-negative). The kernel's spectrum
- *    falls off as ω⁻⁴, so the result is C² and smoother; sampling it with a
- *    Catmull-Rom spline keeps it C¹ between samples.
- *
- * 4. **Closing keyframe (FV-35).** Through the final dwell the target glides from the last stop's
- *    anchor to the closing anchor (`stats.ts` `outroAnchor`) on `outroEase`,
- *    which leaves the last flight at rest and arrives at rest on the final
- *    frame. It goes through the same damper, so
- *    the join with the last flight is as smooth as any other, and the
- *    backward pass starts from rest at the end: zero velocity on the last
- *    frame.
- *
- * 5. **Roads (FV-45).** On a car leg the vehicle follows its road
- *    (`timeline.paths`, FV-44), but the camera does not chase every bend: the
- *    tracking point, its lead along the leg and the leg's mid-flight anchor are
- *    read off a heavily smoothed copy of the road (`roadTrack`) — a Gaussian
- *    average over `ROAD_SMOOTH_SIGMA` of the leg's length — at the same
- *    distance fraction the car is at. The window narrows to nothing at both
- *    ends, so the track still starts and ends on the stops. Flights (and
- *    every other mode) take the great-circle code path unchanged.
- *
- * All of it is a pure function of the timeline, computed once and cached per
- * timeline object; each frame is a table lookup. Scrubbing to `t` and playing
- * to `t` read the same table, so hard invariant 1 holds by construction.
- *
- * Interpolation and smoothing run on unit 3-vectors, so the antimeridian and
- * the poles need no special cases. Values: `docs/SPEC.md` §4 "Camera path
- * (FV-32)".
+ * Tracking points, leg anchors and the outro target are sampled from the
+ * timeline, then symmetrically smoothed. Road legs use smoothed route geometry.
+ * Cached per timeline, so playback and scrubbing return the same pose.
+ * Values: `docs/SPEC.md` §4, "Camera path".
  */
 
 import { distanceKm, EARTH_RADIUS_KM, interpolate, type LngLat } from '../geo/greatCircle';

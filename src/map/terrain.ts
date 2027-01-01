@@ -1,33 +1,10 @@
 /**
- * 3D terrain (FV-23).
+ * Terrain source and timeline-driven activation (FV-23).
  *
- * MapLibre drapes every raster and line layer over a `raster-dem` source once
- * `setTerrain()` names it, so relief needs nothing from the overlays except
- * that they keep testing depth against what the globe writes — which the
- * custom arc and vehicle layers already do.
- *
- * Two DEM tiers, mirroring the basemaps:
- *
- *   - **Keyless (default):** the Mapzen/Tilezen "Terrarium" tiles on AWS Open
- *     Data (`elevation-tiles-prod`). No key, CORS `*`, z0–15, 256 px PNG,
- *     elevation = R·256 + G + B/256 − 32768 metres. Validated by content, not
- *     status code (invariant 5): the z9 Everest tile decodes to a maximum of
- *     8,461 m and a z6 Atlantic tile to −4,738 m … 3,904 m, with ~2,000
- *     distinct elevations per tile; `isPlausibleDem` is the same check in code.
- *   - **MapTiler (when `VITE_MAPTILER_KEY` is set):** `terrain-rgb-v2`, the DEM
- *     mult.dev's styles are built for.
- *
- * **When it is on** is the "3D terrain" setting (owner request 2027-01-01):
- * `off`, `walk` (default) or `always`. In `walk` mode the relief eases in as a
- * walking leg approaches and out after it, so a hike reads in 3D at close zoom
- * while every other leg stays exactly as flat as before — and a trip with no
- * walking leg never adds the DEM, so it makes no DEM requests at all. The
- * exaggeration is a pure function of timeline position (`terrainStateAt`), so
- * scrubbing and export see the same relief as playback (invariant 1).
- *
- * `VITE_TERRAIN=on` still works as a dev override: it makes `always` the
- * setting's initial value (the 50-stop cost benchmark in `docs/SPEC.md` §3 is
- * run that way). It is not a second code path.
+ * Uses keyless Terrarium DEM tiles or MapTiler terrain when configured.
+ * Modes are off, walking legs, or always; walking mode requests DEM data only
+ * for trips with a walk. `terrainStateAt` keeps transitions deterministic.
+ * `VITE_TERRAIN=on` selects always mode for development.
  */
 
 import type { RasterDEMSourceSpecification, TerrainSpecification } from 'maplibre-gl';
