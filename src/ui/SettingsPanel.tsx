@@ -62,6 +62,8 @@ export function SettingsPanel() {
   const terrainMode = useStyleStore((s) => s.terrainMode);
   const setTerrainMode = useStyleStore((s) => s.setTerrainMode);
   const setShowCountryTitles = useStyleStore((s) => s.setShowCountryTitles);
+  const showLabelFlags = useStyleStore((s) => s.showLabelFlags);
+  const setShowLabelFlags = useStyleStore((s) => s.setShowLabelFlags);
   const previewFps = usePlaybackStore((s) => s.previewFps);
   const setPreviewFps = usePlaybackStore((s) => s.setPreviewFps);
 
@@ -110,6 +112,10 @@ export function SettingsPanel() {
             onChange={(e) => setShowCountryTitles(e.target.checked)}
           />
           <span>Country titles: flag and name on each new country</span>
+        </label>
+        <label className="fv-check">
+          <input type="checkbox" checked={showLabelFlags} onChange={(e) => setShowLabelFlags(e.target.checked)} />
+          <span>Flags on labels: each place&rsquo;s country flag beside its name</span>
         </label>
       </fieldset>
 
