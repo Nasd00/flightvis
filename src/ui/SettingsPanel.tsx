@@ -15,6 +15,7 @@ import type { Pacing } from '../anim/timeline';
 import { MAX_PREVIEW_FPS, MIN_PREVIEW_FPS } from '../anim/player';
 import { ROUTE_WIDTH } from '../map/palette';
 import { BASEMAPS, hasMapTiler } from '../map/basemaps';
+import type { TerrainMode } from '../map/terrain';
 import { useTimeline } from '../store/derived';
 import { MAX_DURATION_SEC, MIN_DURATION_SEC, usePlaybackStore } from '../store/playback';
 import { selectShowUpcomingRoute, useStyleStore } from '../store/style';
@@ -26,6 +27,12 @@ import { countRender } from './renderLog';
 const PACING_OPTIONS: { id: Pacing; label: string; hint: string }[] = [
   { id: 'auto', label: 'Auto', hint: 'Each flight sets its own length; the total is their sum.' },
   { id: 'manual', label: 'Fixed length', hint: 'Fit the whole trip into a length you choose.' },
+];
+
+const TERRAIN_OPTIONS: { id: TerrainMode; label: string; hint: string }[] = [
+  { id: 'off', label: 'Off', hint: 'The map stays flat throughout.' },
+  { id: 'walk', label: 'Walking legs', hint: 'Hills and mountains rise in 3D around each walk, for hikes.' },
+  { id: 'always', label: 'Always', hint: 'Relief on every leg. Heavier to preview and export.' },
 ];
 
 export function SettingsPanel() {
@@ -43,6 +50,8 @@ export function SettingsPanel() {
   const showIntro = useStyleStore((s) => s.showIntro);
   const setShowIntro = useStyleStore((s) => s.setShowIntro);
   const showCountryTitles = useStyleStore((s) => s.showCountryTitles);
+  const terrainMode = useStyleStore((s) => s.terrainMode);
+  const setTerrainMode = useStyleStore((s) => s.setTerrainMode);
   const setShowCountryTitles = useStyleStore((s) => s.setShowCountryTitles);
   const previewFps = usePlaybackStore((s) => s.previewFps);
   const setPreviewFps = usePlaybackStore((s) => s.setPreviewFps);
@@ -55,6 +64,7 @@ export function SettingsPanel() {
   const stopCount = useTripStore((s) => s.stops.length);
 
   const cameraHint = CAMERA_MODES.find((m) => m.id === cameraMode)?.hint;
+  const terrainHint = TERRAIN_OPTIONS.find((o) => o.id === terrainMode)?.hint;
   const pacingHint = PACING_OPTIONS.find((o) => o.id === pacing)?.hint;
 
   return (
@@ -190,6 +200,27 @@ export function SettingsPanel() {
               />
               <span>Show the route ahead as a faint line</span>
             </label>
+          </fieldset>
+
+          <fieldset className="fv-group">
+            <legend>3D terrain</legend>
+            <div className="fv-segmented" role="radiogroup" aria-label="3D terrain" aria-describedby="fv-terrain-hint">
+              {TERRAIN_OPTIONS.map((o) => (
+                <label key={o.id}>
+                  <input
+                    type="radio"
+                    name="terrain"
+                    value={o.id}
+                    checked={terrainMode === o.id}
+                    onChange={() => setTerrainMode(o.id)}
+                  />
+                  <span>{o.label}</span>
+                </label>
+              ))}
+            </div>
+            <p className="fv-hint" id="fv-terrain-hint">
+              {terrainHint}
+            </p>
           </fieldset>
 
           <fieldset className="fv-group">

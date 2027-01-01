@@ -104,13 +104,14 @@ segments, exact endpoints).
 - **Ground routes are great-circle arcs, not roads.** A "car" leg draws the
   direct line rather than following the road network. Adding real routing means
   wiring in a directions service (OSRM is the keyless option).
-- **3D terrain is opt-in.** Set `VITE_TERRAIN=on` in `.env.local` for real
-  relief under the pitched camera. It needs **no key**: the elevation comes from
-  the keyless Terrarium tiles on AWS Open Data. With `VITE_MAPTILER_KEY` set as
-  well, MapTiler's `terrain-rgb-v2` DEM is used instead. It is off by default
-  because it costs roughly 40–55 % more GPU time per frame on the 50-stop
-  fixture, and arc ends — which meet the ground at sea level — dip under
-  high-altitude terrain at street-level zooms.
+- **3D terrain** is a Style setting (*More style settings → 3D terrain*):
+  **Off**, **Walking legs** (default) or **Always**. Walking legs eases the
+  relief in around each walk — for hikes at close zoom — and keeps every other
+  leg flat; a trip with no walk never loads elevation data. It needs **no key**:
+  the elevation comes from the keyless Terrarium tiles on AWS Open Data, or
+  MapTiler's `terrain-rgb-v2` DEM when `VITE_MAPTILER_KEY` is set. **Always**
+  costs roughly 40–60 % more GPU time per frame on the 50-stop fixture.
+  `VITE_TERRAIN=on` (dev) makes Always the initial value.
 - Photon is a shared public instance. It is rate-limited and occasionally slow.
 
 ## Attribution

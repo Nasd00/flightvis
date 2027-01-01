@@ -12,6 +12,7 @@ import { DEFAULT_BASEMAP_ID } from '../map/basemaps';
 import { ROUTE_WIDTH, clampRouteWidth, publishRouteWidth } from '../map/palette';
 import { publishShowUpcomingRoute } from '../map/layers/route';
 import { publishCountryTitleSettings } from '../hud/elements/CountryTitle';
+import { DEFAULT_TERRAIN_MODE, publishTerrainMode, type TerrainMode } from '../map/terrain';
 import { loadSavedTrip } from './savedTrip';
 
 export { ROUTE_WIDTH } from '../map/palette';
@@ -56,12 +57,19 @@ export interface StyleState {
   showIntro: boolean;
   /** A title on entering a new country (FV-25). Default on. */
   showCountryTitles: boolean;
+  /**
+   * 3D terrain: `off`, on around `walk`ing legs (default — hikes read in relief
+   * at close zoom, every other leg stays flat), or `always`. `VITE_TERRAIN=on`
+   * makes `always` the initial value (dev override).
+   */
+  terrainMode: TerrainMode;
   setBasemap: (id: string) => void;
   setCameraMode: (mode: CameraMode) => void;
   setRouteWidth: (width: number) => void;
   setShowUpcomingRoute: (show: boolean) => void;
   setShowIntro: (show: boolean) => void;
   setShowCountryTitles: (show: boolean) => void;
+  setTerrainMode: (mode: TerrainMode) => void;
 }
 
 export const useStyleStore = create<StyleState>()((set) => ({
@@ -72,6 +80,7 @@ export const useStyleStore = create<StyleState>()((set) => ({
   showUpcomingRoute: loadSavedTrip().showUpcomingRoute === true,
   showIntro: true,
   showCountryTitles: true,
+  terrainMode: DEFAULT_TERRAIN_MODE,
 
   setBasemap: (basemapId) => set({ basemapId }),
   setCameraMode: (cameraMode) => set({ cameraMode }),
@@ -81,6 +90,7 @@ export const useStyleStore = create<StyleState>()((set) => ({
   setShowUpcomingRoute: (showUpcomingRoute) => set({ showUpcomingRoute }),
   setShowIntro: (showIntro) => set({ showIntro }),
   setShowCountryTitles: (showCountryTitles) => set({ showCountryTitles }),
+  setTerrainMode: (terrainMode) => set({ terrainMode }),
 }));
 
 export const selectShowUpcomingRoute = (s: StyleState): boolean => s.showUpcomingRoute;
@@ -109,3 +119,7 @@ useStyleStore.subscribe((s) => publishShowUpcomingRoute(s.showUpcomingRoute));
 const titleSettings = (s: StyleState) => ({ intro: s.showIntro, changes: s.showCountryTitles });
 publishCountryTitleSettings(titleSettings(useStyleStore.getState()));
 useStyleStore.subscribe((s) => publishCountryTitleSettings(titleSettings(s)));
+
+/** The same push for the 3D terrain setting (see `map/terrain.ts`). */
+publishTerrainMode(useStyleStore.getState().terrainMode);
+useStyleStore.subscribe((s) => publishTerrainMode(s.terrainMode));
