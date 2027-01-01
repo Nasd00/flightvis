@@ -589,9 +589,10 @@ Owner request, 2026-12-31, retried on top of FV-52's late blend (#110). An
 extreme zoom-in (a 10,000 km flight into a 5 km hop) ran ≈ 7 levels in the
 last ≈ 0.8 s of the flight, peaking at 17 levels/s, while the camera centre
 was still catching up with the destination; the hop departed at ≈ 46 % of its
-framed span. Auto pacing only; ordinary arrivals keep FV-52's curve exactly
-(the reference trip is segment-for-segment and pose-for-pose unchanged).
-A/B: `?adaptiveZoom=0` turns it off (`TimelineOptions.adaptiveZoom`).
+framed span. Auto pacing only; same-band arrivals keep FV-52's curve exactly. Since
+2027-01-01 every band change is extended (see "Band-change dwell" below).
+A/B: `?adaptiveZoom=0` turns it off (`TimelineOptions.adaptiveZoom`), band-change
+dwell included — the exact pre-FV-51 timeline.
 
 | Quantity | Value | Why |
 |---|---|---|
@@ -600,6 +601,9 @@ A/B: `?adaptiveZoom=0` turns it off (`TimelineOptions.adaptiveZoom`).
 | Minimum departure framing | At an extended stop the zoom moves from FV-37's 0.75 anticipation to the hop's own framing by `smootherstep(ext / DEPARTURE_FRAMING_RAMP_MS)`, **500 ms**; tolerance **0.25 level** | The hop departs framed (span 0.297 of the short side, target 0.32; was 0.078 on screen) |
 | Bounds on scheduled zoom-ins | Velocity ≤ `MAX_ZOOM_RATE` × **1.06**, acceleration ≤ **`MAX_ZOOM_ACCEL` = 80 levels/s²** over 2,000–19,000 km into 2–20 km | Pure functions of `t`. Not applied to ordinary arrivals: FV-52's late blend reaches ≈ 15 levels/s and ≈ 140 levels/s² on the reference trip by owner-approved design |
 | Logarithmic interpolation | Confirmed: every zoom blend in `camera.ts` is linear in zoom level (log2 of scale) | No change |
+| **Band-change dwell** (owner request 2027-01-01, supersedes the shortfall-only rule above) | One rule, `adaptiveDwellMs` (`timeline.ts`): **0 when both legs are in the same FV-37 band** (`legBand`: < 100 km, 100–1000 km, ≥ 1000 km); on any band change, either direction, **`BAND_CHANGE_DWELL_FLOOR_MS` = 500** + **`BAND_CHANGE_DWELL_PER_LEVEL_MS` = 125** per level of `|legZoomEstimate(out) − legZoomEstimate(in)|`, never less than the zoom-in shortfall above, capped at **1500** | "If the next path requires a perspective change, put a longer delay upon arriving". On the arrival dwell, not the flight (FV-50's padding was removed). Examples (NYC → London → Oxford → Edinburgh → Tokyo): 5,570 km → 83 km +0.94 s at London; 83 km → 484 km +0.57 s at Oxford; 484 km → 9,236 km +0.95 s at Edinburgh; 10,000 km → 5 km +1.5 s (cap). Reference trip: +1.1 s at Pittsburgh and at CMU, +0.82 s before LAX. Same-band stops keep FV-52's late blend exactly (the old shortfall never exceeded 15 ms inside a band). The floor applies even where the framings barely differ (99 km ↔ 101 km): the band, not the zoom, is the trigger |
+| Perspective change while parked | Zoom-in: the inbound late blend runs on through the extension (as above). Zoom-out: the inbound flight lands on FV-37's anticipation unchanged (`arrivalZoom`), then the stop widens to the outbound leg's framing across the whole hold, smootherstep in time (`zoomFor`). Both: the stop departs at `departureFramingWeight(ext)` = 1 of the way (ext ≥ 500 ms) to the next leg's own framing (`boundaryZoom`) | The next leg starts already at its framing; zoom is at rest at touchdown and at departure (C²). The camera path frames lead room for the closer of the two stop zooms |
+| Manual pacing | Unchanged (no extension) | Manual pacing keeps a fixed total; every stop already has a `dwellMs` pause, and taking time from the flights would re-pace every leg (the reason FV-44 keeps manual weights fixed) |
 
 ### Closing screen (FV-35, FV-40)
 

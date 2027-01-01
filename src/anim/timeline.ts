@@ -31,10 +31,10 @@ export interface Segment {
   holdMs?: number;
   /**
    * Auto pacing only (FV-51): ms of `holdMs` added by the adaptive arrival
-   * dwell, because the zoom-in from the inbound leg's framing to this
-   * departure's framing needs more time than the inbound flight's approach
-   * gives it. The extension sits at the head of the hold: the inbound flight's
-   * late zoom blend runs on through it (`camera.ts`). Absent when none.
+   * dwell, because this leg is in a different distance band from the one
+   * before it (`adaptiveDwellMs`). `camera.ts` changes perspective in it: a
+   * zoom-in runs on through the head of the hold, a zoom-out runs across the
+   * hold before departure. Absent when none.
    */
   adaptiveDwellMs?: number;
 }
@@ -75,8 +75,8 @@ export interface TimelineOptions {
    */
   outroMs?: number;
   /**
-   * Auto pacing only: extend an arrival's hold where an extreme zoom-in needs
-   * it (FV-51, `adaptiveDwellMs`). Defaults to `true`; `false` reproduces the
+   * Auto pacing only: extend an arrival's hold where the next leg changes
+   * distance band (FV-51, `adaptiveDwellMs`). Defaults to `true`; `false` reproduces the
    * pre-FV-51 timeline exactly. The app reads `?adaptiveZoom=0` for an A/B.
    */
   adaptiveZoom?: boolean;
@@ -284,18 +284,29 @@ export function departureFramingWeight(adaptiveMs: number): number {
   return smootherstep01(adaptiveMs / DEPARTURE_FRAMING_RAMP_MS);
 }
 
+/** A leg's distance band (FV-37): 0 short, 1 medium, 2 long. */
+export function legBand(km: number): 0 | 1 | 2 {
+  return km < MEDIUM_LEG_KM ? 0 : km < LONG_LEG_KM ? 1 : 2;
+}
+
 /**
- * Adaptive arrival dwell at the stop between `inbound` and `outbound`, ms
- * (FV-51). The zoom-in from the inbound leg's framing to the departure's runs
- * in the inbound flight's late approach; at `ZOOM_TRANSITION_RATE` it needs
- * `Δ / rate`. Where the approach is shorter, the hold grows by exactly the
- * shortfall, capped at `ADAPTIVE_DWELL_CAP_MS`. The departure framing deepens
- * with the extension (`departureFramingWeight`), so `Δ` does too; the
- * extension is the root of `available(e) = need(e)`, unique because `need`
- * grows slower than `e`. Zero for zoom-outs and for legs of similar framing,
- * non-decreasing in the gap, continuous in both distances and the duration.
+ * Band-change dwell (FV-51 follow-up, owner request 2027-01-01): where the next
+ * leg is in a different distance band from the one just flown, the stop holds
+ * at least this long, ms, so the camera changes perspective while parked.
  */
-export function adaptiveDwellMs(inboundKm: number, inboundFlightMs: number, outboundKm: number): number {
+export const BAND_CHANGE_DWELL_FLOOR_MS = 500;
+
+/**
+ * Band-change dwell added per level of zoom change between the two legs'
+ * framings (`legZoomEstimate`), ms. Reaches `ADAPTIVE_DWELL_CAP_MS` at 8
+ * levels, about the widest gap there is (≈ 8.6).
+ */
+export const BAND_CHANGE_DWELL_PER_LEVEL_MS = 125;
+
+/**
+ * FV-51's zoom-in shortfall (see `adaptiveDwellMs`), uncapped above at the cap.
+ */
+function zoomInShortfallMs(inboundKm: number, inboundFlightMs: number, outboundKm: number): number {
   const I = legZoomEstimate(inboundKm);
   const O = legZoomEstimate(outboundKm);
   const approach = approachShare(I) * LATE_APPROACH_FRACTION * Math.max(0, inboundFlightMs);
@@ -320,6 +331,30 @@ export function adaptiveDwellMs(inboundKm: number, inboundFlightMs: number, outb
     else hi = mid;
   }
   return (lo + hi) / 2;
+}
+
+/**
+ * Adaptive arrival dwell at the stop between `inbound` and `outbound`, ms
+ * (FV-51, generalised 2027-01-01). One rule:
+ *
+ * - **Same band** (FV-37 bands, `legBand`): 0. FV-52's late blend alone —
+ *   the old zoom-in shortfall never exceeded 15 ms inside one band.
+ * - **Band change**, either direction: `BAND_CHANGE_DWELL_FLOOR_MS` plus
+ *   `BAND_CHANGE_DWELL_PER_LEVEL_MS` per level of `|legZoomEstimate(out) −
+ *   legZoomEstimate(in)|`, and never less than FV-51's zoom-in shortfall (the
+ *   time an extreme zoom-in needs beyond the inbound approach at
+ *   `ZOOM_TRANSITION_RATE`), capped at `ADAPTIVE_DWELL_CAP_MS`.
+ *
+ * `camera.ts` spends it on the perspective change: a zoom-in carries on past
+ * touchdown; a zoom-out runs while parked, before the departure. Either way
+ * the next leg departs at its own framing. Non-decreasing in the zoom gap,
+ * continuous in both distances and the duration within a pair of bands.
+ */
+export function adaptiveDwellMs(inboundKm: number, inboundFlightMs: number, outboundKm: number): number {
+  if (legBand(inboundKm) === legBand(outboundKm)) return 0;
+  const gap = Math.abs(legZoomEstimate(outboundKm) - legZoomEstimate(inboundKm));
+  const byGap = BAND_CHANGE_DWELL_FLOOR_MS + BAND_CHANGE_DWELL_PER_LEVEL_MS * gap;
+  return Math.min(ADAPTIVE_DWELL_CAP_MS, Math.max(byGap, zoomInShortfallMs(inboundKm, inboundFlightMs, outboundKm)));
 }
 
 /**
@@ -433,10 +468,10 @@ export function buildTimeline(
       cursor += seg.durationMs;
     };
     const flights = autoFlightDurations(legs, legKm);
-    // FV-51: where an extreme zoom-in needs more time than the inbound
-    // flight's approach gives it, that arrival's hold grows by the shortfall
-    // (`adaptiveDwellMs`). It depends on the two legs beside the stop alone,
-    // so locality is unchanged.
+    // FV-51: where the next leg is in another distance band, that arrival's
+    // hold grows (`adaptiveDwellMs`) so the camera changes perspective while
+    // parked. It depends on the two legs beside the stop alone, so locality
+    // is unchanged.
     const adaptive = options.adaptiveZoom ?? true;
     push({ kind: 'dwell', legIndex: -1, stopIndex: 0, durationMs: options.dwellMs });
     legs.forEach((leg, i) => {

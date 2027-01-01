@@ -506,35 +506,71 @@ function travelProgress(timeline: Timeline, frame: FrameState): number {
  *   half-way before a very short hop, peaks on the hop, and is half-way home
  *   when it lands; a run of hops stays in.
  * - Medium on both sides reduces to `H`: every medium stop rests at home zoom.
+ *
+ * Where `timeline.ts` extended the arrival (FV-51, a band change), this is the
+ * zoom the stop *departs* at: moved toward the outbound leg's own framing.
+ * A zoom-in reaches it by the end of the extension; a zoom-out lands on
+ * `arrivalZoom` and widens to it while parked.
  */
 export function boundaryZoom(
   timeline: Timeline,
   stopIndex: number,
   pitch: number = PLAIN_GEOMETRY.pitch,
 ): number {
+  return stopFraming(timeline, stopIndex, pitch).depart;
+}
+
+/**
+ * The zoom a flight lands on at stop `stopIndex`: `boundaryZoom`, except where
+ * the arrival was extended ahead of a zoom-out (FV-51 band change), which lands
+ * on FV-37's anticipation and zooms out to `boundaryZoom` while parked.
+ */
+export function arrivalZoom(
+  timeline: Timeline,
+  stopIndex: number,
+  pitch: number = PLAIN_GEOMETRY.pitch,
+): number {
+  return stopFraming(timeline, stopIndex, pitch).arrive;
+}
+
+interface StopFraming {
+  /** Zoom the inbound flight lands on. */
+  arrive: number;
+  /** Zoom the outbound flight departs from (`boundaryZoom`). */
+  depart: number;
+  /** Adaptive arrival dwell, ms (0 where none). */
+  ext: number;
+  /** True where the extension is spent zooming out while parked. */
+  zoomOut: boolean;
+}
+
+function stopFraming(timeline: Timeline, stopIndex: number, pitch: number): StopFraming {
   const target = (i: number) => (timeline.legs[i] ? legZoomFor(timeline, i, pitch) : HOME_ZOOM);
   const inbound = timeline.legs[stopIndex - 1] ? stopIndex - 1 : stopIndex;
   const outbound = timeline.legs[stopIndex] ? stopIndex : stopIndex - 1;
   const I = target(inbound);
   const O = target(outbound);
   const H = HOME_ZOOM;
+  let base: number;
   if (Math.min(I, O) < H) {
     const raw = Math.min(H, Math.max(I, O), (I + H) / 2, (O + H) / 2);
     const closer = Math.max(I, O);
-    return withDepartureFraming(
-      timeline,
-      stopIndex,
-      O,
-      closer - ANTICIPATION_MAX * Math.tanh((closer - raw) / ANTICIPATION_MAX),
-    );
+    base = closer - ANTICIPATION_MAX * Math.tanh((closer - raw) / ANTICIPATION_MAX);
+  } else {
+    const a = ANTICIPATION_IN;
+    base = Math.max(H, Math.min(I, O), H + a * (I - H), H + a * (O - H));
   }
-  const a = ANTICIPATION_IN;
-  return withDepartureFraming(
-    timeline,
-    stopIndex,
-    O,
-    Math.max(H, Math.min(I, O), H + a * (I - H), H + a * (O - H)),
-  );
+  const ext = adaptiveDwellAt(timeline, stopIndex);
+  if (ext <= 0 || O === base) return { arrive: base, depart: base, ext, zoomOut: false };
+  // Minimum departure framing (FV-51): the stop moves from FV-37's
+  // anticipation toward the outbound leg's own framing `O` by
+  // `departureFramingWeight` of the extension, so it departs framed. A
+  // zoom-in reaches it by the end of the extension (the inbound late blend
+  // runs on); a zoom-out lands on the anticipation and widens while parked.
+  const depart = base + (O - base) * departureFramingWeight(ext);
+  return O > base
+    ? { arrive: depart, depart, ext, zoomOut: false }
+    : { arrive: base, depart, ext, zoomOut: true };
 }
 
 /**
@@ -545,18 +581,6 @@ function adaptiveDwellAt(timeline: Timeline, stopIndex: number): number {
   if (stopIndex <= 0 || stopIndex >= timeline.legs.length) return 0;
   const seg = timeline.segments.find((s) => s.kind === 'travel' && s.legIndex === stopIndex);
   return seg?.adaptiveDwellMs ?? 0;
-}
-
-/**
- * Minimum departure framing (FV-51): where the arrival was extended, the stop
- * moves from FV-37's anticipation toward the outbound hop's full framing `O`,
- * by `departureFramingWeight` of the extension, so the hop is framed when it
- * departs. Identity at every stop with no extension.
- */
-function withDepartureFraming(timeline: Timeline, stopIndex: number, O: number, zoom: number): number {
-  const ext = adaptiveDwellAt(timeline, stopIndex);
-  if (ext <= 0 || O <= zoom) return zoom;
-  return zoom + (O - zoom) * departureFramingWeight(ext);
 }
 
 /**
@@ -582,9 +606,12 @@ function withDepartureFraming(timeline: Timeline, stopIndex: number, O: number, 
  */
 function travelZoom(timeline: Timeline, legIndex: number, t: number, pitch: number, afterMs = 0): number {
   const from = boundaryZoom(timeline, legIndex, pitch);
-  const to = boundaryZoom(timeline, legIndex + 1, pitch);
+  const arrival = stopFraming(timeline, legIndex + 1, pitch);
+  const to = arrival.arrive;
   const peak = legZoomFor(timeline, legIndex, pitch);
-  const late = extendedLateBlend(timeline, legIndex, t, afterMs);
+  // Ahead of a zoom-out there is nothing to stretch: the flight lands on the
+  // anticipation as before and the stop widens while parked (`zoomFor`).
+  const late = arrival.zoomOut ? lateBlend(timeline, t) : extendedLateBlend(timeline, legIndex, t, afterMs);
   // The leg's own framing, kept between the two stops so a leg that fits at
   // either never zooms in and back out: the leg's target where it lies
   // between them, else the nearer stop. What remains, `to − own`, is
@@ -667,8 +694,17 @@ function zoomFor(timeline: Timeline, frame: FrameState, pitch: number): number {
   // zoom-in, which runs on through the extension.
   const ext = seg.adaptiveDwellMs ?? 0;
   const heldMs = frame.segmentT * seg.durationMs;
-  if (ext > 0 && seg.legIndex > 0 && heldMs < ext) {
-    return travelZoom(timeline, seg.legIndex - 1, 1, pitch, heldMs);
+  if (ext > 0 && seg.legIndex > 0) {
+    const stop = stopFraming(timeline, seg.legIndex, pitch);
+    // A band change to a wider leg: zoom out across the whole hold, parked,
+    // from the zoom the flight landed on to the departure framing. Smootherstep,
+    // so zoom velocity and acceleration are 0 at touchdown and at departure.
+    if (stop.zoomOut) {
+      const hold = seg.holdMs ?? 0;
+      if (heldMs < hold) return stop.arrive + (stop.depart - stop.arrive) * smootherstep(heldMs / hold);
+    } else if (heldMs < ext) {
+      return travelZoom(timeline, seg.legIndex - 1, 1, pitch, heldMs);
+    }
   }
   return travelZoom(timeline, seg.legIndex, flightT(seg, frame.segmentT), pitch);
 }
@@ -685,7 +721,9 @@ function introOutroT(t: number): number {
 
 /** The zooms the camera path frames its lead room for. */
 const PATH_ZOOMS = (timeline: Timeline, pitch: number): PathZooms => ({
-  stop: (k) => boundaryZoom(timeline, k, pitch),
+  // The closer of a stop's two zooms (they differ only ahead of a parked
+  // zoom-out), so lead room never pushes the stop out of the landing frame.
+  stop: (k) => arrivalZoom(timeline, k, pitch),
   leg: (i) => legZoomFor(timeline, i, pitch),
 });
 
