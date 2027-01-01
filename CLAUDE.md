@@ -191,7 +191,10 @@ checked at 390 px wide and in 9:16 export framing.
 - **No Claude attribution.** Commits and PRs are attributed to the owner only:
   no `Co-Authored-By: Claude` trailer, no "Generated with Claude Code" footer.
   Owner decision, 2026-12-31 (history was scrubbed). Check squash-merge text.
-- One git worktree per agent — `../fv-agent-a` and so on — so three checkouts
+- One git worktree per agent, all under one folder, `../flightvis-worktrees/fv-NN`,
+  so they are easy to find; `scripts/cleanup-agents.sh --worktrees --remove`
+  (also run by the SessionStart hook) removes those whose PR is merged or closed
+  and that have no uncommitted changes. Three checkouts
   coexist without stashing.
 - `feat/fv-07-route-weight` for pass 1, `polish/fv-07-…` for pass 2. One issue
   per branch; rebase on `main` daily.
