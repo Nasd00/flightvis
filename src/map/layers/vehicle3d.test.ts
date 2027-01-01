@@ -512,7 +512,7 @@ test('FV-45: the car is a lit mesh, one unit long, the sprite\'s width, wheels o
   assert.ok(Math.abs(minZ) < 1e-9 && maxZ < 0.3, `height ${minZ}..${maxZ}`);
   assert.equal(meshLength('car'), VEHICLE_CAR_LENGTH);
   assert.equal(meshLength('plane'), VEHICLE_MODEL_LENGTH);
-  assert.equal(meshLength('walk'), null);
+  assert.equal(meshLength('walk'), WALKER_HEIGHT);
 });
 
 test('FV-45: zoomed out, the look-ahead grows with the car, so a long car does not swing through every bend', () => {
@@ -562,4 +562,133 @@ test('walk routing: the walker faces along each switchback; the car look-ahead w
   const car = compassOf(roadHeadingAt(trail, s, 0, roadLookaheadKm('car')), lng, lat);
   assert.ok(turnDeg(walker, 270) < 20, `walker faces ${walker.toFixed(0)}°, the run goes west`);
   assert.ok(turnDeg(car, 270) > 45, `car look-ahead ${car.toFixed(0)}° averages across the switchbacks`);
+});
+
+/* ─────────────── Walker: an upright figure that turns to face its trail ─────────────── */
+
+import { buildWalkerMesh, castOnPlane, upright, walkerPhase, walkerSwing, WALKER_HEIGHT, WALKER_PHASES } from './vehicle3d';
+
+/** Model-space bounds of a mesh and the centroid of the vertices of one colour. */
+function bounds(mesh: { data: Float32Array; count: number }) {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < mesh.count; i++) {
+    for (let k = 0; k < 3; k++) {
+      lo[k] = Math.min(lo[k], mesh.data[i * 9 + k]);
+      hi[k] = Math.max(hi[k], mesh.data[i * 9 + k]);
+    }
+  }
+  return { lo, hi };
+}
+
+test('walker: upright, one unit tall, feet on the ground at every stride pose, facing +y', () => {
+  for (let k = 0; k < WALKER_PHASES; k++) {
+    const mesh = buildWalkerMesh(walkerSwing(k));
+    assert.ok(mesh.count > 100 && mesh.count % 3 === 0);
+    const { lo, hi } = bounds(mesh);
+    assert.ok(Math.abs(lo[2]) < 1e-9, `feet on z = 0 (${lo[2]}) at phase ${k}`);
+    assert.ok(hi[2] > 0.95 && hi[2] < 1.02, `head up at z ≈ 1 (${hi[2]}) at phase ${k}`);
+    // Taller than wide or deep: it stands, it does not lie.
+    assert.ok(hi[0] - lo[0] < 0.5 && hi[1] - lo[1] < 0.6, `footprint ${hi[0] - lo[0]} × ${hi[1] - lo[1]}`);
+    for (let i = 0; i < mesh.count; i++) {
+      const n = Math.hypot(mesh.data[i * 9 + 3], mesh.data[i * 9 + 4], mesh.data[i * 9 + 5]);
+      assert.ok(Math.abs(n - 1) < 1e-6, 'unit normals');
+    }
+  }
+  // It faces +y: the pack is behind the torso (-y), the shoes reach forward.
+  const still = buildWalkerMesh(0);
+  let packY = 0, packN = 0, shoeMaxY = -Infinity;
+  for (let i = 0; i < still.count; i++) {
+    const o = i * 9;
+    const col = [still.data[o + 6], still.data[o + 7], still.data[o + 8]].map((c) => Math.round(c * 255));
+    if (col.join() === '76,90,110') { packY += still.data[o + 1]; packN++; }
+    if (col.join() === '31,39,50') shoeMaxY = Math.max(shoeMaxY, still.data[o + 1]);
+  }
+  assert.ok(packN > 0 && packY / packN < -0.08, 'pack on the back');
+  assert.ok(shoeMaxY > 0.08, 'toes forward');
+  // Standing straight at swing 0; at full stride the right foot is ahead, the left behind.
+  const stride = buildWalkerMesh(1);
+  const { lo, hi } = bounds(stride);
+  assert.ok(hi[1] > 0.25 && lo[1] < -0.2, `stride reaches ${lo[1].toFixed(2)}..${hi[1].toFixed(2)}`);
+  assert.ok(hi[2] < bounds(still).hi[2], 'a spread stride lowers the figure so the feet stay down');
+});
+
+test('walker: the stride is a pure function of the distance walked, standing at the start', () => {
+  const h = 500;
+  assert.equal(walkerPhase(0, h), 0);
+  assert.equal(walkerSwing(0), 0);
+  const cycle = h * 0.9;
+  for (const d of [0.3, 123, 987.6, 4321]) {
+    assert.equal(walkerPhase(d, h), walkerPhase(d, h), 'deterministic');
+    assert.equal(walkerPhase(d + cycle * 3, h), walkerPhase(d, h), 'periodic over a cycle');
+    const k = walkerPhase(d, h);
+    assert.ok(Number.isInteger(k) && k >= 0 && k < WALKER_PHASES);
+  }
+  // A quarter cycle in: full stride.
+  assert.ok(Math.abs(walkerSwing(walkerPhase(cycle / 4 + 1e-6, h)) - 1) < 1e-9);
+  assert.equal(walkerPhase(100, 0), 0, 'no size, no stride');
+  assert.equal(walkerPhase(NaN, h), 0);
+  assert.ok(WALKER_HEIGHT > 0 && WALKER_HEIGHT < 1);
+});
+
+test('walker: upright on a slope and on an arc, yawed to the heading about the vertical', () => {
+  const kmLng = 111.32 * Math.cos((46 * Math.PI) / 180);
+  for (const heading of [0, 60, 135, 250]) {
+    const r = (heading * Math.PI) / 180;
+    const trail = polylinePath(
+      [[7.7, 46], [7.7 + (2 * Math.sin(r)) / kmLng, 46 + (2 * Math.cos(r)) / 110.57]],
+      'surface',
+    );
+    const level = roadPoseAt(trail, 0.5, undefined, 0, 2000, 0.1);
+    // Tilt the pose as `onSlope` would on a 30° hillside, then stand it up.
+    const radial = toEcef(...trail.pointAt(0.5), 0).map((v) => v / GLOBE_RADIUS_M) as Vec3;
+    const tilt = Math.PI / 6;
+    const tilted = {
+      ...level,
+      forward: level.forward.map((v, i) => v * Math.cos(tilt) + radial[i] * Math.sin(tilt)) as Vec3,
+      up: level.up.map((v, i) => v * Math.cos(tilt) - level.forward[i] * Math.sin(tilt)) as Vec3,
+    };
+    const pose = upright(tilted);
+    const [lng, lat] = fromEcef(pose.anchor);
+    const { up } = enuFrame(lng, lat);
+    const dotUp = pose.up[0] * up[0] + pose.up[1] * up[1] + pose.up[2] * up[2];
+    assert.ok(dotUp > 0.999999, `head up (${dotUp})`);
+    assert.ok(turnDeg(compassOf(pose.forward, lng, lat), heading) < 1, `faces ${heading}°`);
+    // Placed: the head is straight above the feet, the pack behind along the heading.
+    const mesh = buildWalkerMesh(0);
+    const out = new Float32Array(mesh.count * MESH_STRIDE);
+    meshVertices(mesh, pose, 100, out);
+    const world = placeVertices(mesh.data, 9, mesh.count, pose, 100);
+    let top = world[0], foot = world[0];
+    for (const p of world) {
+      if (Math.hypot(...p) > Math.hypot(...top)) top = p;
+      if (Math.hypot(...p) < Math.hypot(...foot)) foot = p;
+    }
+    const rise = Math.hypot(...top) - Math.hypot(...pose.anchor);
+    assert.ok(rise > 95 && rise < 101, `head ${rise.toFixed(1)} m above the anchor`);
+    assert.ok(Math.abs(Math.hypot(...foot) - Math.hypot(...pose.anchor)) < 1e-3, 'feet at the anchor height');
+  }
+  // On a flight arc (a walk without a routed trail), no pitch either.
+  const arc = legArc([7.7, 46], [7.8, 46.05]);
+  const p = upright(poseAt(arc, 0.3));
+  const radial = p.anchor.map((v) => v / Math.hypot(...p.anchor));
+  assert.ok(p.pitch === 0 && p.up.reduce((a, v, i) => a + v * radial[i], 0) > 0.999999);
+});
+
+test('walker: its shadow is cast along the light onto the ground plane, away from the light', () => {
+  const anchor = toEcef(7.7, 46, 1000);
+  const n = anchor.map((v) => v / Math.hypot(...anchor)) as Vec3;
+  const { east, north } = enuFrame(7.7, 46);
+  const l = [-0.35, 0.45, 1];
+  const ll = Math.hypot(...l);
+  const light = [0, 1, 2].map((i) => (east[i] * l[0] + north[i] * l[1] + n[i] * l[2]) / ll) as Vec3;
+  const head = anchor.map((v, i) => v + n[i] * 100) as Vec3;
+  const s = castOnPlane(head, anchor, n, light);
+  const d = s.map((v, i) => v - anchor[i]);
+  assert.ok(Math.abs(d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) < 1e-6, 'on the plane');
+  const e = d[0] * east[0] + d[1] * east[1] + d[2] * east[2];
+  const no = d[0] * north[0] + d[1] * north[1] + d[2] * north[2];
+  assert.ok(Math.abs(e - 35) < 0.01 && Math.abs(no + 45) < 0.01, `falls south-east, away from the light (${e}, ${no})`);
+  // A grazing light leaves the point alone rather than throwing it to infinity.
+  assert.deepEqual(castOnPlane(head, anchor, n, east), head);
 });
