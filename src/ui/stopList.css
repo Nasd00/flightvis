@@ -112,7 +112,7 @@
 .fv-leg-dist,
 .fv-leg-status { font-size: var(--fs-small); color: var(--muted); font-variant-numeric: tabular-nums; }
 .fv-leg-status { display: inline-flex; align-items: center; gap: var(--sp-1); }
-.fv-leg-failed { color: var(--accent-text); }
+.fv-leg-failed { color: var(--warn); }
 
 .fv-stop-foot { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
 
