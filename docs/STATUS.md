@@ -97,6 +97,11 @@ npm run build && npm test && npm run lint   # must be green before you start
    into a short hop holds the arrival up to 1.5 s (≈0.6 s in the 10,000 km→5 km case). A/B with
    `?adaptiveZoom=0`. Owner to judge; also whether home-zoom → hop (Pittsburgh→CMU) should extend too.
 
+7. ✅ **Band-change arrival dwell** — merged (#118, Refs #104). Any band change between consecutive
+   legs adds 500 ms + 125 ms/zoom level (cap 1.5 s) to the arrival dwell; camera changes
+   perspective while parked. Auto pacing only; `?adaptiveZoom=0` disables. Owner to judge values,
+   band-edge floor fade, manual pacing.
+
 **Next after those:** FV-25 (intro). #85 (globe colours)
 and #86 (controls revamp) have no body — need the owner's direction before an agent can run.
 
