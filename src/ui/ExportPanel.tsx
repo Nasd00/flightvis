@@ -26,6 +26,15 @@ import {
 import { useTimeline } from '../store/derived';
 import { Icon } from './icons';
 import { countRender } from './renderLog';
+import { SegmentedField, type SegmentedOption } from './Segmented';
+import { SelectField, type SelectOption } from './Select';
+
+// Aspect labels are long and there are four, so a menu; the three-way choices
+// are short and comparable, so every option stays visible as a segmented control.
+const ASPECT_OPTIONS: SelectOption<AspectId>[] = ASPECTS.map((a) => ({ value: a.id, label: a.label }));
+const RESOLUTION_OPTIONS: SegmentedOption<ResolutionId>[] = RESOLUTIONS.map((r) => ({ value: r.id, label: r.label }));
+const FPS_OPTIONS: SegmentedOption<number>[] = EXPORT_FPS_OPTIONS.map((f) => ({ value: f, label: `${f} fps` }));
+const QUALITY_OPTIONS: SegmentedOption<QualityId>[] = QUALITY_PRESETS.map((q) => ({ value: q.id, label: q.label }));
 
 interface Probe {
   /** The settings this probe answered for, so a stale answer reads as pending. */
@@ -89,33 +98,14 @@ export function ExportPanel() {
       <fieldset className="fv-group" disabled={exporting}>
         <legend>Output</legend>
 
-        <div className="fv-row">
-          <label className="fv-field">
-            <span>Frame</span>
-            <select className="fv-select" value={aspect} onChange={(e) => setAspect(e.target.value as AspectId)}>
-              {ASPECTS.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="fv-field">
-            <span>Resolution</span>
-            <select
-              className="fv-select"
-              value={resolution}
-              onChange={(e) => setResolution(e.target.value as ResolutionId)}
-            >
-              {RESOLUTIONS.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
+        <SelectField
+          label="Frame"
+          value={aspect}
+          options={ASPECT_OPTIONS}
+          onChange={setAspect}
+          disabled={exporting}
+        />
+        <SegmentedField label="Resolution" value={resolution} options={RESOLUTION_OPTIONS} onChange={setResolution} />
 
         <p className="fv-summary" aria-live="polite" aria-busy={!probed}>
           {size.width} × {size.height} px · {fps} fps · {encoder}
@@ -133,33 +123,8 @@ export function ExportPanel() {
         <div className="fv-more-body">
           <fieldset className="fv-group" disabled={exporting}>
             <legend>Encoding</legend>
-            <div className="fv-row">
-              <label className="fv-field">
-                <span>Frame rate</span>
-                <select className="fv-select" value={fps} onChange={(e) => setFps(Number(e.target.value))}>
-                  {EXPORT_FPS_OPTIONS.map((f) => (
-                    <option key={f} value={f}>
-                      {f} fps
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="fv-field">
-                <span>Quality</span>
-                <select
-                  className="fv-select"
-                  value={quality}
-                  onChange={(e) => setQuality(e.target.value as QualityId)}
-                >
-                  {QUALITY_PRESETS.map((q) => (
-                    <option key={q.id} value={q.id}>
-                      {q.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
+            <SegmentedField label="Frame rate" value={fps} options={FPS_OPTIONS} onChange={setFps} />
+            <SegmentedField label="Quality" value={quality} options={QUALITY_OPTIONS} onChange={setQuality} />
 
             <label className="fv-check">
               <input
