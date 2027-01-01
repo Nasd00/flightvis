@@ -18,6 +18,7 @@ import { test } from 'node:test';
 import {
   CAMERA_MODES,
   DEFAULT_CAMERA,
+  arrivalZoom,
   boundaryZoom,
   computeCamera,
   flightPeakZoom,
@@ -389,8 +390,9 @@ test('auto pacing: flights meet at one shared boundary zoom', () => {
   const tl = autoTimeline();
   const travel = tl.segments.filter((s) => s.kind === 'travel');
   for (let i = 1; i < travel.length; i++) {
-    // FV-51: an extended arrival hands over at the end of its extension.
-    const handover = travel[i].startMs + (travel[i].adaptiveDwellMs ?? 0);
+    // FV-51: an extended arrival hands over by departure — a zoom-in at the
+    // end of its extension, a zoom-out at the end of the hold.
+    const handover = travel[i].startMs + (travel[i].holdMs ?? 0);
     const end = autoPose(tl, handover - 1e-9, DEFAULT_CAMERA).zoom;
     const start = autoPose(tl, handover, DEFAULT_CAMERA).zoom;
     const shared = boundaryZoom(tl, i);
@@ -428,8 +430,9 @@ test('auto pacing: heading mode still turns once per leg, then holds', () => {
   const tl = autoTimeline();
   const opts = options('heading');
   for (const seg of tl.segments.filter((s) => s.kind === 'travel')) {
-    const held = autoPose(tl, seg.startMs + seg.durationMs * 0.55, opts).bearing;
-    const late = autoPose(tl, seg.startMs + seg.durationMs * 0.99, opts).bearing;
+    // Fractions of the flight, after any (FV-51) arrival hold.
+    const held = autoPose(tl, flightAtU(seg, 0.55), opts).bearing;
+    const late = autoPose(tl, flightAtU(seg, 0.99), opts).bearing;
     assert.ok(Math.abs(bearingDelta(held, late)) < 1e-9, 'holds after the turn');
   }
 });
@@ -545,6 +548,21 @@ function joins(tl: Timeline): number[] {
   return out;
 }
 
+/**
+ * Touchdowns where zoom legitimately keeps moving: an arrival FV-51 extended
+ * for a zoom-in, whose late blend runs on through the extension. There the
+ * join must be C1 (both sides agree) rather than at rest.
+ */
+function movingJoins(tl: Timeline): Set<number> {
+  return new Set(
+    tl.segments
+      .filter((s) => s.kind === 'travel' && s.adaptiveDwellMs && boundaryZoom(tl, s.legIndex) > arrivalZoomBefore(tl, s))
+      .map((s) => s.startMs),
+  );
+}
+/** Zoom the moment before a segment starts. */
+const arrivalZoomBefore = (tl: Timeline, s: Segment) => zoomAt(tl, s.startMs - 1e-6);
+
 test('zoom is continuous and C1 at every boundary, both pacing modes', () => {
   // One-sided slopes, in zoom levels per ms, over a 0.5 ms step. Every curve
   // has zero slope at its ends, so both sides must read ~0 and agree; the old
@@ -553,6 +571,7 @@ test('zoom is continuous and C1 at every boundary, both pacing modes', () => {
   for (const stops of [MIXED, STOPS]) {
     for (const pacing of BOTH) {
       const tl = paced(stops, pacing);
+      const moving = movingJoins(tl);
       for (const mode of ['follow', 'heading', 'orbit'] as CameraMode[]) {
         const opts = options(mode);
         for (const b of joins(tl)) {
@@ -561,10 +580,10 @@ test('zoom is continuous and C1 at every boundary, both pacing modes', () => {
           assert.ok(jump < 1e-5, `${pacing}/${mode} @${b.toFixed(1)}: C0 jump ${jump}`);
           const left = (z(b - 1e-6) - z(b - h)) / h;
           const right = (z(b + h) - z(b + 1e-6)) / h;
-          assert.ok(
-            Math.abs(left) < 2e-4 && Math.abs(right) < 2e-4,
-            `${pacing}/${mode} @${b.toFixed(1)}: slopes ${left} | ${right}`,
-          );
+          const ok = moving.has(b)
+            ? Math.abs(left - right) < 1e-4
+            : Math.abs(left) < 2e-4 && Math.abs(right) < 2e-4;
+          assert.ok(ok, `${pacing}/${mode} @${b.toFixed(1)}: slopes ${left} | ${right}`);
         }
       }
     }
@@ -754,8 +773,11 @@ test('home zoom: a hop zooms in only below MEDIUM_LEG_KM, and closes in around i
       const hop = travels(tl)[1];
       const target = legZoomFor(tl, 1);
       const half = HOME_ZOOM + ANTICIPATION_IN * (target - HOME_ZOOM);
-      // Closes in ANTICIPATION_IN of the way before the hop, holds it, lands as far.
-      assert.ok(Math.abs(zoomAt(tl, hop.startMs) - half) < 1e-9, `${km} km: arrival before the hop`);
+      // Closes in ANTICIPATION_IN of the way before the hop, holds it, lands as
+      // far. Auto pacing parks on the band change (FV-51) and departs at the
+      // hop's own framing.
+      const departs = pacing === 'auto' ? target : half;
+      assert.ok(Math.abs(zoomAt(tl, flightAtU(hop, 0)) - departs) < 1e-9, `${km} km: arrival before the hop`);
       assert.ok(Math.abs(zoomAt(tl, at(hop, 0.5)) - target) < 0.01, `${km} km: peak on the hop`);
       assert.ok(target > HOME_ZOOM, `${km} km zooms in`);
       // ...and is back at home by the end of the medium leg that follows.
@@ -795,14 +817,17 @@ test('home zoom: anticipation — a short hop between long flights never zooms i
   for (const pacing of BOTH) {
     const tl = paced(trip, pacing);
     const hop = travels(tl)[1];
-    const a = zoomAt(tl, at(hop, 0));
-    const b = zoomAt(tl, at(hop, 1));
+    const a = zoomAt(tl, flightAtU(hop, 0));
+    const b = zoomAt(tl, flightAtU(hop, 1));
     for (let k = 0; k <= 50; k++) {
-      const z = zoomAt(tl, at(hop, k / 50));
+      const z = zoomAt(tl, flightAtU(hop, k / 50));
       assert.ok(z <= Math.max(a, b) + 1e-9, `${pacing}: zoomed in mid-hop (${z} > ${Math.max(a, b)})`);
     }
-    // Wide, but (FV-36) no wider than the hop's own framing allows.
-    assert.ok(Math.max(a, b) < HOME_ZOOM - 0.5, `${pacing}: stays wide across the hop`);
+    // Wide, but (FV-36) no wider than the hop's own framing allows. Auto
+    // pacing parks on each band change (FV-51): the hop departs at its own
+    // framing, and lands on the anticipation of the long leg after it.
+    if (pacing === 'auto') assert.ok(Math.abs(a - legZoomFor(tl, 1)) < 1e-9, 'auto: departs framed');
+    else assert.ok(Math.max(a, b) < HOME_ZOOM - 0.5, `${pacing}: stays wide across the hop`);
     assert.ok(Math.min(a, b) >= HOME_ZOOM - ANTICIPATION_MAX - 1e-9, `${pacing}: hop stays visible`);
   }
   // Two long legs back to back: the stop between them stays at the less wide.
@@ -821,6 +846,7 @@ test('home zoom: C0 and C1 at every boundary on medium and short-hop trips, both
   for (const stops of [MEDIUM_TRIP, hops]) {
     for (const pacing of BOTH) {
       const tl = paced(stops, pacing);
+      const moving = movingJoins(tl);
       for (const mode of CHASE) {
         const opts = options(mode);
         for (const b of joins(tl)) {
@@ -828,7 +854,10 @@ test('home zoom: C0 and C1 at every boundary on medium and short-hop trips, both
           assert.ok(Math.abs(z(b + 1e-6) - z(b - 1e-6)) < 1e-5, `${pacing}/${mode} @${b}: C0`);
           const left = (z(b - 1e-6) - z(b - h)) / h;
           const right = (z(b + h) - z(b + 1e-6)) / h;
-          assert.ok(Math.abs(left) < 2e-4 && Math.abs(right) < 2e-4, `${pacing}/${mode} @${b}: ${left} | ${right}`);
+          const ok = moving.has(b)
+            ? Math.abs(left - right) < 1e-4
+            : Math.abs(left) < 2e-4 && Math.abs(right) < 2e-4;
+          assert.ok(ok, `${pacing}/${mode} @${b}: ${left} | ${right}`);
         }
       }
     }
@@ -1051,8 +1080,10 @@ test('FV-36: a much longer next leg never pre-zooms the current leg past its cap
           const km = tl.legs[seg.legIndex].distanceKm;
           if (km > 1000) continue; // the short legs either side of the long one
           const floor = legTargetZoom(km) - ANTICIPATION_MAX;
+          // The flight itself: an FV-51 hold ahead of it belongs to the
+          // perspective change at the stop, not to this leg.
           for (let k = 0; k <= 60; k++) {
-            const z = zoomAt(tl, at(seg, k / 60), opts);
+            const z = zoomAt(tl, flightAtU(seg, k / 60), opts);
             assert.ok(z >= floor - 1e-9, `${stops[2].name} ${pacing}/${mode} leg ${seg.legIndex} k=${k}: ${z} < ${floor}`);
           }
         }
@@ -1080,7 +1111,9 @@ test('FV-36: the remaining zoom-out completes within the long leg, progressing w
 test('FV-36: the cap is soft — no hard clamp as the next leg grows', () => {
   // Stop zoom after a 300 km leg, as the next leg grows: strictly decreasing,
   // never below the cap, and smooth (no kink: slope changes gradually).
-  const B = (b: number) => boundaryZoom(paced(shortLongShort(300, b), 'auto'), 1);
+  // What the 300 km flight lands on: since FV-51's band-change dwell the stop
+  // then widens to the long leg's framing while parked (`boundaryZoom`).
+  const B = (b: number) => arrivalZoom(paced(shortLongShort(300, b), 'auto'), 1);
   const floor = legTargetZoom(300) - ANTICIPATION_MAX;
   let prev = Infinity;
   let prevSlope: number | null = null;
@@ -1528,19 +1561,10 @@ test('FV-51: zoom is continuous through landing and the extension; scrub = play'
   assert.deepEqual(backward, forward);
 });
 
-test('FV-51: ordinary trips, the intro and the outro are unchanged', () => {
-  const REF_TRIP = [
-    stop('State College', [-77.86, 40.7934]),
-    stop('Pittsburgh', [-79.9959, 40.4406]),
-    stop('CMU', [-79.9428, 40.4433]),
-    stop('State College 2', [-77.86, 40.7934]),
-    stop('UVA', [-78.508, 38.0336]),
-    stop('DC', [-77.0369, 38.9072]),
-    stop('State College 3', [-77.86, 40.7934]),
-    stop('LAX', [-118.4085, 33.9416]),
-  ];
+test('FV-51: trips that never change band, the intro and the outro are unchanged', () => {
   const opts = { ...DEFAULT_CAMERA, startingZoomIn: true, endingZoomOut: true };
-  for (const stops of [REF_TRIP, MIXED]) {
+  // All long legs; all medium legs.
+  for (const stops of [STOPS, MEDIUM_TRIP]) {
     const on = autoAB(stops, true);
     const off = autoAB(stops, false);
     assert.equal(on.totalMs, off.totalMs);
@@ -1568,4 +1592,77 @@ test('FV-51: ordinary trips, the intro and the outro are unchanged', () => {
     assert.ok(Math.abs(a.zoom - b.zoom) < 1e-6, `outro zoom at ${u}`);
     assert.ok(Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]) < 1e-4, `outro centre at ${u}`);
   }
+});
+
+/* --------------------- band-change dwell (FV-51 follow-up, 2027-01-01) */
+
+/** Three legs along the equator: `a` km, `b` km, `c` km. */
+const threeLegs = (a: number, b: number, c: number) => [
+  stop('A', [0, 0]),
+  stop('B', [kmDeg(a), 0]),
+  stop('C', [kmDeg(a + b), 0]),
+  stop('D', [kmDeg(a + b + c), 0.3]),
+];
+
+test('FV-51: a band change parks the camera and the next leg departs at its own framing', () => {
+  // [inbound, outbound] across every band pair, both directions.
+  const pairs = [
+    [5, 300], [300, 5], [300, 5000], [5000, 300], [5, 8000], [8000, 5], [40, 150], [150, 40],
+  ];
+  for (const [a, b] of pairs) {
+    const tl = autoAB(threeLegs(a, b, b), true);
+    const next = travels(tl)[1];
+    assert.ok((next.adaptiveDwellMs ?? 0) > 0, `${a} → ${b}: parked`);
+    const depart = flightAtU(next, 0);
+    const z = zoomAt(tl, depart);
+    assert.ok(Math.abs(z - legZoomFor(tl, 1)) <= DEPARTURE_FRAMING_TOLERANCE, `${a} → ${b}: ${z} at departure vs ${legZoomFor(tl, 1)}`);
+    // Zoom is at rest as the next flight leaves (no carried motion into it).
+    const v = (zoomAt(tl, depart + 0.5) - zoomAt(tl, depart - 0.5)) / 1;
+    assert.ok(Math.abs(v) < 2e-4, `${a} → ${b}: moving at departure (${v}/ms)`);
+  }
+});
+
+test('FV-51: a zoom-out happens parked — touchdown as before, monotone, at rest at both ends', () => {
+  for (const [a, b] of [[5, 300], [300, 5000], [5, 8000], [40, 150]]) {
+    const on = autoAB(threeLegs(a, b, b), true);
+    const off = autoAB(threeLegs(a, b, b), false);
+    const next = travels(on)[1];
+    const hold = next.holdMs!;
+    // The inbound flight is untouched: it lands on FV-37's anticipation.
+    const inOn = travels(on)[0];
+    const inOff = travels(off)[0];
+    for (let k = 0; k <= 20; k++) {
+      assert.ok(Math.abs(zoomAt(on, flightAtU(inOn, k / 20)) - zoomAt(off, flightAtU(inOff, k / 20))) < 1e-9, `${a} → ${b}: inbound changed`);
+    }
+    assert.ok(Math.abs(zoomAt(on, next.startMs) - arrivalZoom(on, 1)) < 1e-9);
+    assert.ok(arrivalZoom(on, 1) > boundaryZoom(on, 1), `${a} → ${b}: widens`);
+    // Monotone zoom-out across the hold, within FV-37's rate cap.
+    let prev = Infinity;
+    let peak = 0;
+    for (let k = 0; k <= 200; k++) {
+      const t = next.startMs + (hold * k) / 200;
+      const z = zoomAt(on, t);
+      assert.ok(z <= prev + 1e-12, `${a} → ${b}: zoom-out reversed`);
+      if (k > 0) peak = Math.max(peak, ((prev - z) / (hold / 200)) * 1000);
+      prev = z;
+    }
+    assert.ok(peak <= MAX_ZOOM_RATE * 1000, `${a} → ${b}: ${peak.toFixed(1)} levels/s`);
+    // At rest at touchdown.
+    const v0 = zoomAt(on, next.startMs + 0.5) - zoomAt(on, next.startMs - 0.5);
+    assert.ok(Math.abs(v0) < 2e-4, `${a} → ${b}: moving at touchdown`);
+  }
+});
+
+test('FV-51: same-band stops keep the plain late blend; manual pacing is unchanged', () => {
+  const trip = threeLegs(300, 600, 5000); // medium → medium → long
+  const on = autoAB(trip, true);
+  const off = autoAB(trip, false);
+  assert.equal(travels(on)[1].adaptiveDwellMs, undefined, 'medium → medium: not parked');
+  assert.ok((travels(on)[2].adaptiveDwellMs ?? 0) > 0, 'medium → long: parked');
+  // Up to the band change the two timelines agree pose for pose.
+  const until = travels(on)[2].startMs;
+  for (let t = 0; t < until; t += 37) assert.deepEqual(poseAt(on, t, DEFAULT_CAMERA).zoom, poseAt(off, t, DEFAULT_CAMERA).zoom);
+  const manual = paced(trip, 'manual');
+  const manualOff = buildTimeline(trip, buildLegs(trip), { ...OPTS, pacing: 'manual', adaptiveZoom: false });
+  assert.deepEqual(manual.segments, manualOff.segments);
 });
