@@ -31,6 +31,13 @@ export const DAMPING_TAU_MS = 80;
 export const ZOOM_DAMPING_TAU_MS = 110;
 
 /**
+ * Time constant of the same damper applied to the pitch timeline (FV-54), ms:
+ * σ = 2τ = 300 ms. Longer than zoom's, so the tilt into and out of a walk
+ * reads as one slow swing rather than following the ramp's corners.
+ */
+export const PITCH_DAMPING_TAU_MS = 150;
+
+/**
  * Lead room, as a fraction of the frame's short side: how far ahead of the
  * aircraft's direction of travel the framing centre sits.
  */

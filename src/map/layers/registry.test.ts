@@ -32,7 +32,7 @@ import { test } from 'node:test';
 import type { Map as MLMap } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
 
-import { RouteLayers, THEMES, VehicleLayer, drapedPayload, type SceneState } from './index';
+import { RouteLayers, THEMES, VehicleLayer, type SceneState } from './index';
 import {
   AHEAD_WIDTH_RATIO,
   ROUTE_CASING,
@@ -821,19 +821,4 @@ test('a style reload with the look-ahead on rebuilds it under the casing', () =>
   map.reloadStyle();
   layers.install();
   assert.ok(map.getLayer('fv-route-ahead'));
-});
-
-test('terrain drape payload keeps surface legs at their index and empties flights', () => {
-  const paths = [
-    { kind: 'arc' },
-    { kind: 'surface' },
-    { kind: 'surface' },
-  ] as unknown as Parameters<typeof drapedPayload>[1];
-  const a: [number, number][] = [[0, 0], [1, 1]];
-  const b: [number, number][] = [[1, 1], [1.01, 1]];
-  const c: [number, number][] = [[1.01, 1], [1.02, 1]];
-  const out = drapedPayload({ travelled: [a, b], ahead: [c], legCount: 3 }, paths);
-  assert.deepEqual(out.travelled, [[], b]);
-  assert.deepEqual(out.ahead, [c], 'ahead is offset to leg 2, a surface leg');
-  assert.deepEqual(drapedPayload({ travelled: [a], ahead: [], legCount: 3 }, undefined).travelled, []);
 });

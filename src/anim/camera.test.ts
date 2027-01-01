@@ -51,6 +51,13 @@ import {
   buildZoomTimeline,
   SCHEDULED_ZOOM_RATE_TOLERANCE,
   zoomKeyframes,
+  pitchKeyframes,
+  buildPitchTimeline,
+  walkPitch,
+  WALK_PITCH,
+  WALK_MAX_ZOOM,
+  WALK_HOLD_END,
+  LEG_HOLD_WINDOW,
   type CameraMode,
   type CameraOptions,
   type OverviewFrame,
@@ -1722,4 +1729,130 @@ test('FV-53: car legs on roads keep their zoom timeline continuous', () => {
   const { v, a } = zoomProfile(tl);
   assert.ok(Math.max(...v.map(Math.abs)) <= MAX_ZOOM_SPEED);
   assert.ok(Math.max(...a.map(Math.abs)) <= MAX_ZOOM_ACCEL);
+});
+
+/* ------------------------------------------- walking camera (FV-54) */
+
+const walkStop = (name: string, coord: [number, number]): Stop => ({ ...stop(name, coord), mode: 'walk' });
+/** plane → walk → plane, the issue's two hikes. */
+const WALK_TRIPS = {
+  yosemite: [stop('SFO', [-122.379, 37.6213]), stop('Valley', [-119.5877, 37.7485]), walkStop('Glacier', [-119.5738, 37.7306]), stop('LAX', [-118.4085, 33.9416])],
+  zermatt: [stop('ZRH', [8.5492, 47.4582]), stop('Zermatt', [7.7491, 46.0207]), walkStop('Gornergrat', [7.7845, 45.9833]), stop('GVA', [6.1432, 46.2044])],
+  twoWalks: [stop('SFO', [-122.379, 37.6213]), stop('Valley', [-119.5877, 37.7485]), walkStop('Glacier', [-119.5738, 37.7306]), walkStop('Sentinel', [-119.5837, 37.7126]), stop('LAX', [-118.4085, 33.9416])],
+};
+const walkTl = (stops: Stop[], pacing: 'auto' | 'manual' = 'auto') =>
+  buildTimeline(stops, buildLegs(stops), { ...OPTS, outroMs: OUTRO_MS, pacing });
+const pitchAt = (tl: Timeline, t: number, opts: CameraOptions = DEFAULT_CAMERA) => poseAt(tl, t, opts).pitch;
+const flyAt = (seg: Segment, d: number) => {
+  const hold = seg.holdMs ?? 0;
+  return seg.startMs + hold + d * (seg.durationMs - hold);
+};
+
+test('FV-54: walks are framed tilted and close; other legs keep their framing', () => {
+  assert.equal(walkPitch(DEFAULT_CAMERA.pitch), WALK_PITCH);
+  for (const [name, stops] of Object.entries(WALK_TRIPS)) {
+    for (const pacing of ['auto', 'manual'] as const) {
+      const tl = walkTl(stops, pacing);
+      const planes = stops.map((s) => ({ ...s, mode: 'plane' as const }));
+      const plain = walkTl(planes, pacing);
+      for (const seg of travels(tl)) {
+        const i = seg.legIndex;
+        if (tl.legs[i].transport.mode !== 'walk') {
+          assert.equal(legZoomFor(tl, i), legZoomFor(plain, i), `${name} leg ${i}: non-walk target unchanged`);
+          continue;
+        }
+        const z = legZoomFor(tl, i);
+        assert.ok(z > legZoomFor(plain, i) + 0.5 && z <= WALK_MAX_ZOOM, `${name} leg ${i}: walk zoom ${z}`);
+        // Mid-walk: at the walk's pitch and framing.
+        const mid = poseAt(tl, flyAt(seg, 0.5), DEFAULT_CAMERA);
+        assert.ok(Math.abs(mid.pitch - WALK_PITCH) < 0.5, `${name} ${pacing}: mid-walk pitch ${mid.pitch}`);
+        assert.ok(Math.abs(mid.zoom - z) < 0.3, `${name} ${pacing}: mid-walk zoom ${mid.zoom} vs ${z}`);
+      }
+    }
+  }
+});
+
+test('FV-54: pitch only changes around walk legs', () => {
+  // No walk: the configured pitch, exactly, from the end of the intro to the outro.
+  for (const stops of [...Object.values(FV53_TRIPS), MIXED, CLUSTER]) {
+    const tl = autoAB(stops, true);
+    for (let t = tl.segments[0].durationMs; t <= tl.segments.at(-1)!.startMs; t += 37) {
+      assert.equal(pitchAt(tl, t), DEFAULT_CAMERA.pitch);
+    }
+  }
+  // With a walk: the configured pitch over the flights' own hold windows
+  // away from the walk, and where the tilt moves it moves only next to a walk.
+  for (const [name, stops] of Object.entries(WALK_TRIPS)) {
+    const tl = walkTl(stops);
+    const keys = pitchKeyframes(tl);
+    for (let k = 1; k < keys.length; k++) assert.ok(keys[k].startMs >= keys[k - 1].endMs - 1e-6, 'in time order');
+    const first = travels(tl)[0];
+    const last = travels(tl).at(-1)!;
+    const a = pitchAt(tl, flyAt(first, LEG_HOLD_WINDOW[0]));
+    const b = pitchAt(tl, flyAt(last, (LEG_HOLD_WINDOW[0] + LEG_HOLD_WINDOW[1]) / 2));
+    // Within 1°: the damper rounds a short flight's hold window.
+    assert.ok(Math.abs(a - 30) < 1 && Math.abs(b - 30) < 1, `${name}: flights at ${a}, ${b}`);
+    for (let t = 0; t < tl.totalMs; t += 20) {
+      const p = pitchAt(tl, t);
+      if (Math.abs(p - 30) < 1e-6 || t < tl.segments[0].durationMs || t > tl.segments.at(-1)!.startMs) continue;
+      const seg = sampleFrame(tl, t)!.segment;
+      const leg = seg.kind === 'travel' ? seg.legIndex : seg.stopIndex;
+      const nearWalk = [leg - 1, leg, leg + 1].some((i) => tl.legs[i]?.transport.mode === 'walk');
+      assert.ok(nearWalk, `${name}: pitch ${p} at ${t} ms, away from any walk`);
+    }
+  }
+});
+
+test('FV-54: zoom and pitch are smooth around walks — no stalls, no reversals, within FV-53 bounds', () => {
+  for (const [name, stops] of Object.entries(WALK_TRIPS)) {
+    for (const zoomOutDwell of [true, false]) {
+      const tl = buildTimeline(stops, buildLegs(stops), { ...OPTS, outroMs: OUTRO_MS, pacing: 'auto', zoomOutDwell });
+      const { v, a, moves, dt } = zoomProfile(tl);
+      assert.ok(Math.max(...v.map(Math.abs)) <= MAX_ZOOM_SPEED, `${name}: zoom speed`);
+      assert.ok(Math.max(...a.map(Math.abs)) <= MAX_ZOOM_ACCEL, `${name}: zoom accel`);
+      for (let k = 1; k < moves.length; k++) {
+        const [p, q] = [moves[k - 1], moves[k]];
+        assert.ok(p.sign !== q.sign || (q.start - p.end) * dt >= 400, `${name}: zoom move split`);
+        if (p.sign !== q.sign) assert.ok(Math.min(Math.abs(p.dz), Math.abs(q.dz)) >= 1.5, `${name}: zoom reversal`);
+      }
+      // Pitch: one rise into the walk(s), one fall after — monotone either side of the peak.
+      const from = tl.segments[0].durationMs;
+      const to = tl.segments.at(-1)!.startMs;
+      const p: number[] = [];
+      for (let t = from; t <= to; t += 1000 / 60) p.push(pitchAt(tl, t));
+      const peak = p.indexOf(Math.max(...p));
+      for (let i = 1; i < p.length; i++) {
+        const d = p[i] - p[i - 1];
+        assert.ok(i <= peak ? d >= -1e-9 : d <= 1e-9, `${name}: pitch reverses at ${i}`);
+        assert.ok(Math.abs(d) * 60 <= 60, `${name}: pitch ${Math.abs(d) * 60}°/s`);
+      }
+      // The tilt has arrived before the walker moves off, and the close framing holds most of the hike.
+      for (const seg of travels(tl).filter((s) => tl.legs[s.legIndex].transport.mode === 'walk')) {
+        assert.ok(pitchAt(tl, flyAt(seg, 0)) > WALK_PITCH - 2, `${name}: departs at ${pitchAt(tl, flyAt(seg, 0))}°`);
+        assert.ok(Math.abs(zoomAt(tl, flyAt(seg, WALK_HOLD_END - 0.1)) - legZoomFor(tl, seg.legIndex)) < 0.15);
+      }
+    }
+  }
+});
+
+test('FV-54: the pitch timeline is pure and cached; scrub = play; the intro and outro start from it', () => {
+  const tl = walkTl(WALK_TRIPS.zermatt);
+  assert.deepEqual(buildPitchTimeline(tl, 30), buildPitchTimeline(tl, 30));
+  const times = Array.from({ length: 500 }, (_, k) => (k / 499) * tl.totalMs);
+  const forward = times.map((t) => poseAt(tl, t, DEFAULT_CAMERA));
+  const backward = [...times].reverse().map((t) => poseAt(tl, t, DEFAULT_CAMERA)).reverse();
+  assert.deepEqual(forward, backward);
+  // A trip that opens with a walk lands the intro on the walk's tilt; one that ends on a walk pulls back from it.
+  const opening = walkTl([stop('Valley', [-119.5877, 37.7485]), walkStop('Glacier', [-119.5738, 37.7306]), stop('LAX', [-118.4085, 33.9416])]);
+  assert.ok(Math.abs(pitchAt(opening, opening.segments[0].durationMs - 1) - WALK_PITCH) < 0.5);
+  assert.equal(pitchAt(opening, 0), 0);
+  const ending = walkTl([stop('SFO', [-122.379, 37.6213]), stop('Valley', [-119.5877, 37.7485]), walkStop('Glacier', [-119.5738, 37.7306])]);
+  const outro = ending.segments.at(-1)!;
+  assert.ok(Math.abs(pitchAt(ending, outro.startMs + 1) - WALK_PITCH) < 1);
+  assert.ok(pitchAt(ending, ending.totalMs) < 0.5);
+  // A 9:16 frame's reduced tilt reduces the walk's too.
+  const tall = { ...DEFAULT_CAMERA, viewport: { width: 1080, height: 1920 } };
+  const seg = travels(tl)[1];
+  const tallPitch = pitchAt(tl, flyAt(seg, 0.5), tall);
+  assert.ok(tallPitch < WALK_PITCH && tallPitch > pitchAt(tl, flyAt(travels(tl)[0], 0.4), tall));
 });

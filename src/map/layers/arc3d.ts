@@ -40,6 +40,18 @@
  * behind the globe exactly as a flight's. Flights (`kind: 'arc'`, or no path
  * at all) take the unchanged pre-FV-44 code path.
  *
+ * **Surface legs on 3D terrain (FV-54).** While terrain is on, a surface leg
+ * rides the relief: each vertex is lifted to the ground height MapLibre draws
+ * under it (`getDrawnElevationForLngLat`, exaggeration included) plus
+ * `SURFACE_LIFT_PX` of screen height, so the line sits on the slope instead of
+ * at sea level inside it, and never z-fights the surface it lies on. The leg
+ * being walked is drawn twice: its stretches hidden behind a ridge as a ghost
+ * (`SURFACE_GHOST_OPACITY`), then the visible ones over it, so a trail that
+ * climbs the far side of a ridge still reads. Progress stays a uniform, so
+ * the line reaches exactly as far as the walker on every frame. (Before FV-54
+ * a draped MapLibre line layer drew them, whose data arrived a worker
+ * round-trip late and which a ridge hid outright.)
+ *
  * **Reciprocal and repeated flights (FV-42).** Flights that share an endpoint
  * pair are fanned sideways by `legOffsets()`, tapered to zero at the stops, so
  * an outbound and its return stay distinct; flown legs before the current one
@@ -169,6 +181,58 @@ export interface ArcGeometry {
   data: Float32Array;
   /** Vertex range of each leg in `data`, in leg order. */
   ranges: Array<{ first: number; count: number; km: number }>;
+}
+
+/**
+ * FV-54: lift of a surface leg above the drawn relief, CSS px of screen height
+ * at the camera centre (converted to metres per frame, so it is the same
+ * fraction of the frame at any zoom and output size). Covers the gap between
+ * MapLibre's terrain mesh and the DEM sampled at each vertex, and the chord
+ * between two vertices across a convex slope, without visibly floating.
+ */
+export const SURFACE_LIFT_PX = 3;
+
+/** FV-54: opacity of the stretches of the current surface leg hidden behind the relief. */
+export const SURFACE_GHOST_OPACITY = 0.4;
+
+/** Floats per vertex in the ground buffer: ground metres under the vertex, its previous and its next sample. */
+export const GROUND_STRIDE = 3;
+
+/**
+ * FV-54: write the ground heights of a surface leg's strip into `out`, from
+ * vertex `first`: for each sample, `[own, previous, next]` (the neighbours
+ * clamped at the ends, as `buildArcGeometry` clamps them) on both of its
+ * vertices. `groundAt` gives metres or `undefined` where no drawn tile has
+ * data (taken as 0, the pre-terrain height); `lift` is added to each.
+ */
+export function writeSurfaceGround(
+  points: ReadonlyArray<LngLat>,
+  groundAt: (p: LngLat) => number | undefined,
+  lift: number,
+  out: Float32Array,
+  first: number,
+): void {
+  const n = points.length;
+  const g = new Float64Array(n);
+  for (let k = 0; k < n; k++) {
+    const m = groundAt(points[k]);
+    g[k] = (typeof m === 'number' && Number.isFinite(m) ? m : 0) + lift;
+  }
+  for (let k = 0; k < n; k++) {
+    const prev = g[Math.max(0, k - 1)];
+    const next = g[Math.min(n - 1, k + 1)];
+    for (let side = 0; side < 2; side++) {
+      const o = (first + 2 * k + side) * GROUND_STRIDE;
+      out[o] = g[k];
+      out[o + 1] = prev;
+      out[o + 2] = next;
+    }
+  }
+}
+
+/** Metres per CSS pixel at the camera centre (512 px tiles), for `SURFACE_LIFT_PX`. */
+export function liftMetres(px: number, zoom: number, lat: number): number {
+  return (px * 2 * Math.PI * EARTH_RADIUS_M * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** zoom);
 }
 
 /**
@@ -398,11 +462,10 @@ export interface ArcPayload {
   /** FV-44: the timeline's distance fraction along leg `complete` (`FrameState.pathS`). */
   headS?: number;
   /**
-   * 3D terrain is on this frame: surface legs are draped on the relief by a
-   * MapLibre line layer instead (`RouteLayers`), so this layer skips them —
-   * drawn here they would sit at sea level, under the ground.
+   * 3D terrain is on this frame: surface legs ride the relief, and the current
+   * one shows through ridges as a ghost (FV-54).
    */
-  drapeSurface?: boolean;
+  terrain?: boolean;
 }
 
 export const NO_ARCS: ArcPayload = { stops: [], legCount: 0, complete: 0, head: null };
@@ -419,7 +482,7 @@ export function arcPayloadFrom(
   vehicle: LngLat | null,
   paths?: ReadonlyArray<LegPath>,
   headS?: number,
-  drapeSurface = false,
+  terrain = false,
 ): ArcPayload {
   const legs = Math.max(0, Math.min(legCount, stops.length - 1));
   if (legs === 0) return NO_ARCS;
@@ -429,7 +492,7 @@ export function arcPayloadFrom(
   const out: ArcPayload = { stops, legCount: legs, complete: Math.min(complete, legs), head: vehicle };
   if (paths) out.paths = paths;
   if (headS !== undefined) out.headS = headS;
-  if (drapeSurface) out.drapeSurface = true;
+  if (terrain) out.terrain = true;
   return out;
 }
 
@@ -477,17 +540,15 @@ export function arcDraws(p: ArcPayload, showAhead: boolean): ArcDraw[] {
   const aheadFrom = inFlight ? p.complete + 1 : p.complete;
   if (showAhead) {
     for (let i = aheadFrom; i < p.legCount; i++) {
-      if (p.drapeSurface && isSurfaceLeg(p.paths, i)) continue;
       out.push({ leg: i, progress: 1, style: 'ahead' });
     }
   }
   // The current leg is the one in flight, or at rest the one just landed.
   const current = inFlight ? p.complete : p.complete - 1;
   for (let i = 0; i < p.complete; i++) {
-    if (p.drapeSurface && isSurfaceLeg(p.paths, i)) continue;
     out.push(i === current ? { leg: i, progress: 1, style: 'flown' } : { leg: i, progress: 1, style: 'flown', past: true });
   }
-  if (inFlight && p.head && !(p.drapeSurface && isSurfaceLeg(p.paths, p.complete))) {
+  if (inFlight && p.head) {
     out.push({ leg: p.complete, progress: legHeadProgress(p, p.complete, p.head), style: 'flown' });
   }
   return out;
@@ -564,6 +625,8 @@ const ATTRS: ReadonlyArray<readonly [string, number, number]> = [
   ['a_side', 1, 9],
   ['a_s', 1, 10],
 ];
+/** FV-54: the ground buffer's attribute, at the location after `ATTRS`. */
+const GROUND_ATTR = 'a_ground';
 
 const vertexSource = (prelude: string, define: string): string => `#version 300 es
 ${prelude}
@@ -571,18 +634,21 @@ ${define}
 ${PROJECT_3D_GLSL}
 in vec2 a_pos; in float a_elev; in vec3 a_prev; in vec3 a_next;
 in float a_side; in float a_s;
+in vec3 a_ground;         // FV-54: ground metres under this, previous, next sample (surface legs on terrain)
 uniform vec2 u_viewport;
 uniform float u_half;
 uniform vec2 u_lift;      // 3D terrain: ground metres under the leg's two stops
+uniform float u_surface_lift; // FV-54: metres above the sampled ground, surface legs on terrain
 out float v_s; out float v_px;
 vec2 toScreen(vec4 c) { return (c.xy / c.w) * u_viewport * 0.5; }
 void main() {
   // Lifted linearly from one stop's ground to the other's, so an arc meets the
   // relief at its stops instead of ending under it. Zero without terrain.
   float lift = mix(u_lift.x, u_lift.y, a_s);
-  vec4 cur = projectArc3D(a_pos, a_elev + lift);
-  vec4 prv = projectArc3D(a_prev.xy, a_prev.z + lift);
-  vec4 nxt = projectArc3D(a_next.xy, a_next.z + lift);
+  vec3 ground = a_ground + u_surface_lift;
+  vec4 cur = projectArc3D(a_pos, a_elev + lift + ground.x);
+  vec4 prv = projectArc3D(a_prev.xy, a_prev.z + lift + ground.y);
+  vec4 nxt = projectArc3D(a_next.xy, a_next.z + lift + ground.z);
   vec2 d = toScreen(nxt) - toScreen(prv);
   vec2 dir = length(d) > 1e-6 ? normalize(d) : vec2(1.0, 0.0);
   vec2 n = vec2(-dir.y, dir.x);
@@ -656,7 +722,7 @@ export function setProjectionUniforms(
 
 const UNIFORMS = [
   'u_viewport', 'u_half', 'u_progress', 'u_core', 'u_blur',
-  'u_dashes', 'u_dash_on', 'u_color', 'u_casing', 'u_lift',
+  'u_dashes', 'u_dash_on', 'u_color', 'u_casing', 'u_lift', 'u_surface_lift',
   ...Object.values(PROJECTION_UNIFORMS),
 ] as const;
 
@@ -671,8 +737,18 @@ interface GpuState {
   programs: Map<string, Program>;
   vao: WebGLVertexArrayObject;
   vbo: WebGLBuffer;
+  /** FV-54: per-vertex ground heights (`GROUND_STRIDE` floats), all zero without terrain. */
+  groundVbo: WebGLBuffer;
+  /** The ground state last uploaded, or null when stale. */
+  groundUploaded: string | null;
   /** The geometry key last uploaded, or null when the buffer is stale. */
   uploaded: string | null;
+}
+
+/** The slice of MapLibre's terrain the surface legs read (FV-54). */
+interface DrawnTerrain {
+  getDrawnElevationForLngLat(ll: { lng: number; lat: number }): number | undefined;
+  tileManager?: { getRenderableTiles?(): ReadonlyArray<{ tileID: { key: string | number }; dem?: unknown }> };
 }
 
 /** True when the map's context is WebGL 2, which the shaders (`#version 300 es`) need. */
@@ -698,6 +774,10 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
   private payload: ArcPayload = NO_ARCS;
   private geometry: ArcGeometry = { data: new Float32Array(0), ranges: [] };
   private geometryKey = '';
+  /** FV-54: ground heights per vertex (`GROUND_STRIDE` floats), and the terrain state they were sampled for. */
+  private ground = new Float32Array(0);
+  private groundKey = '';
+  private groundSamples = 0;
   private gpu: GpuState | null = null;
   /** Renders since install; a cheap probe for tests and diagnostics. */
   renders = 0;
@@ -785,7 +865,7 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
       samePoint(prev.head, next.head) &&
       prev.paths === next.paths &&
       prev.headS === next.headS &&
-      !prev.drapeSurface === !next.drapeSurface
+      !prev.terrain === !next.terrain
     );
   }
 
@@ -803,6 +883,8 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
         }
         this.geometry = buildArcGeometry(legs, payload.paths);
         this.geometryKey = key;
+        this.ground = new Float32Array((this.geometry.data.length / STRIDE) * GROUND_STRIDE);
+        this.groundKey = '';
       }
     }
     this.map.triggerRepaint?.();
@@ -827,13 +909,15 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
     for (const p of gpu.programs.values()) gl.deleteProgram(p.program);
     gl.deleteVertexArray(gpu.vao);
     gl.deleteBuffer(gpu.vbo);
+    gl.deleteBuffer(gpu.groundVbo);
   }
 
   private ensureGpu(gl: WebGL2RenderingContext): GpuState | null {
     if (this.gpu && this.gpu.gl === gl) return this.gpu;
     const vao = gl.createVertexArray();
     const vbo = gl.createBuffer();
-    if (!vao || !vbo) return null;
+    const groundVbo = gl.createBuffer();
+    if (!vao || !vbo || !groundVbo) return null;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
     // Attribute locations are bound before every link, so one VAO serves every
@@ -842,8 +926,11 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
       gl.enableVertexAttribArray(index);
       gl.vertexAttribPointer(index, size, gl.FLOAT, false, STRIDE * 4, offset * 4);
     });
+    gl.bindBuffer(gl.ARRAY_BUFFER, groundVbo);
+    gl.enableVertexAttribArray(ATTRS.length);
+    gl.vertexAttribPointer(ATTRS.length, GROUND_STRIDE, gl.FLOAT, false, GROUND_STRIDE * 4, 0);
     gl.bindVertexArray(null);
-    this.gpu = { gl, programs: new Map(), vao, vbo, uploaded: null };
+    this.gpu = { gl, programs: new Map(), vao, vbo, uploaded: null, groundVbo, groundUploaded: null };
     return this.gpu;
   }
 
@@ -866,6 +953,7 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
     gl.attachShader(program, vs);
     gl.attachShader(program, fs);
     ATTRS.forEach(([name], index) => gl.bindAttribLocation(program, index, name));
+    gl.bindAttribLocation(program, ATTRS.length, GROUND_ATTR);
     gl.linkProgram(program);
     gl.deleteShader(vs);
     gl.deleteShader(fs);
@@ -894,6 +982,38 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
     return typeof m === 'number' && Number.isFinite(m) ? m : 0;
   }
 
+  /** MapLibre's live terrain while `payload.terrain` says it is on, else null. */
+  private liveTerrain(): DrawnTerrain | null {
+    if (!this.payload.terrain || !this.payload.paths) return null;
+    const terrain = (this.map as { terrain?: DrawnTerrain | null }).terrain;
+    return terrain?.getDrawnElevationForLngLat ? terrain : null;
+  }
+
+  /**
+   * FV-54: sample the drawn ground under every surface leg's vertices into
+   * `this.ground`, every frame terrain is on, as the 3D vehicle samples its
+   * own (≈ 1.5 µs a vertex; a routed trail is ~150). Keyed on the drawn tiles
+   * instead, a frame could keep heights sampled before its DEM had finished
+   * loading, and scrub and export disagreed by hash. Zero without terrain.
+   * Returns a key that changes whenever the buffer does.
+   */
+  private updateGround(): string {
+    const terrain = this.liveTerrain();
+    if (!terrain) {
+      if (this.groundKey !== 'flat') this.ground.fill(0);
+      this.groundKey = 'flat';
+      return this.groundKey;
+    }
+    const paths = this.payload.paths!;
+    const at = (p: LngLat) => terrain.getDrawnElevationForLngLat({ lng: p[0], lat: p[1] });
+    for (let i = 0; i < this.payload.legCount; i++) {
+      const range = this.geometry.ranges[i];
+      if (range && isSurfaceLeg(paths, i)) writeSurfaceGround(paths[i].points, at, 0, this.ground, range.first);
+    }
+    this.groundKey = `terrain:${++this.groundSamples}`;
+    return this.groundKey;
+  }
+
   private render(gl: WebGL2RenderingContext, options: CustomRenderMethodInput): void {
     const draws = arcDraws(this.payload, this.upcoming.get());
     if (draws.length === 0 || this.geometry.ranges.length === 0) return;
@@ -906,6 +1026,15 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
       gl.bufferData(gl.ARRAY_BUFFER, this.geometry.data, gl.STATIC_DRAW);
       gpu.uploaded = this.geometryKey;
     }
+    const groundKey = `${this.geometryKey}#${this.updateGround()}`;
+    if (gpu.groundUploaded !== groundKey) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, gpu.groundVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, this.ground, gl.DYNAMIC_DRAW);
+      gpu.groundUploaded = groundKey;
+    }
+    const onTerrain = this.liveTerrain() !== null;
+    const centre = this.map.getCenter?.();
+    const surfaceLift = onTerrain ? liftMetres(SURFACE_LIFT_PX, this.map.getZoom(), centre?.lat ?? 0) : 0;
 
     const { program, loc } = this.program(gpu, options.shaderData);
     gl.useProgram(program);
@@ -939,29 +1068,46 @@ export class ArcLayer3D implements MapLayer<ArcPayload> {
     for (const draw of draws) {
       const range = this.geometry.ranges[draw.leg];
       if (!range || draw.progress <= 0) continue;
+      let col: readonly number[];
+      let cas: readonly number[];
       if (draw.style === 'flown') {
         const w = draw.past ? ARC_PAST_WIDTH : 1;
-        const col = rgba(legColor(draw.leg));
+        const o = draw.past ? ARC_PAST_OPACITY : 1;
+        const c = rgba(legColor(draw.leg));
+        col = [c[0], c[1], c[2], c[3] * o];
+        cas = [casing[0], casing[1], casing[2], casing[3] * o];
         gl.uniform1f(loc.u_core, flownCore * 0.5 * w);
         gl.uniform1f(loc.u_half, flownHalf * w);
         gl.uniform1f(loc.u_dashes, 0);
-        if (draw.past) {
-          gl.uniform4f(loc.u_casing, casing[0], casing[1], casing[2], casing[3] * ARC_PAST_OPACITY);
-          gl.uniform4f(loc.u_color, col[0], col[1], col[2], col[3] * ARC_PAST_OPACITY);
-        } else {
-          gl.uniform4fv(loc.u_casing, casing);
-          gl.uniform4fv(loc.u_color, col);
-        }
       } else {
         // The look-ahead has no casing, as on the flat layer.
+        col = ahead;
+        cas = noCasing;
         gl.uniform1f(loc.u_core, aheadCore);
         gl.uniform1f(loc.u_half, aheadCore);
         gl.uniform1f(loc.u_dashes, aheadDashes(range.km));
-        gl.uniform4fv(loc.u_casing, noCasing);
-        gl.uniform4fv(loc.u_color, ahead);
       }
       gl.uniform1f(loc.u_progress, draw.progress);
-      gl.uniform2f(loc.u_lift, this.groundAt(draw.leg), this.groundAt(draw.leg + 1));
+      const surface = onTerrain && isSurfaceLeg(this.payload.paths, draw.leg);
+      if (surface) {
+        // FV-54: on the sampled relief, not on the line between the stops' ground.
+        gl.uniform2f(loc.u_lift, 0, 0);
+        gl.uniform1f(loc.u_surface_lift, surfaceLift);
+      } else {
+        gl.uniform2f(loc.u_lift, this.groundAt(draw.leg), this.groundAt(draw.leg + 1));
+        gl.uniform1f(loc.u_surface_lift, 0);
+      }
+      if (surface && draw.style === 'flown' && !draw.past) {
+        // FV-54: what a ridge hides of the leg being walked, as a ghost first.
+        const g = SURFACE_GHOST_OPACITY;
+        gl.depthFunc(gl.GREATER);
+        gl.uniform4f(loc.u_color, col[0], col[1], col[2], col[3] * g);
+        gl.uniform4f(loc.u_casing, cas[0], cas[1], cas[2], cas[3] * g);
+        gl.drawArrays(gl.TRIANGLE_STRIP, range.first, range.count);
+        gl.depthFunc(gl.LEQUAL);
+      }
+      gl.uniform4f(loc.u_color, col[0], col[1], col[2], col[3]);
+      gl.uniform4f(loc.u_casing, cas[0], cas[1], cas[2], cas[3]);
       gl.drawArrays(gl.TRIANGLE_STRIP, range.first, range.count);
     }
     gl.bindVertexArray(null);

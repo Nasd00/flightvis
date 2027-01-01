@@ -36,6 +36,7 @@ import {
   sampleCameraPath,
   sampleTable,
   smoothTable,
+  PITCH_DAMPING_TAU_MS,
   ZOOM_DAMPING_TAU_MS,
   type PathZooms,
 } from './cameraPath';
@@ -232,6 +233,39 @@ export const SHORT_LEG_SPAN = 0.32;
 export const MAX_LEG_ZOOM = 12;
 const MAX_LEG_ZOOM_SOFTNESS = 1;
 
+/**
+ * Walking camera (FV-54, owner request 2027-01-01). A walk is framed tilted
+ * and close so the trail and the relief around it read, instead of FV-36's
+ * near top-down 30° at zoom ≈ 11.5:
+ *
+ * - pitch `WALK_PITCH` (at the default 30° tilt; scaled with the configured
+ *   tilt, so a 9:16 frame's reduced tilt reduces it too — `walkPitch`);
+ * - framed so the walk's endpoints span `WALK_LEG_SPAN` of the short side
+ *   under that pitch (FV-37's screen-space rule with a wider span: the camera
+ *   follows the walker along the trail, so the frame need not hold all of it),
+ *   approaching `WALK_MAX_ZOOM` softly.
+ *
+ * Both are eased in and out through the continuous zoom and pitch timelines
+ * (`zoomKeyframes`, `pitchKeyframes`). `docs/SPEC.md` §4 "Walking camera (FV-54)".
+ */
+export const WALK_PITCH = 52;
+export const WALK_LEG_SPAN = 0.5;
+export const WALK_MAX_ZOOM = 13.5;
+/**
+ * A walk holds its close framing to this fraction of its distance (FV-54),
+ * in place of `LEG_HOLD_WINDOW[1]`, so most of the hike is seen close and
+ * tilted before the camera starts pulling back for the next leg.
+ */
+export const WALK_HOLD_END = 0.85;
+
+/** The pitch a walk is framed under when the camera is tilted `pitch` elsewhere. */
+export function walkPitch(pitch: number): number {
+  return pitch * (WALK_PITCH / DEFAULT_CAMERA.pitch);
+}
+
+const isWalk = (timeline: Timeline, legIndex: number): boolean =>
+  timeline.legs[legIndex]?.transport.mode === 'walk';
+
 /** Width of the smooth max joining short-leg framing to `HOME_ZOOM`, levels. */
 const SHORT_HOME_SOFTNESS = 1;
 
@@ -372,9 +406,9 @@ export function legScreenSpan(km: number, geometry: LegGeometry, zoom: number): 
   return projected / kmPerFrame;
 }
 
-/** The zoom at which a leg spans exactly `SHORT_LEG_SPAN` of the short side. */
-function framingZoom(km: number, geometry: LegGeometry): number {
-  return Math.log2(SHORT_LEG_SPAN / Math.max(legScreenSpan(km, geometry, 0), 1e-12));
+/** The zoom at which a leg spans exactly `span` of the short side. */
+function framingZoom(km: number, geometry: LegGeometry, span: number = SHORT_LEG_SPAN): number {
+  return Math.log2(span / Math.max(legScreenSpan(km, geometry, 0), 1e-12));
 }
 
 /**
@@ -404,6 +438,16 @@ export function legTargetZoom(km: number, geometry: LegGeometry = PLAIN_GEOMETRY
   return fit + closeIn * (framed - H);
 }
 
+/**
+ * The zoom a walk of `km` asks for (FV-54): spanning `WALK_LEG_SPAN` of the
+ * short side under `geometry` (the walk's pitch), approaching `WALK_MAX_ZOOM`
+ * softly — never wider than any other leg of its length would frame.
+ */
+export function walkTargetZoom(km: number, geometry: LegGeometry): number {
+  const framed = smoothMin(framingZoom(Math.max(km, 1e-3), geometry, WALK_LEG_SPAN), WALK_MAX_ZOOM, MAX_LEG_ZOOM_SOFTNESS);
+  return Math.max(legTargetZoom(km, geometry), framed);
+}
+
 /** The leg's own geometry, for `legTargetZoom`. */
 export function legGeometry(timeline: Timeline, legIndex: number, pitch: number): LegGeometry {
   const leg = timeline.legs[legIndex];
@@ -419,7 +463,11 @@ export function legGeometry(timeline: Timeline, legIndex: number, pitch: number)
  */
 export function legZoomFor(timeline: Timeline, legIndex: number, pitch: number = PLAIN_GEOMETRY.pitch): number {
   const leg = timeline.legs[legIndex];
-  const target = legTargetZoom(distanceKm(leg.from.coord, leg.to.coord), legGeometry(timeline, legIndex, pitch));
+  const km = distanceKm(leg.from.coord, leg.to.coord);
+  // FV-54: a walk is framed closer, under its own steeper pitch.
+  const target = isWalk(timeline, legIndex)
+    ? walkTargetZoom(km, legGeometry(timeline, legIndex, walkPitch(pitch)))
+    : legTargetZoom(km, legGeometry(timeline, legIndex, pitch));
   if (target <= HOME_ZOOM) return target;
   const seg = timeline.segments.find((s) => s.kind === 'travel' && s.legIndex === legIndex);
   if (!seg) return target;
@@ -702,7 +750,7 @@ export function zoomKeyframes(timeline: Timeline, pitch: number = PLAIN_GEOMETRY
     const from = LEG_HOLD_WINDOW[0] * (1 - framed);
     keys.push({
       startMs: depart + flightTimeAt(timeline, from) * flight - framed * CLOSE_IN_HOLD_LEAD * hold,
-      endMs: depart + flightTimeAt(timeline, LEG_HOLD_WINDOW[1]) * flight,
+      endMs: depart + flightTimeAt(timeline, isWalk(timeline, i) ? WALK_HOLD_END : LEG_HOLD_WINDOW[1]) * flight,
       zoom: own[i],
     });
   });
@@ -750,6 +798,87 @@ function zoomTimelineFor(timeline: Timeline, pitch: number): Float64Array {
     entry.set(pitch, table);
   }
   return table;
+}
+
+/** A span of the pitch timeline held at one pitch, ms (FV-54). */
+export interface PitchKeyframe {
+  startMs: number;
+  endMs: number;
+  pitch: number;
+}
+
+/**
+ * The pitch timeline's keyframes (FV-54), in time order: the zoom timeline's
+ * construction (`zoomKeyframes`) applied to the camera's tilt.
+ *
+ * - **Walks** hold `walkPitch(pitch)` across their whole segment, from the
+ *   landing that precedes them to their own arrival.
+ * - **Other legs** hold `pitch` over `LEG_HOLD_WINDOW` of their distance, as
+ *   they hold their zoom, so the tilt eases in over the final approach of the
+ *   leg before a walk and back out over the opening of the leg after it.
+ * - **Dwells** hold `pitch`, unless a walk arrives at or departs from that
+ *   stop: then the ramp runs through it, or between two walks the tilt stays.
+ *
+ * A trip without a walk is one keyframe-free constant (`pitchFor`), so every
+ * other trip's pose is byte-identical.
+ */
+export function pitchKeyframes(timeline: Timeline, pitch: number = PLAIN_GEOMETRY.pitch): PitchKeyframe[] {
+  const high = walkPitch(pitch);
+  const keys: PitchKeyframe[] = [];
+  for (const seg of timeline.segments) {
+    const end = seg.startMs + seg.durationMs;
+    if (seg.kind === 'dwell') {
+      const k = seg.stopIndex;
+      if (!isWalk(timeline, k - 1) && !isWalk(timeline, k)) keys.push({ startMs: seg.startMs, endMs: end, pitch });
+      continue;
+    }
+    const i = seg.legIndex;
+    if (isWalk(timeline, i)) {
+      keys.push({ startMs: seg.startMs, endMs: end, pitch: high });
+      continue;
+    }
+    const depart = seg.startMs + (seg.holdMs ?? 0);
+    const flight = end - depart;
+    keys.push({
+      startMs: depart + flightTimeAt(timeline, LEG_HOLD_WINDOW[0]) * flight,
+      endMs: depart + flightTimeAt(timeline, LEG_HOLD_WINDOW[1]) * flight,
+      pitch,
+    });
+  }
+  return keys;
+}
+
+/**
+ * The pitch timeline (FV-54): `pitchKeyframes` joined by straight ramps and
+ * smoothed with the same zero-phase damper as zoom (`PITCH_DAMPING_TAU_MS`),
+ * so the tilt never stops part-way across a landing or a hold.
+ */
+export function buildPitchTimeline(timeline: Timeline, pitch: number = PLAIN_GEOMETRY.pitch): Float64Array {
+  const n = Math.max(2, Math.ceil(timeline.totalMs / PATH_STEP_MS) + 1);
+  const table = new Float64Array(n);
+  const keys = pitchKeyframes(timeline, pitch).map((k) => ({ startMs: k.startMs, endMs: k.endMs, zoom: k.pitch }));
+  if (keys.length === 0) return table.fill(pitch);
+  const cursor = { k: 0 };
+  for (let i = 0; i < n; i++) table[i] = keyframeTarget(keys, Math.min(i * PATH_STEP_MS, timeline.totalMs), cursor);
+  return smoothTable(table, PITCH_DAMPING_TAU_MS);
+}
+
+const pitchCache = new WeakMap<Timeline, Map<number, Float64Array>>();
+
+/** The camera's pitch at `frame`: `pitch`, or on a trip with a walk the pitch timeline. */
+export function pitchFor(timeline: Timeline, frame: FrameState, pitch: number): number {
+  if (!timeline.legs.some((leg) => leg.transport.mode === 'walk')) return pitch;
+  let entry = pitchCache.get(timeline);
+  if (!entry) {
+    entry = new Map();
+    pitchCache.set(timeline, entry);
+  }
+  let table = entry.get(pitch);
+  if (!table) {
+    table = buildPitchTimeline(timeline, pitch);
+    entry.set(pitch, table);
+  }
+  return sampleTable(table, timeline.totalMs, frame.timeMs);
 }
 
 function zoomFor(timeline: Timeline, frame: FrameState, pitch: number): number {
@@ -1135,7 +1264,8 @@ function referencePose(
     zoom: zoomFor(timeline, frame, options.pitch),
     // North-up everywhere but `heading` mode; `orbit` adds its own turn below.
     bearing: options.mode === 'heading' ? headingBearing(timeline, frame) : 0,
-    pitch: options.pitch,
+    // FV-54: tilted further around walks.
+    pitch: pitchFor(timeline, frame, options.pitch),
   };
 
   if (options.mode === 'overview' && overview) {
@@ -1165,7 +1295,7 @@ function referencePose(
   ) {
     const t = introOutroT(frame.segmentT);
     const wide = Math.min(base.zoom, introGlobeZoom(base.center[1]));
-    return { ...base, zoom: wide + (base.zoom - wide) * t, pitch: options.pitch * t };
+    return { ...base, zoom: wide + (base.zoom - wide) * t, pitch: base.pitch * t };
   }
 
   // Outro (FV-35, FV-40): in the pull-back phase of the final dwell, pull back
@@ -1192,7 +1322,7 @@ function referencePose(
         ...base,
         center: destination(base.center, base.bearing + 180, angle * EARTH_RADIUS_KM * t),
         zoom,
-        pitch: options.pitch * (1 - t),
+        pitch: base.pitch * (1 - t),
       };
     }
   }

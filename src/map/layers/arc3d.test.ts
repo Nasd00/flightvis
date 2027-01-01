@@ -37,6 +37,10 @@ import {
   surfaceSamples,
   mercatorUnitsPerMetre,
   parseColor,
+  GROUND_STRIDE,
+  liftMetres,
+  SURFACE_LIFT_PX,
+  writeSurfaceGround,
 } from './arc3d';
 import { zoomWidthScale } from './route';
 import { greatCirclePath, polylinePath } from '../../geo/legPath';
@@ -396,17 +400,38 @@ test('the vehicle rides its own offset arc head, nose along it', async () => {
   }
 });
 
-/* ───────────── 3D terrain: surface legs drape, flights stay on the arcs ───────────── */
+/* ───────────── 3D terrain: surface legs ride the relief (FV-54) ───────────── */
 
-test('terrain: with drapeSurface the arc layer skips surface legs and keeps flights', () => {
+test('terrain: surface legs stay on the arc layer, flagged to ride the relief', () => {
   const stops = [{ coord: [0, 0] as LngLat }, { coord: [10, 0] as LngLat }, { coord: [10.05, 0] as LngLat }];
   const paths = [
     greatCirclePath([0, 0], [10, 0], 'arc'),
     greatCirclePath([10, 0], [10.05, 0], 'surface'),
   ];
   const flat = arcPayloadFrom([[], []], 2, stops, [10.02, 0], paths, 0.4);
-  const draped = arcPayloadFrom([[], []], 2, stops, [10.02, 0], paths, 0.4, true);
-  assert.deepEqual(arcDraws(flat, false).map((d) => d.leg), [0, 1]);
-  assert.deepEqual(arcDraws(draped, false).map((d) => d.leg), [0]);
-  assert.equal(flat.drapeSurface, undefined, 'off: payload unchanged from pre-terrain');
+  const onTerrain = arcPayloadFrom([[], []], 2, stops, [10.02, 0], paths, 0.4, true);
+  assert.deepEqual(arcDraws(flat, false), arcDraws(onTerrain, false), 'the same legs, as far, either way');
+  assert.deepEqual(arcDraws(onTerrain, false).map((d) => d.leg), [0, 1]);
+  assert.equal(onTerrain.terrain, true);
+  assert.equal(flat.terrain, undefined, 'off: payload unchanged from pre-terrain');
+});
+
+test('terrain: writeSurfaceGround gives both vertices of each sample its own, previous and next ground', () => {
+  const pts: LngLat[] = [[0, 0], [0.01, 0], [0.02, 0]];
+  const heights = new Map<number, number | undefined>([[0, 100], [0.01, undefined], [0.02, 300]]);
+  const out = new Float32Array((2 + 6) * GROUND_STRIDE).fill(-1);
+  writeSurfaceGround(pts, (p) => heights.get(p[0]), 5, out, 2);
+  // Vertices 0–1 belong to another leg and are untouched.
+  assert.deepEqual([...out.subarray(0, 2 * GROUND_STRIDE)], [-1, -1, -1, -1, -1, -1]);
+  const v = (i: number) => [...out.subarray((2 + i) * GROUND_STRIDE, (3 + i) * GROUND_STRIDE)];
+  assert.deepEqual(v(0), [105, 105, 5]);
+  assert.deepEqual(v(1), [105, 105, 5]);
+  assert.deepEqual(v(2), [5, 105, 305], 'no drawn tile: the pre-terrain height, plus the lift');
+  assert.deepEqual(v(5), [305, 5, 305]);
+});
+
+test('terrain: the lift is a constant share of the screen — half as many metres per zoom level up', () => {
+  assert.ok(Math.abs(liftMetres(SURFACE_LIFT_PX, 13, 46) / liftMetres(SURFACE_LIFT_PX, 12, 46) - 0.5) < 1e-12);
+  const m = liftMetres(SURFACE_LIFT_PX, 13, 46);
+  assert.ok(m > 10 && m < 30, `${m} m at zoom 13`);
 });
