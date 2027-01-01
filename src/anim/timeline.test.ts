@@ -644,3 +644,26 @@ test('FV-51: the extension lengthens one arrival hold; ?adaptiveZoom=0 restores 
     last = f.segment.startMs;
   }
 });
+
+test('FV-53: ?zoomOutDwell=0 drops the band-change dwell before a wider leg only', () => {
+  for (const stops of [EXTREME, REFERENCE]) {
+    const on = auto(stops);
+    const off = buildTimeline(stops, buildLegs(stops), { ...DEFAULT_TIMELINE, pacing: 'auto', zoomOutDwell: false });
+    const legs = buildLegs(stops);
+    on.segments.forEach((seg, k) => {
+      const kept = off.segments[k];
+      if (seg.kind !== 'travel' || seg.legIndex === 0) {
+        assert.equal(kept.durationMs, seg.durationMs, `segment ${k}`);
+        return;
+      }
+      const zoomIn = legZoomEstimate(legs[seg.legIndex].distanceKm) > legZoomEstimate(legs[seg.legIndex - 1].distanceKm);
+      // Zoom-ins keep their dwell; zoom-outs lose it, and nothing else moves.
+      assert.equal(kept.adaptiveDwellMs, zoomIn ? seg.adaptiveDwellMs : undefined, `leg ${seg.legIndex}`);
+      const expected = seg.durationMs - (zoomIn ? 0 : (seg.adaptiveDwellMs ?? 0));
+      assert.ok(Math.abs(kept.durationMs - expected) < 1e-9, `leg ${seg.legIndex}`);
+    });
+  }
+  // Both band changes of EXTREME: the zoom-in into the hop stays, the zoom-out after it goes.
+  const off = buildTimeline(EXTREME, buildLegs(EXTREME), { ...DEFAULT_TIMELINE, pacing: 'auto', zoomOutDwell: false });
+  assert.equal(off.segments.filter((s) => s.adaptiveDwellMs).length, 1);
+});
