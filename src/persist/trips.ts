@@ -103,14 +103,6 @@ function writeLocal(key: string, value: string): void {
   }
 }
 
-function removeLocal(key: string): void {
-  try {
-    globalThis.localStorage?.removeItem(key);
-  } catch {
-    // As above.
-  }
-}
-
 /** The record as it would be saved right now: the open trip's identity, the
  *  slices' document, and the undo stack trimmed to its storage budget. */
 function currentRecord(now = Date.now()): TripRecord {
@@ -375,10 +367,3 @@ export function resetTripLibrary(): void {
   useTripLibraryStore.setState({ trips: [], activeId: null, ready: false, bootKind: null });
 }
 
-/** Test seam: drop the keys this module owns. */
-export function clearTripStorage(): void {
-  removeLocal(STORAGE_KEY);
-  removeLocal(ACTIVE_KEY);
-  removeLocal(HISTORY_KEY);
-  clearSavedTripCache();
-}

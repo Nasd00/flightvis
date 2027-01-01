@@ -24,7 +24,7 @@ gh issue view 5                                   # full brief, agent-ready
 ```bash
 npm run dev      # Vite dev server
 npm run build    # tsc -b && vite build — must pass before handoff
-npm test         # node --import tsx --test  (19 tests today)
+npm test         # node --import tsx --test
 npm run lint     # must pass before handoff
 ```
 

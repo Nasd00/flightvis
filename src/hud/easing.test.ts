@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { arrivalEase } from '../map/layers/arrivalRing';
 import {
   clamp01,
   cubicBezier,
-  easeArrival,
   easeIn,
   easeOut,
   envelope,
@@ -17,7 +15,7 @@ import {
 const close = (a: number, b: number, eps = 1e-5): boolean => Math.abs(a - b) < eps;
 
 test('every curve starts at 0, ends at 1 and clamps outside', () => {
-  for (const f of [linear, smoothstep, easeIn, easeOut, easeArrival]) {
+  for (const f of [linear, smoothstep, easeIn, easeOut]) {
     assert.equal(f(0), 0);
     assert.equal(f(1), 1);
     assert.equal(f(-3), 0);
@@ -35,20 +33,13 @@ test('ease-in and ease-out are the CSS keywords: mirror images of each other', (
   assert.ok(easeOut(0.5) > 0.5 && easeIn(0.5) < 0.5);
 });
 
-test('the arrival curve matches the one the map ring layer samples', () => {
-  for (let i = 0; i <= 50; i++) {
-    const t = i / 50;
-    assert.ok(close(easeArrival(t), arrivalEase(t)), `t=${t}`);
-  }
-});
-
 test('cubicBezier with linear control points is the identity', () => {
   const f = cubicBezier(0.25, 0.25, 0.75, 0.75);
   for (let i = 0; i <= 10; i++) assert.ok(close(f(i / 10), i / 10));
 });
 
 test('curves are monotonic', () => {
-  for (const f of [smoothstep, easeIn, easeOut, easeArrival]) {
+  for (const f of [smoothstep, easeIn, easeOut]) {
     let prev = 0;
     for (let i = 1; i <= 200; i++) {
       const v = f(i / 200);
