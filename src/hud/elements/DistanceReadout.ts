@@ -1,21 +1,8 @@
 /**
- * The distance readout: `+161 km`, lower-centre, when a leg completes.
+ * Timeline-driven distance readout shown after each arrival.
  *
- * Per `docs/SPEC.md` § 4 it fades in on arrival, holds, and fades out before
- * the traveller moves on. It keys on `FrameState.arrivalAgeMs` — time since
- * the last landing — and never on dwell segments, because auto pacing has no
- * dwell between flights (FV-27). The window it occupies is derived from the
- * timeline so both pacing modes read correctly:
- *
- * - **A dwell follows the stop** (manual pacing; the outro in either mode):
- *   the window is that dwell, so the readout is gone as the next leg departs.
- * - **No dwell follows** (auto pacing, between flights): the next flight starts
- *   on arrival, so the readout rides over its opening and is gone by
- *   `AUTO_HOLD_FRACTION` of it (FV-41), before it gains speed; at most
- *   `AUTO_HOLD_MS`.
- *
- * Pure function of `(surface, state)`: no clock, so preview and export agree
- * and scrubbing backwards reproduces playing forwards.
+ * Its window uses arrival age and the following dwell or flight, so manual
+ * and auto pacing behave consistently without wall-clock state.
  */
 
 import { envelope } from '../easing';

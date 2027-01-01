@@ -1,29 +1,10 @@
 /**
- * The country title (FV-25): flag + name, centre-low — `🇺🇸 United States`.
+ * Timeline-driven intro and country-change titles (FV-25).
  *
- * Two occasions, as in the reference:
- *
- * - **Intro.** Held beneath the camera's descent from the globe to the first
- *   stop (`introWindow` in `camera.ts`). It appears part-way down, holds while
- *   the camera settles, and leaves as the first flight gets going.
- * - **A new country.** On arriving at a stop whose country differs from the
- *   last stop that had one, as the distance readout (same spot) leaves. A same-country leg never fires, and a stop with no
- *   country code neither fires nor resets the comparison, so a gap in the data
- *   cannot make a title flicker on and off.
- *
- * Each title wipes in left to right over 400 ms (ease-out), holds, and wipes
- * out left to right over 500 ms (ease-in), as the reference's does. The hold
- * is 900 ms at a 30 s trip and scales with the total (`titleHoldMs`), so the
- * intro sequence is a fraction of the trip rather than a constant. A title is
- * cut short, fades compressed in proportion, rather than overlap the next
- * title, the next arrival's distance readout or the closing statistics.
- *
- * Pure function of `(surface, state)` and the two settings toggles
- * (`publishCountryTitleSettings`, pushed by the style slice the way the route
- * weight is): timing comes from timeline position only, so scrubbing back
- * reproduces playing forward and the preview frame at `t` equals the export
- * frame at `t`. Sizes are fractions of output height, narrowed to fit a 9:16
- * frame's width. `docs/SPEC.md` §2 and §4 "Country title (FV-25)".
+ * A title appears on the intro or when a stop enters a different known
+ * country; missing country codes do not reset the comparison. Titles avoid
+ * overlapping readouts and the outro, and scale to the output aspect ratio.
+ * See `docs/SPEC.md` §2 and §4.
  */
 
 import { introWindow } from '../../anim/camera';

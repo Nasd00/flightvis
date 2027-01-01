@@ -1,31 +1,10 @@
 /**
- * Client-side video export (A2 in `CLAUDE.md`).
+ * Client-side video export (A2).
  *
- * The defect this replaces: a 9-second animation came out as a 103.8-second
- * file, confirmed by `ffprobe` (`docs/SPEC.md` § 1). `captureStream(0)` plus
- * `requestFrame()` does make capture frame-locked rather than frame-dropping,
- * but it does not let you *say* when a frame belongs — `MediaRecorder` stamps
- * each frame with the wall-clock moment `requestFrame()` was called. So the
- * file recorded how long rendering took, not the timeline it represents. On a
- * machine where every frame waits on a tile, that is an order of magnitude.
- *
- * WebCodecs `VideoEncoder` takes an explicit timestamp per frame, which fixes
- * the bug at its root instead of rescaling it afterwards: frame `i` is stamped
- * at `i / fps` seconds because that is where it sits on the timeline, however
- * long it took to draw. `MediaRecorder` stays as a fallback for browsers
- * without WebCodecs, and says plainly that its timing is approximate.
- *
- * The encoder is driven through `mediabunny`, which wraps `VideoEncoder` and
- * muxes the result (MP4/H.264 first, WebM as fallback; see `./mux`). Writing the WebM by hand was rejected, and so was
- * `webm-muxer`: measured, it writes Matroska's `Duration` as the *last frame's
- * timestamp* rather than that timestamp plus the frame's duration, so a
- * 30.000 s timeline produced a file `ffprobe` read as 29.966 s — one frame
- * short, failing the very criterion this issue exists to meet. `mediabunny`
- * writes `last + duration` and reports 30.000 s.
- *
- * Both paths encode the *composite* canvas, never the map canvas — see
- * `compositor.ts` for why that is the only way the HUD and the in-canvas
- * vehicle reach the file.
+ * WebCodecs timestamps frames from timeline position, independent of render
+ * speed. `mediabunny` muxes MP4/H.264 with WebM fallback; MediaRecorder remains
+ * an explicitly approximate fallback. Both capture the shared compositor
+ * canvas so preview and export include the same HUD and map layers.
  */
 
 import {

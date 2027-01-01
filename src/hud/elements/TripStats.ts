@@ -1,25 +1,9 @@
 /**
- * The closing statistics (FV-35, FV-40): `9 PLACES · 14 FLIGHTS · 1 COUNTRY · 5 540 KM`.
+ * Closing trip statistics (FV-35, FV-40).
  *
- * Large numerals over small tracked caps labels in the lower third, as on the
- * reference's last frame. They appear in the reveal phase of the closing
- * window (`outroPhases`), once the camera has come to rest: each column fades
- * in and rises into place (the FV-11 readout's motion), staggered left to
- * right, while every numeral counts up on one shared clock, so all counters
- * finish on the same frame; then everything holds, fully shown, to the end.
- *
- * Columns: places (unique), one per transport mode used (largest total
- * first), countries (omitted when no stop carries a country code), distance
- * (km or mi per `HudFrameState.distanceUnit`). Wide frames lay them out in one
- * row; tall frames wrap onto two rows (`statsGrid`). Digits sit in fixed-width
- * cells, right-aligned on the final value's width, so counting never shifts a
- * digit sideways. A subtle dark gradient behind the band keeps the type
- * readable on every basemap.
- *
- * Pure function of `(surface, state)`: the reveal is keyed on timeline
- * position, so scrubbing back reproduces playing forward and the preview
- * frame at `t` equals the export frame at `t`. `docs/SPEC.md` §4 "Closing
- * screen (FV-35, FV-40)".
+ * Place, transport, country and distance columns reveal and count up on the
+ * timeline, then hold through the outro. The grid adapts to the output aspect;
+ * all timing and values are deterministic. See `docs/SPEC.md` §4.
  */
 
 import {

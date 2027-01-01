@@ -1,34 +1,10 @@
 /**
- * Region crossings (FV-46): when the vehicle enters a new country or
- * state/province, which one, and at what timeline position.
+ * Pure country and state/province crossings, computed once per timeline.
  *
- * Everything here is pure and runs **once per timeline**, never per frame. The
- * renderer (`layers/country.ts`) asks `highlightAt(table, t)` each frame, which
- * is a scan of a short array — so scrubbing backwards reproduces playing
- * forwards exactly (`CLAUDE.md` invariant 1).
- *
- * Pipeline:
- *
- *   1. `decodeTopology` turns the lazy-loaded Natural Earth TopoJSON in
- *      `public/boundaries/` into polygons; `buildRegionSet` indexes them on a
- *      coarse lng/lat grid so a point lookup tests a handful of polygons.
- *   2. `findCrossings` samples every leg's `LegPath` by distance (so a plane's
- *      great circle and a car's road both work), runs point-in-polygon per tier,
- *      and turns region runs into crossings: once per region per trip, brief
- *      clips and border-hugging ignored, the entry refined by bisection and
- *      mapped back to timeline ms through the same easing `sampleFrame` uses.
- *   3. Tier selection by the camera zoom at the crossing (`zoomAt`, supplied by
- *      the caller so this file never imports the camera): continental zoom
- *      shows countries, regional zoom and closer shows states/provinces.
- *      Admin-1 is the finest tier; there is no city tier (FV-49).
- *   4. `highlightsFor` lays the fade-in / hold / fade-out windows out and
- *      truncates any that a later one of the same tier would overlap, so a tier
- *      never shows two at once.
- *
- * Values are `REGION_HIGHLIGHT`, mirrored in `docs/SPEC.md` §4.
- *
- * FV-25's country titles should read `crossings` from the table rather than
- * recomputing it: same entry times, same once-per-trip rule.
+ * Grid-indexed TopoJSON polygons are tested against distance-sampled leg paths;
+ * crossings map back through timeline easing, and zoom selects the region
+ * tier. `highlightAt` is a timeline-time lookup, so scrubbing stays
+ * deterministic. See `docs/SPEC.md` §4.
  */
 
 import type { LngLat } from '../geo/greatCircle';
