@@ -30,6 +30,9 @@ import {
   MEDIUM_LEG_KM,
   legBand,
   legZoomEstimate,
+  walkDurationMs,
+  AUTO_WALK_MIN_MS,
+  AUTO_WALK_MAX_MS,
 } from './timeline';
 import { buildLegs, type Stop } from '../trip';
 import { distanceKm, type LngLat } from '../geo/greatCircle';
@@ -690,4 +693,57 @@ test('walk routing: an auto-paced walk is timed and measured by its routed trail
   const travel = routed.segments.find((s) => s.kind === 'travel')!;
   const end = sampleFrame(routed, travel.startMs + travel.durationMs)!.position;
   assert.ok(distanceKm(end, [10.02, 0]) < 1e-6);
+});
+
+/* ------------------------------------------- walking pace (FV-54) */
+
+const walkTrip = (): Stop[] => [
+  stop('SFO', [-122.379, 37.6213]),
+  stop('Valley', [-119.5877, 37.7485]),
+  { ...stop('Glacier', [-119.5738, 37.7306]), mode: 'walk' },
+  stop('LAX', [-118.4085, 33.9416]),
+];
+
+test('FV-54: a walk gets 3–5 s in auto pacing, growing with the trail', () => {
+  assert.equal(walkDurationMs(0), AUTO_WALK_MIN_MS);
+  assert.equal(walkDurationMs(0.3), AUTO_WALK_MIN_MS + 2000 * Math.sqrt(0.3 / 20));
+  // Yosemite Valley → Glacier Point by trail: 9.8 km → 4.4 s (was ≈ 1.04 s).
+  assert.ok(Math.abs(walkDurationMs(9.8) - 4400) < 5);
+  assert.ok(flightDurationMs(9.8) < 1100);
+  assert.equal(walkDurationMs(20), AUTO_WALK_MAX_MS);
+  assert.equal(walkDurationMs(500), AUTO_WALK_MAX_MS);
+  for (let km = 0; km < 40; km += 0.5) assert.ok(walkDurationMs(km + 0.5) >= walkDurationMs(km), 'non-decreasing');
+});
+
+test('FV-54: auto pacing times the walk by its trail length; the flying legs are untouched', () => {
+  const stops = walkTrip();
+  const legs = buildLegs(stops);
+  const trail = polylinePath(
+    [[-119.5877, 37.7485], [-119.60, 37.735], [-119.585, 37.725], [-119.5738, 37.7306]],
+    'surface',
+  );
+  const paths = legs.map((l, i) => (i === 1 ? trail : greatCirclePath(l.from.coord, l.to.coord, 'arc')));
+  const tl = buildTimeline(stops, legs, { ...DEFAULT_TIMELINE, pacing: 'auto' }, paths);
+  const travel = tl.segments.filter((s) => s.kind === 'travel');
+  const flying = (i: number) => travel[i].durationMs - (travel[i].holdMs ?? 0);
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+  near(flying(1), walkDurationMs(trail.lengthKm));
+  // Non-walk legs: their plain flight duration (exact up to `hold + T − hold`).
+  near(flying(0), flightDurationMs(legs[0].distanceKm));
+  near(flying(2), flightDurationMs(legs[2].distanceKm));
+  assert.equal(autoFlightDurations(legs, paths.map((p) => p.lengthKm))[2], flightDurationMs(legs[2].distanceKm));
+  // The same trip flown all the way gives those legs exactly the same time.
+  const planes = stops.map((s) => ({ ...s, mode: 'plane' as const }));
+  const plain = buildTimeline(planes, buildLegs(planes), { ...DEFAULT_TIMELINE, pacing: 'auto' });
+  const plainTravel = plain.segments.filter((s) => s.kind === 'travel');
+  for (const i of [0, 2]) near(flying(i), plainTravel[i].durationMs - (plainTravel[i].holdMs ?? 0));
+  assert.deepEqual(autoFlightDurations(buildLegs(planes)), buildLegs(planes).map((l) => flightDurationMs(l.distanceKm)));
+});
+
+test('FV-54: manual pacing is unchanged by a walk', () => {
+  const stops = walkTrip();
+  const planes = stops.map((s) => ({ ...s, mode: 'plane' as const }));
+  const a = buildTimeline(stops, buildLegs(stops), DEFAULT_TIMELINE).segments.map((s) => s.durationMs);
+  const b = buildTimeline(planes, buildLegs(planes), DEFAULT_TIMELINE).segments.map((s) => s.durationMs);
+  assert.deepEqual(a, b);
 });

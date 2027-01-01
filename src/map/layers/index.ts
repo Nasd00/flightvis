@@ -158,12 +158,6 @@ export class RouteLayers {
   private regions: RegionClock | null = null;
   /** Leg arcs for the pills' vehicle keep-out, keyed by endpoints. */
   private legArcs = new Map<string, LegArc>();
-  /**
-   * 3D terrain: surface legs are draped through this MapLibre line layer
-   * while terrain is on, because the arc layer draws them at sea level on the
-   * sphere, under the relief. Null when `route` already draws everything.
-   */
-  private drape: MapLayer<RoutePayload> | null = null;
   private terrain: TerrainController;
   private lastScene: SceneState = EMPTY_SCENE;
 
@@ -175,7 +169,6 @@ export class RouteLayers {
     // stays as the fallback for a WebGL 1 context, which the arc shaders
     // (GLSL ES 3.00) cannot run on.
     if (supportsElevatedArcs(map)) {
-      this.drape = this.manager.register(new RouteLayer(map, theme));
       this.arcs = this.manager.register(new ArcLayer3D(map, theme));
     } else {
       this.route = this.manager.register(new RouteLayer(map, theme));
@@ -190,7 +183,7 @@ export class RouteLayers {
     } else {
       this.vehicle = this.manager.register(new VehicleLayer(map, theme));
     }
-    // A mode change while paused re-applies the last frame: terrain, drape and arcs together.
+    // A mode change while paused re-applies the last frame: terrain and arcs together.
     this.terrain = new TerrainController(map, { onModeChange: () => this.apply(this.lastScene) });
   }
 
@@ -212,12 +205,9 @@ export class RouteLayers {
   apply(scene: SceneState): void {
     this.lastScene = scene;
     // The terrain this instant needs: a pure function of timeline position.
+    // With terrain on, the arc layer lifts surface legs onto the relief (FV-54).
     const terrain = this.terrain.update(scene.regions?.timeline ?? null, scene.regions?.timeMs ?? 0);
-    const drapeSurface = terrain.enabled && this.drape !== null;
     if (this.route) this.manager.update(this.route, scene.route);
-    if (this.drape) {
-      this.manager.update(this.drape, drapeSurface ? drapedPayload(scene.route, scene.paths) : NO_DRAPE);
-    }
     if (this.arcs) {
       this.manager.update(
         this.arcs,
@@ -228,7 +218,7 @@ export class RouteLayers {
           scene.vehicle.coord,
           scene.paths,
           scene.pathS,
-          drapeSurface,
+          terrain.enabled,
         ),
       );
     }
@@ -388,21 +378,4 @@ export class RouteLayers {
     this.terrain.destroy();
     this.manager.destroy();
   }
-}
-
-const NO_DRAPE: RoutePayload = { travelled: [], ahead: [], legCount: 0 };
-
-/**
- * The route payload with every leg but the surface ones emptied, in place so
- * leg indices (and so colours) are unchanged. Flights stay on the arc layer.
- */
-export function drapedPayload(route: RoutePayload, paths: readonly LegPath[] | undefined): RoutePayload {
-  if (!paths) return NO_DRAPE;
-  const surface = (i: number) => paths[i]?.kind === 'surface';
-  const offset = Math.max(0, route.legCount - route.ahead.length);
-  return {
-    legCount: route.legCount,
-    travelled: route.travelled.map((c, i) => (surface(i) ? c : [])),
-    ahead: route.ahead.map((c, i) => (surface(offset + i) ? c : [])),
-  };
 }

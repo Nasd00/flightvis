@@ -179,7 +179,28 @@ export const LONG_LEG_KM = 1000;
  * by blending the next leg's zoom in late (`camera.ts`), not by padding time.
  */
 export function autoFlightDurations(legs: readonly Leg[], legKm?: readonly number[]): number[] {
-  return legs.map((leg, i) => flightDurationMs(legKm?.[i] ?? leg.distanceKm));
+  return legs.map((leg, i) => {
+    const km = legKm?.[i] ?? leg.distanceKm;
+    return leg.transport.mode === 'walk' ? walkDurationMs(km) : flightDurationMs(km);
+  });
+}
+
+/**
+ * Auto-paced walk duration (FV-54, owner request 2027-01-01): a hike needs
+ * time on screen for the relief to read, where `flightDurationMs` gave a
+ * 9.8 km trail ≈ 1 s. `T(d) = 3 + 2·sqrt(d / 20)` seconds, `d` the trail's
+ * length in km, clamped to [3, 5]: every walk gets at least 3 s, and a longer
+ * trail a little more, capped so a long trek never stalls the video.
+ * Yosemite Valley → Glacier Point (9.8 km): 4.4 s. `docs/SPEC.md` §4.
+ */
+export const AUTO_WALK_MIN_MS = 3000;
+export const AUTO_WALK_MAX_MS = 5000;
+const AUTO_WALK_REFERENCE_KM = 20;
+
+export function walkDurationMs(distanceKm: number): number {
+  const d = Math.max(0, distanceKm);
+  const ms = AUTO_WALK_MIN_MS + (AUTO_WALK_MAX_MS - AUTO_WALK_MIN_MS) * Math.sqrt(d / AUTO_WALK_REFERENCE_KM);
+  return Math.min(AUTO_WALK_MAX_MS, Math.max(AUTO_WALK_MIN_MS, ms));
 }
 
 /* ------------------------------------------------------------------ *
