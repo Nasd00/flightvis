@@ -42,6 +42,6 @@
 .fv-export-stats > div { display: grid; gap: var(--sp-half); }
 
 .fv-export-dialog p { font-size: var(--fs-small); color: var(--muted); }
-.fv-export-dialog p.fv-notice { color: var(--accent-text); }
+.fv-export-dialog p.fv-notice { color: var(--warn); }
 .fv-export-dialog p.fv-error { color: var(--danger); }
 .fv-dialog-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-1); }

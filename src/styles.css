@@ -67,39 +67,47 @@
 
   /*
    * -- Palette ---------------------------------------------------------------
-   * Brand (owner, 2027-01-01): Vintage Grape #413c58, White #ffffff,
-   * Tea Green #bfd7b5, Cream #e7efc5, Vanilla Custard #f2dda4. Grape is the
-   * brand dark — ink on light surfaces, the base of the dark theme. The
-   * pastels are fills that always carry grape text, never text on white.
-   * Tints are OKLCH steps on the brand hues (grape 293, green 140, cream 115,
-   * vanilla 88). Contrast for every pairing is tabled in the PR (#86).
+   * Brand (owner, 2027-01-01): White #ffffff, Digital Blue #1f71ff,
+   * Cornflower Blue #5c98ff, Baby Blue Ice #a0c3ff, Lobster Pink #e3544f,
+   * Mahogany Red #9f1f19. Blue leads: Digital Blue is the primary action and
+   * selection, Cornflower the focus ring on dark, Baby Blue Ice the chosen
+   * state (always with navy text). Red is semantic only (errors, warnings,
+   * destructive hover): Mahogany as text on light, Lobster lifted for dark.
+   * The palette has no dark, so ink and dark surfaces are OKLCH steps on
+   * Digital Blue's hue (261) with low chroma. White on raw Digital Blue is
+   * 4.3:1, short of 4.5, so fills that carry white text use it one step
+   * deeper (--blue-deep, 5.1:1). Contrast for every pairing is in the PR (#86).
    */
-  --grape: #413c58;
-  --tea-green: #bfd7b5;
-  --vanilla: #f2dda4;
+  --blue: #1f71ff;
+  --blue-deep: oklch(0.55 0.215 261);
+  --cornflower: #5c98ff;
+  --ice: #a0c3ff;
+  --mahogany: #9f1f19;
+  --navy: oklch(0.26 0.045 261);
 
-  /* Dark (default): grape base, raised surfaces step lighter. */
-  --bg: oklch(0.24 0.03 293);          /* stage behind the output frame */
-  --surface: oklch(0.29 0.035 293);    /* panel, bar, menus */
-  --surface-2: var(--grape);           /* inputs, quiet buttons, tracks */
-  --surface-3: oklch(0.43 0.045 293);  /* hover */
+  /* Dark (default): navy base, raised surfaces step lighter. */
+  --bg: oklch(0.19 0.03 261);          /* stage behind the output frame */
+  --surface: oklch(0.235 0.035 261);   /* panel, bar, menus */
+  --surface-2: oklch(0.275 0.04 261);  /* inputs, quiet buttons, tracks */
+  --surface-3: oklch(0.33 0.045 261);  /* hover */
   --border: oklch(1 0 0 / 0.1);
-  --border-strong: oklch(0.62 0.035 293); /* input edges: 3:1 on the panel */
-  --text: oklch(0.97 0.012 115);       /* cream-white */
-  --muted: oklch(0.83 0.022 293);
-  --accent: var(--vanilla);            /* primary fill: Export, play, active stop */
-  --accent-hover: oklch(0.93 0.07 90);
-  --accent-ink: var(--grape);          /* text on accent */
-  --accent-text: var(--tea-green);     /* accent as text, a check or a ring */
-  --accent-wash: oklch(0.9 0.08 88 / 0.16);
-  --select-fill: var(--tea-green);     /* chosen segment */
-  --select-ink: var(--grape);
+  --border-strong: oklch(0.56 0.04 261); /* input edges: 3:1 on the panel */
+  --text: oklch(0.97 0.008 261);
+  --muted: oklch(0.79 0.03 261);
+  --accent: var(--blue-deep);          /* primary fill: Export, play, active stop */
+  --accent-hover: oklch(0.5 0.2 261);  /* deeper, so white text gains contrast */
+  --accent-ink: #ffffff;               /* text on accent */
+  --accent-text: var(--ice);           /* accent as text, a check or a spinner */
+  --accent-wash: oklch(0.588 0.225 261 / 0.22); /* active row: Digital Blue wash */
+  --select-fill: var(--ice);           /* chosen segment */
+  --select-ink: var(--navy);
   --select-edge: transparent;
-  --danger: oklch(0.75 0.15 25);
-  --focus: var(--accent-text);
-  --shadow-1: 0 8px 24px oklch(0.12 0.03 293 / 0.5);
-  --backdrop: oklch(0.12 0.03 293 / 0.6);
-  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23c7c5d5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  --danger: oklch(0.72 0.15 25);       /* Lobster lifted to 6.3:1 on the panel */
+  --warn: var(--danger);               /* a fallback taken: straight line, export note */
+  --focus: var(--cornflower);
+  --shadow-1: 0 8px 24px oklch(0.1 0.03 261 / 0.5);
+  --backdrop: oklch(0.1 0.03 261 / 0.6);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23b0bbce' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
 
   color-scheme: dark;
   font-family: var(--font);
@@ -111,28 +119,29 @@
 
 @media (prefers-color-scheme: light) {
   :root {
-    /* Light: white panels on a stage tinted from Cream, grape ink, grape primary. */
-    --bg: oklch(0.95 0.022 115);
+    /* Light: white panels on a cool blue-grey stage, navy ink, blue primary. */
+    --bg: oklch(0.965 0.008 261);
     --surface: #ffffff;
-    --surface-2: oklch(0.975 0.014 115);
-    --surface-3: oklch(0.94 0.03 115);
-    --border: oklch(0.375 0.045 293 / 0.12);
-    --border-strong: oklch(0.62 0.03 293);
-    --text: var(--grape);
-    --muted: oklch(0.5 0.03 293);
-    --accent: var(--grape);
-    --accent-hover: oklch(0.45 0.05 293);
+    --surface-2: oklch(0.982 0.005 261);
+    --surface-3: oklch(0.948 0.014 261);
+    --border: oklch(0.26 0.045 261 / 0.12);
+    --border-strong: oklch(0.63 0.03 261);
+    --text: var(--navy);
+    --muted: oklch(0.5 0.035 261);
+    --accent: var(--blue-deep);
+    --accent-hover: oklch(0.49 0.2 261);
     --accent-ink: #ffffff;
-    --accent-text: oklch(0.47 0.08 140); /* deep tea green: 6.6:1 on white */
-    --accent-wash: oklch(0.9 0.08 88 / 0.45);
-    --select-fill: var(--tea-green);
-    --select-ink: var(--grape);
-    --select-edge: oklch(0.55 0.06 140); /* the pastel alone is too close to the track */
-    --danger: oklch(0.52 0.19 27);
-    --focus: var(--grape);
-    --shadow-1: 0 8px 24px oklch(0.375 0.045 293 / 0.14);
-    --backdrop: oklch(0.375 0.045 293 / 0.4);
-    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23646073' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+    --accent-text: oklch(0.5 0.2 261);   /* Digital Blue deepened to 6.3:1 on white */
+    --accent-wash: oklch(0.814 0.093 261 / 0.35); /* Baby Blue Ice wash */
+    --select-fill: var(--ice);
+    --select-ink: var(--navy);
+    --select-edge: var(--blue);          /* the pastel alone is too close to the track */
+    --danger: var(--mahogany);           /* 7.8:1 on white */
+    --warn: var(--danger);
+    --focus: var(--blue);                /* Cornflower is 2.8:1 on white; Digital Blue 4.3:1 */
+    --shadow-1: 0 8px 24px oklch(0.26 0.045 261 / 0.14);
+    --backdrop: oklch(0.26 0.045 261 / 0.4);
+    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23586478' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
 
     color-scheme: light;
   }
@@ -613,7 +622,7 @@ input[type='range']:disabled { opacity: 0.45; cursor: not-allowed; }
 .fv-hint,
 .fv-summary { font-size: var(--fs-small); color: var(--muted); }
 .fv-summary { font-variant-numeric: tabular-nums; }
-.fv-notice { font-size: var(--fs-small); color: var(--accent-text); }
+.fv-notice { font-size: var(--fs-small); color: var(--warn); }
 .fv-error { font-size: var(--fs-small); color: var(--danger); }
 .fv-hint code {
   padding: 0 var(--sp-1);

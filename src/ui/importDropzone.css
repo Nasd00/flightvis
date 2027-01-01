@@ -32,7 +32,7 @@
 }
 .fv-import-card h2 { font-size: var(--fs-body); overflow-wrap: anywhere; }
 .fv-import-card p { font-size: var(--fs-small); color: var(--muted); }
-.fv-import-card p.fv-notice { color: var(--accent-text); }
+.fv-import-card p.fv-notice { color: var(--warn); }
 .fv-import-list {
   display: grid;
   gap: var(--sp-1);
