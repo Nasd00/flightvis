@@ -28,11 +28,11 @@ const REF = [
 ];
 const MULTI = [
   stop('London', [-0.1276, 51.5072], 'plane', 'GB'),
-  stop('Paris', [2.3522, 48.8566], 'train', 'FR'),
-  stop('Lyon', [4.8357, 45.764], 'train', 'FR'),
+  stop('Paris', [2.3522, 48.8566], 'walk', 'FR'),
+  stop('Lyon', [4.8357, 45.764], 'walk', 'FR'),
   stop('Nice', [7.262, 43.7102], 'car', 'FR'),
   stop('Rome', [12.4964, 41.9028], 'plane', 'IT'),
-  stop('Florence', [11.2558, 43.7696], 'train', 'IT'),
+  stop('Florence', [11.2558, 43.7696], 'walk', 'IT'),
   stop('Venice', [12.3155, 45.4408], 'car', 'IT'),
 ];
 
@@ -131,7 +131,7 @@ test('distance follows the unit setting', () => {
 test('multi-mode: one column per mode used, largest first, unused modes absent', () => {
   const tl = timeline(MULTI);
   const modes = tripStatsAt(stateAt(tl, tl.totalMs))!.filter((c) => c.id === 'transport');
-  assert.deepEqual(modes.map((r) => `${r.value} ${r.label}`), ['3 TRAIN RIDES', '2 DRIVES', '1 FLIGHT']);
+  assert.deepEqual(modes.map((r) => `${r.value} ${r.label}`), ['3 WALKS', '2 DRIVES', '1 FLIGHT']);
 });
 
 test('countries column is omitted when no stop has a country code', () => {
@@ -176,7 +176,7 @@ test('draw: lower third, fully opaque at the end; sizes scale with output height
 test('draw: per-mode counts lie in one horizontal row at 16:9 (FV-40), same size as the rest', () => {
   const runs = drawFinal(MULTI, 1920, 1080);
   const at = (text: string) => runs.find((r) => r.ch === text)!;
-  const labels = ['PLACES', 'TRAIN RIDES', 'DRIVES', 'FLIGHT', 'COUNTRIES', 'KM'].map(at);
+  const labels = ['PLACES', 'WALKS', 'DRIVES', 'FLIGHT', 'COUNTRIES', 'KM'].map(at);
   for (const l of labels) {
     assert.equal(l.y, labels[0].y, `${l.ch} on the row`);
     assert.equal(l.px, labels[0].px, `${l.ch} same size`);
