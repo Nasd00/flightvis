@@ -1675,6 +1675,54 @@ only when consecutive legs differ greatly in distance.
 
 **Touches** — `src/anim/timeline.ts`, `src/anim/timeline.test.ts`, `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/cameraPath.ts`, `src/anim/cameraPath.test.ts`
 """),
+    issue("FV-53", "Continuous zoom timeline across legs",
+          "M2 Visual parity", "B", "P1", extra_labels=["from-user-feedback"],
+          blocked_by=["FV-51", "FV-28", "FV-44", "FV-45"], body="""
+**Objective** — Product-owner request, 2027-01-01. Zoom-out and pre-zoom
+motions feel disconnected and jarring: they execute sequentially instead of
+blending into one continuous camera move. Investigation (2027-01-01) found the
+cause: `zoomFor` (`camera.ts`) picks a separate formula per segment (flight,
+parked band-change hold, dwell), each running between fixed per-stop zooms with
+an easing that is flat at both ends, so zoom velocity is forced to 0 at every
+touchdown and departure, splitting one zoom-out in two (reference trip: CMU
+−6.6 → −0.03 → −7.7 levels/s). A second defect: the sin⁴ term pulls a wide leg
+to its zoom by mid-flight while the ramp under it is still easing, giving small
+in-flight reversals (London → Madrid → Tokyo: −1.98, +0.18, −0.18). The centre
+already avoids this via the precomputed, globally damped camera path
+(`cameraPath.ts`, FV-32); zoom gets no such treatment.
+
+**Sanctioned pure-core change** — `camera.ts` and `cameraPath.ts` (owner
+approval 2027-01-01, option A of the investigation).
+
+**Approach (option A · shared zoom timeline)**
+- Targets: each leg holds `legZoomFor(i)` over a mid-flight window (≈30–65 %
+  of its progress; a close-in hop holds from 0 % so it departs framed).
+- A stop gets a zoom keyframe only if it is a turning point between the legs
+  either side (`(z−I)(z−O) > 0`); pass-through stops get none, so no stop and
+  no in-then-out.
+- Intro end and outro start pinned to today's zooms (FV-25, FV-40/#113).
+- Piecewise-linear target sampled at the camera-path step, smoothed with the
+  centre path's forward-backward damper (≈110 ms), read back with Catmull-Rom;
+  cached per timeline + pitch. `zoomFor` becomes a lookup.
+- Keep the band-change dwell (#118/#119) for zoom-ins into a hop; make it
+  optional for zoom-outs behind an A/B URL switch (default decided by the
+  owner after comparing).
+- Path durations unchanged.
+
+**Acceptance criteria**
+- No zoom-speed drop below 0.08 levels/s inside one monotone zoom move on the
+  reference trip, NYC → London → Oxford → Edinburgh → Tokyo, medium → hop →
+  long, and long → long.
+- No reversal smaller than 1.5 levels unless the keyframes reverse.
+- After the intro: peak zoom speed ≤ 8 levels/s, acceleration ≤ 40 levels/s².
+- Long leg within 0.15 levels of its target at mid-flight; hop departs within
+  0.25 levels of its framing where the dwell applies.
+- Zoom / velocity / acceleration plots before and after for those trips.
+- Scrub = play; preview = export by hash; no duration changes; 50-stop fixture
+  not slower; `?adaptiveZoom=0` still works.
+
+**Touches** — `src/anim/camera.ts`, `src/anim/camera.test.ts`, `src/anim/cameraPath.ts`, `src/anim/cameraPath.test.ts`, `src/anim/timeline.ts`, `src/anim/timeline.test.ts`, `src/store/derived.ts`
+"""),
 ]
 
 
