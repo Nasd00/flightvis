@@ -48,6 +48,9 @@ import {
   spriteAnchor,
   projectGlobe,
   recencyOpacity,
+  focusOpacity,
+  labelFocusOn,
+  onLabelFocusChange,
   rectAround,
   PLACEMENT_GRID_MS,
   VEHICLE_SAMPLES,
@@ -342,6 +345,7 @@ export class StopLayer implements MapLayer<StopPayload> {
   /** Text widths per (canvas size, name), for widths at other knots' zooms. */
   private measured = new Map<string, MeasuredLabel | null>();
   private unsubscribeFlags: () => void;
+  private unsubscribeFocus: () => void;
   private onResize = () => {
     // Pill size is a fraction of map height, so a resize or a dpr change
     // invalidates every sprite. Ids encode both, so a re-sync swaps them.
@@ -375,6 +379,11 @@ export class StopLayer implements MapLayer<StopPayload> {
     // "Flags on labels" changes every flagged pill's sprite and width.
     this.unsubscribeFlags = onLabelFlagsChange(() => {
       this.memo.key = '';
+      if (this.last) this.update(this.last);
+    });
+    this.unsubscribeFocus = onLabelFocusChange(() => {
+      this.memo.key = '';
+      this.written = '';
       if (this.last) this.update(this.last);
     });
   }
@@ -560,9 +569,13 @@ export class StopLayer implements MapLayer<StopPayload> {
     const fallback = shown.map(() => ({ anchors: [{ anchor: 'top' as const, share: 1 }], opacity: 1 }));
     if (!(W > 0) || !(H > 0) || typeof map.getCenter !== 'function') return fallback;
     const arrival = labelOpacity(payload.arrivalAgeMs);
+    const focus = labelFocusOn();
+    const reveal = focus ? this.revealNow(payload) : 1;
     const withRecency = (d: DrawnLabel, i: number): DrawnLabel => ({
       anchors: d.anchors,
-      opacity: d.opacity * recencyOpacity(shown.length - 1 - i, arrival),
+      opacity:
+        d.opacity *
+        (focus ? focusOpacity(shown.length - 1 - i, arrival, reveal) : recencyOpacity(shown.length - 1 - i, arrival)),
     });
 
     const clock = payload.clock;
@@ -722,9 +735,12 @@ export class StopLayer implements MapLayer<StopPayload> {
     const outroP = clock && outroReached(stops, count) ? pullbackProgress(this.pullbackPoses(clock), pose) : 0;
     const labels: LabelInput[] = [];
     const revisited = revisitedLater(stops, count);
+    // Label focus: pills hidden until the ending take no room from the shown ones.
+    const focusHides = labelFocusOn() && clock !== null && !outroReached(stops, count);
     for (let i = 0; i < count; i++) {
       if (revisited[i]) continue;
       const rank = count - 1 - i;
+      if (focusHides && rank >= 2) continue;
       const shrink = outroLabelStyle(outroP, this.isEndpoint(i)).scale;
       labels.push({ ...this.pillGeometry(i, pose, vp, (rank === 0 ? grow : 1) * shrink), id: i, rank, primary: rank <= 1 });
     }
@@ -789,6 +805,21 @@ export class StopLayer implements MapLayer<StopPayload> {
     return now ? pullbackProgress(this.pullbackPoses(clock), now) : 0;
   }
 
+  /**
+   * Label focus: how far every pill has come back, 0..1. Off the timeline (the
+   * editing view) all are shown; at the last stop they return with the closing
+   * pull-back, or with the final arrival when the ending does not pull back.
+   */
+  private revealNow(payload: StopPayload): number {
+    const clock = payload.clock;
+    if (!clock) return 1;
+    const stops = this.last?.stops ?? [];
+    if (!outroReached(stops, payload.visibleCount)) return 0;
+    const poses = this.pullbackPoses(clock);
+    const pullsBack = poses !== null && pullbackProgress(poses, poses.end) > 0;
+    return pullsBack ? this.outroProgressNow(payload) : labelOpacity(payload.arrivalAgeMs);
+  }
+
   /** Stop `i`'s dot and capsule on screen under `pose`, its pill grown by `grow`. */
   private pillGeometry(i: number, pose: CameraPose, vp: Viewport, grow: number) {
     const stop = (this.last?.stops ?? [])[i];
@@ -847,6 +878,7 @@ export class StopLayer implements MapLayer<StopPayload> {
   destroy(): void {
     const map = this.map;
     this.unsubscribeFlags();
+    this.unsubscribeFocus();
     map.off('resize', this.onResize);
     map.off('move', this.onMove);
     for (const id of [LAYER_LABEL, LAYER_LABEL_ALT, LAYER_DOT]) {

@@ -12,6 +12,7 @@ import { DEFAULT_BASEMAP_ID } from '../map/basemaps';
 import { ROUTE_WIDTH, clampRouteWidth, publishRouteWidth } from '../map/palette';
 import { publishShowUpcomingRoute } from '../map/layers/route';
 import { publishLabelFlags } from '../map/sprites/pill';
+import { publishLabelFocus } from '../map/labelPlacement';
 import { publishCountryTitleSettings } from '../hud/elements/CountryTitle';
 import { DEFAULT_TERRAIN_MODE, publishTerrainMode, type TerrainMode } from '../map/terrain';
 import { loadSavedTrip } from './savedTrip';
@@ -61,6 +62,11 @@ export interface StyleState {
   /** The country's flag left of the name in each place pill. Default on. */
   showLabelFlags: boolean;
   /**
+   * Label only the places of the leg being travelled; every label returns for
+   * the ending. Off keeps all visited places labelled. Default on.
+   */
+  labelFocus: boolean;
+  /**
    * 3D terrain: `off`, on around `walk`ing legs (default — hikes read in relief
    * at close zoom, every other leg stays flat), or `always`. `VITE_TERRAIN=on`
    * makes `always` the initial value (dev override).
@@ -73,6 +79,7 @@ export interface StyleState {
   setShowIntro: (show: boolean) => void;
   setShowCountryTitles: (show: boolean) => void;
   setShowLabelFlags: (show: boolean) => void;
+  setLabelFocus: (on: boolean) => void;
   setTerrainMode: (mode: TerrainMode) => void;
 }
 
@@ -85,6 +92,7 @@ export const useStyleStore = create<StyleState>()((set) => ({
   showIntro: true,
   showCountryTitles: true,
   showLabelFlags: true,
+  labelFocus: true,
   terrainMode: DEFAULT_TERRAIN_MODE,
 
   setBasemap: (basemapId) => set({ basemapId }),
@@ -96,6 +104,7 @@ export const useStyleStore = create<StyleState>()((set) => ({
   setShowIntro: (showIntro) => set({ showIntro }),
   setShowCountryTitles: (showCountryTitles) => set({ showCountryTitles }),
   setShowLabelFlags: (showLabelFlags) => set({ showLabelFlags }),
+  setLabelFocus: (labelFocus) => set({ labelFocus }),
   setTerrainMode: (terrainMode) => set({ terrainMode }),
 }));
 
@@ -133,3 +142,7 @@ useStyleStore.subscribe((s) => publishLabelFlags(s.showLabelFlags));
 /** The same push for the 3D terrain setting (see `map/terrain.ts`). */
 publishTerrainMode(useStyleStore.getState().terrainMode);
 useStyleStore.subscribe((s) => publishTerrainMode(s.terrainMode));
+
+/** The same push for label focus (see `map/labelPlacement.ts`). */
+publishLabelFocus(useStyleStore.getState().labelFocus);
+useStyleStore.subscribe((s) => publishLabelFocus(s.labelFocus));

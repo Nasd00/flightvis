@@ -64,6 +64,8 @@ export function SettingsPanel() {
   const setShowCountryTitles = useStyleStore((s) => s.setShowCountryTitles);
   const showLabelFlags = useStyleStore((s) => s.showLabelFlags);
   const setShowLabelFlags = useStyleStore((s) => s.setShowLabelFlags);
+  const labelFocus = useStyleStore((s) => s.labelFocus);
+  const setLabelFocus = useStyleStore((s) => s.setLabelFocus);
   const previewFps = usePlaybackStore((s) => s.previewFps);
   const setPreviewFps = usePlaybackStore((s) => s.setPreviewFps);
 
@@ -116,6 +118,10 @@ export function SettingsPanel() {
         <label className="fv-check">
           <input type="checkbox" checked={showLabelFlags} onChange={(e) => setShowLabelFlags(e.target.checked)} />
           <span>Flags on labels: each place&rsquo;s country flag beside its name</span>
+        </label>
+        <label className="fv-check">
+          <input type="checkbox" checked={labelFocus} onChange={(e) => setLabelFocus(e.target.checked)} />
+          <span>Label only the current leg: other places return for the ending</span>
         </label>
       </fieldset>
 
