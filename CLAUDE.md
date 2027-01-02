@@ -47,7 +47,7 @@ longer minimum flight for legs with a big zoom change — requested 2026-12-31),
 (`timeline.ts`, adaptive arrival dwell for extreme distance transitions — requested 2026-12-31), and FV-53
 (`camera.ts`, `cameraPath.ts`, `timeline.ts`: continuous zoom timeline across legs — requested 2027-01-01), and FV-54
 (`camera.ts`, `cameraPath.ts`, `timeline.ts`: walking camera and minimum walk time — requested 2027-01-01), and the
-closing places phase (`timeline.ts`: `OUTRO_PLACES_MS`, longer `OUTRO_REVEAL_MS` — requested 2027-01-01).
+closing places phase (`timeline.ts`: `OUTRO_PAUSE_MS`, `OUTRO_PLACES_MS`, longer `OUTRO_REVEAL_MS` — requested 2027-01-01).
 
 - `greatCircle.ts` — slerp over 3-vectors, haversine central angle, initial
   bearing, antimeridian unwrapping.

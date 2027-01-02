@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildTimeline, outroPhases, OUTRO_MS, sampleFrame, type Timeline } from '../../anim/timeline';
+import { buildTimeline, outroPhases, OUTRO_MS, OUTRO_PAUSE_MS, sampleFrame, type Timeline } from '../../anim/timeline';
 import { buildLegs, type Stop } from '../../trip';
 import type { HudFrameState } from '../types';
 import { tripStatsAt } from './TripStats';
-import { placeVisits, topPlacesAt, TOP_PLACES } from './TopPlaces';
+import { placeVisits, topPlacesAt, typedText, TOP_PLACES } from './TopPlaces';
 
 const stop = (name: string, coord: [number, number]): Stop => ({ id: name + coord.join(), name, context: '', coord, mode: 'plane' });
 const NYC: [number, number] = [-74.006, 40.7128];
@@ -23,19 +23,31 @@ test('placeVisits: grouped by name or 1 km, most visits first, ties by first vis
   ]);
 });
 
+test('typedText: typed prefix, a short scrambled run, deterministic in time', () => {
+  assert.equal(typedText('London', 0, 0, 0), '');
+  assert.equal(typedText('London', 1, 0, 0), 'London');
+  const half = typedText('New York', 0.5, 1, 1234);
+  assert.ok(half.startsWith('New '), half);
+  assert.ok(half.length <= 'New '.length + 3);
+  assert.equal(typedText('New York', 0.5, 1, 1234), half);
+});
+
 for (const pacing of ['auto', 'manual'] as const) {
   const tl = buildTimeline(STOPS, buildLegs(STOPS), { totalMs: 40_000, dwellMs: 900, pacing, outroMs: OUTRO_MS });
   const p = outroPhases(tl)!;
 
-  test(`${pacing}: the list owns the places phase, then gives way to the statistics`, () => {
+  test(`${pacing}: stats count up, pause, then the rankings type in and stay with them`, () => {
+    assert.ok(p.revealMs < p.holdMs && p.holdMs < p.placesMs && p.placesMs < p.endMs);
+    assert.ok(Math.abs(p.placesMs - p.holdMs - OUTRO_PAUSE_MS) < 1e-6);
     assert.equal(topPlacesAt(stateAt(tl, p.placesMs - 1)), null);
-    const mid = topPlacesAt(stateAt(tl, (p.placesMs + p.revealMs) / 2))!;
-    assert.equal(mid.rows.length, TOP_PLACES.max);
-    assert.equal(mid.rows[0].name, 'New York');
-    assert.ok(mid.opacity > 0.99 && mid.rows.every((r) => r.opacity > 0.99));
-    assert.ok(topPlacesAt(stateAt(tl, p.revealMs - 30))!.opacity < 0.2, 'fading away');
-    assert.equal(topPlacesAt(stateAt(tl, p.revealMs)), null);
-    assert.equal(tripStatsAt(stateAt(tl, p.revealMs - 1)), null, 'no statistics while the list shows');
-    assert.ok(tripStatsAt(stateAt(tl, p.revealMs + 1)));
+    assert.ok(tripStatsAt(stateAt(tl, p.placesMs - 1)), 'statistics on screen before');
+    const typing = topPlacesAt(stateAt(tl, p.placesMs + 200))!;
+    assert.ok(typing.rows[0].typed > 0 && typing.rows[0].typed < 1);
+    const end = topPlacesAt(stateAt(tl, p.endMs))!;
+    assert.equal(end.rows.length, TOP_PLACES.max);
+    assert.deepEqual(end.rows.map((r) => [r.text, r.shown]), [
+      ['New York', 3], ['Chicago', 2], ['Denver', 1], ['Austin', 1], ['Miami', 1],
+    ]);
+    assert.ok(tripStatsAt(stateAt(tl, p.endMs)), 'statistics stay');
   });
 }
