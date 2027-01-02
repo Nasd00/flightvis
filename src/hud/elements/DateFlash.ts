@@ -1,8 +1,8 @@
 /**
  * The stop's date, flashed in the top-left corner on arrival.
  *
- * It shares the distance readout's window and fade, so the two arrive and
- * leave together; the first stop shows its date from the start of the trip.
+ * It arrives with the distance readout and shares its fade, but holds a
+ * little longer; the first stop shows its date from the start of the trip.
  * Undated stops show nothing, and a stop dated the same day as the last dated
  * stop is skipped so a same-day hop does not repeat it.
  */
@@ -23,6 +23,12 @@ export const DATE_FLASH = {
   tracking: -0.015,
   /** Slide down into place on arrival, fraction of output height. */
   drop: 0.012,
+  /** Inset from the top-left corner, fraction of output height (watermark uses 0.028). */
+  inset: 0.065,
+  /** Stays this much longer than the distance readout... */
+  extraHoldMs: 1000,
+  /** ...but is gone by this share of the way to the next touchdown. */
+  maxShareToNext: 0.7,
 } as const;
 
 const MONTHS = [
@@ -41,6 +47,13 @@ export function formatStopDate(iso: string | undefined): string | null {
   const day = Number(m[3]);
   if (!month || day < 1 || day > 31) return null;
   return `${month} ${day}, ${m[1]}`;
+}
+
+/** When stop `k`'s date clock starts: touchdown, or the first dwell for stop 0. */
+function touchdownMs(timeline: NonNullable<HudFrameState['timeline']>, k: number): number {
+  if (k === 0) return timeline.segments.find((s) => s.kind === 'dwell' && s.stopIndex === 0)?.startMs ?? 0;
+  const arrive = timeline.segments.find((s) => s.kind === 'travel' && s.legIndex === k - 1);
+  return arrive ? arrive.startMs + arrive.durationMs : 0;
 }
 
 export interface DateFlashState {
@@ -69,14 +82,17 @@ export function dateFlashAt(state: HudFrameState): DateFlashState | null {
   let age: number | null;
   if (stopIndex === 0) {
     // No arrival at the first stop: its clock starts with its dwell (or at 0).
-    const first = timeline.segments.find((s) => s.kind === 'dwell' && s.stopIndex === 0);
-    age = state.timeMs - (first?.startMs ?? 0);
+    age = state.timeMs - touchdownMs(timeline, 0);
   } else {
     age = arrivalClock(frame.arrivalAgeMs, ARRIVAL_CLOCK.readoutMs);
   }
   if (age === null || age < 0) return null;
 
-  const windowMs = readoutWindowMs(state, stopIndex) - (stopIndex === 0 ? 0 : ARRIVAL_CLOCK.readoutMs);
+  const clockStart = touchdownMs(timeline, stopIndex) + (stopIndex === 0 ? 0 : ARRIVAL_CLOCK.readoutMs);
+  const next = timeline.segments.find((s) => s.kind === 'travel' && s.legIndex === stopIndex);
+  const toNext = next ? next.startMs + next.durationMs - clockStart : Infinity;
+  const base = readoutWindowMs(state, stopIndex) - (stopIndex === 0 ? 0 : ARRIVAL_CLOCK.readoutMs);
+  const windowMs = Math.max(base, Math.min(base + DATE_FLASH.extraHoldMs, toNext * DATE_FLASH.maxShareToNext));
   const opacity = envelope(age, {
     startMs: 0,
     endMs: windowMs,
@@ -102,7 +118,7 @@ export const dateFlash: HudElement = {
       baseline: 'top',
       shadow: { color: 'rgba(0, 0, 0, 0.35)', blur: 0.2 },
     };
-    const { x, y } = cornerAnchor(surface.width, surface.height, 'top-left');
+    const { x, y } = cornerAnchor(surface.width, surface.height, 'top-left', S.inset);
     const settle = 1 - shown.opacity;
     drawHudText(surface, shown.text, x, surface.snap(y - surface.h(S.drop) * settle * settle), style);
   },
