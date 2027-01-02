@@ -158,13 +158,13 @@ export function labelFocusOn(): boolean {
  * place stays; the one before it shows at `previous` (`previousPillOpacity`;
  * without one, it fades out as the newest fades in, `arrival`);
  * older ones are hidden. `reveal` (0 → 1, the closing pull-back) brings every
- * pill back to its ordinary recency opacity. Continuous in both inputs.
+ * pill back to full, so the ending shows them all alike. Continuous in both inputs.
  */
 export function focusOpacity(rank: number, arrival: number, reveal: number, previous: number = 1 - arrival): number {
   const p = Math.min(1, Math.max(0, previous));
   const r = Math.min(1, Math.max(0, reveal));
   const hidden = rank <= 0 ? 1 : rank === 1 ? p : 0;
-  return hidden + (recencyOpacity(rank, arrival) - hidden) * r;
+  return hidden + (1 - hidden) * r;
 }
 
 /* ───────────────────────────── projection ───────────────────────────── */

@@ -375,9 +375,9 @@ test('focusOpacity: newest stays, previous fades out with the arrival, older hid
   assert.equal(focusOpacity(5, 1, 0), 0);
 });
 
-test('focusOpacity: reveal returns every pill to its ordinary recency opacity', () => {
+test('focusOpacity: reveal brings every pill to the same full opacity', () => {
   for (const rank of [0, 1, 2, 4, 9]) {
-    assert.ok(Math.abs(focusOpacity(rank, 1, 1) - recencyOpacity(rank, 1)) < 1e-12);
+    assert.equal(focusOpacity(rank, 1, 1), 1);
     const mid = focusOpacity(rank, 1, 0.5);
     assert.ok(mid >= Math.min(focusOpacity(rank, 1, 0), recencyOpacity(rank, 1)) - 1e-12);
   }
