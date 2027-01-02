@@ -53,12 +53,12 @@ test('the swap lands exactly on each knot decision', () => {
 test('outroLabelStyle: endpoints shrink and stay opaque; intermediates shrink and fade; clamped', () => {
   assert.deepEqual(outroLabelStyle(0, true), { scale: 1, opacity: 1 });
   assert.deepEqual(outroLabelStyle(0, false), { scale: 1, opacity: 1 });
-  assert.deepEqual(outroLabelStyle(1, true), { scale: OUTRO_LABEL.scale, opacity: 1 });
-  assert.deepEqual(outroLabelStyle(1, false), { scale: OUTRO_LABEL.scale, opacity: OUTRO_LABEL.intermediateOpacity });
+  assert.deepEqual(outroLabelStyle(1, true), { scale: OUTRO_LABEL.scale, opacity: OUTRO_LABEL.opacity });
+  assert.deepEqual(outroLabelStyle(1, false), { scale: OUTRO_LABEL.scale, opacity: OUTRO_LABEL.opacity });
   assert.deepEqual(outroLabelStyle(7, false), outroLabelStyle(1, false));
   assert.deepEqual(outroLabelStyle(Number.NaN, false), { scale: 1, opacity: 1 });
   const half = outroLabelStyle(0.5, false);
-  assert.ok(half.scale < 1 && half.scale > OUTRO_LABEL.scale && half.opacity < 1 && half.opacity > OUTRO_LABEL.intermediateOpacity);
+  assert.ok(half.scale < 1 && half.scale > OUTRO_LABEL.scale && half.opacity < 1 && half.opacity > OUTRO_LABEL.opacity);
 });
 
 const stopAt = (name: string, coord: [number, number]): Stop => ({ id: name, name, context: '', coord, mode: 'plane' });

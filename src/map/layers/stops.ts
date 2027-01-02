@@ -224,7 +224,8 @@ function imageCapsuleWidth(map: MLMap, id: string | undefined, height: number): 
  * opacity, so the labels sit under the statistics instead of competing.
  * `docs/SPEC.md` §4 "Closing screen".
  */
-export const OUTRO_LABEL = { scale: 0.8, intermediateOpacity: 0.55 } as const;
+/** The ending: every pill shrinks to `scale` and settles at one shared `opacity`. */
+export const OUTRO_LABEL = { scale: 0.8, opacity: 0.9 } as const;
 
 /** The camera poses that bound the closing pull-back. */
 export interface PullbackPoses {
@@ -270,12 +271,16 @@ export function revisitedLater(stops: ReadonlyArray<Pick<Stop, 'coord'>>, count:
   return out;
 }
 
-/** Scale and opacity multipliers for a pill at pull-back progress `p`; `endpoint`: first or last stop. */
-export function outroLabelStyle(p: number, endpoint: boolean): { scale: number; opacity: number } {
+/**
+ * Scale and opacity multipliers for a pill at pull-back progress `p`. Every
+ * pill ends at the same opacity, endpoints included (`endpoint` is kept for
+ * callers; it no longer changes the result).
+ */
+export function outroLabelStyle(p: number, _endpoint?: boolean): { scale: number; opacity: number } {
   const t = Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : 0;
   return {
     scale: 1 - (1 - OUTRO_LABEL.scale) * t,
-    opacity: endpoint ? 1 : 1 - (1 - OUTRO_LABEL.intermediateOpacity) * t,
+    opacity: 1 - (1 - OUTRO_LABEL.opacity) * t,
   };
 }
 
@@ -575,11 +580,15 @@ export class StopLayer implements MapLayer<StopPayload> {
     const arrival = labelOpacity(payload.arrivalAgeMs);
     const focus = labelFocusOn();
     const reveal = focus ? this.revealNow(payload) : 1;
+    // The ending evens every pill out: recency dimming lifts with the pull-back.
+    const closingP = focus ? 0 : this.outroProgressNow(payload);
     const withRecency = (d: DrawnLabel, i: number): DrawnLabel => ({
       anchors: d.anchors,
       opacity:
         d.opacity *
-        (focus ? focusOpacity(shown.length - 1 - i, arrival, reveal, payload.previousOpacity) : recencyOpacity(shown.length - 1 - i, arrival)),
+        (focus
+          ? focusOpacity(shown.length - 1 - i, arrival, reveal, payload.previousOpacity)
+          : recencyOpacity(shown.length - 1 - i, arrival) + (1 - recencyOpacity(shown.length - 1 - i, arrival)) * closingP),
     });
 
     const clock = payload.clock;
