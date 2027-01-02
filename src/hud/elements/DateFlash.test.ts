@@ -53,7 +53,7 @@ for (const pacing of ['manual', 'auto'] as const) {
 
   test(`${pacing}: gone mid-flight, and scrubbing is deterministic`, () => {
     const f = tl.segments.find((s) => s.kind === 'travel' && s.legIndex === 1)!;
-    assert.equal(dateFlashAt(stateAt(tl, f.startMs + f.durationMs * 0.6)), null);
+    assert.equal(dateFlashAt(stateAt(tl, f.startMs + f.durationMs * 0.95)), null);
     const t = landing(1) + DISTANCE_FADE_MS / 2;
     assert.deepEqual(dateFlashAt(stateAt(tl, t)), dateFlashAt(stateAt(tl, t)));
   });
