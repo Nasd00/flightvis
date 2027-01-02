@@ -155,14 +155,15 @@ export function labelFocusOn(): boolean {
 
 /**
  * Opacity for a pill `rank` arrivals old with label focus on. The newest
- * place stays; the one before it fades out as the newest fades in (`arrival`);
+ * place stays; the one before it shows at `previous` (`previousPillOpacity`;
+ * without one, it fades out as the newest fades in, `arrival`);
  * older ones are hidden. `reveal` (0 → 1, the closing pull-back) brings every
  * pill back to its ordinary recency opacity. Continuous in both inputs.
  */
-export function focusOpacity(rank: number, arrival: number, reveal: number): number {
-  const p = Math.min(1, Math.max(0, arrival));
+export function focusOpacity(rank: number, arrival: number, reveal: number, previous: number = 1 - arrival): number {
+  const p = Math.min(1, Math.max(0, previous));
   const r = Math.min(1, Math.max(0, reveal));
-  const hidden = rank <= 0 ? 1 : rank === 1 ? 1 - p : 0;
+  const hidden = rank <= 0 ? 1 : rank === 1 ? p : 0;
   return hidden + (recencyOpacity(rank, arrival) - hidden) * r;
 }
 
@@ -714,9 +715,22 @@ export interface RevealSegment {
   holdMs?: number;
 }
 
+/**
+ * Label focus: the destination's pill is revealed as the vehicle starts to
+ * fade in (`VEHICLE_FADE_IN_DELAY`, 5 % into the flight, `vehicle3d.ts`), so
+ * both ends of the leg are labelled for the whole flight.
+ */
+export const FOCUS_LEAD_FRACTION = 1 - 0.05;
+
 /** What the pills are drawn from: how many stops show, and the newest pill's fade age. */
 export interface LabelReveal {
   visibleCount: number;
+  /**
+   * Label focus: opacity of the pill one before the newest — the leg's origin.
+   * 1 through the flight; after touchdown it fades over the stop's existing
+   * dwell and departure hold, gone as the next flight moves.
+   */
+  previousOpacity?: number;
   /**
    * Age of the newest pill, timeline ms since it *began* to appear: the lead
    * plus `arrivalAgeMs` once landed. `null`: every pill is opaque (nothing has
@@ -727,8 +741,44 @@ export interface LabelReveal {
 
 /** The lead, ms, of a travel segment: `LABEL_LEAD_FRACTION` of its flight (hold excluded). */
 export function labelLeadMs(seg: RevealSegment): number {
-  const flight = Math.max(0, seg.durationMs - Math.max(0, seg.holdMs ?? 0));
-  return LABEL_LEAD_FRACTION * flight;
+  return (focusOn ? FOCUS_LEAD_FRACTION : LABEL_LEAD_FRACTION) * flightMs(seg);
+}
+
+function flightMs(seg: RevealSegment): number {
+  return Math.max(0, seg.durationMs - Math.max(0, seg.holdMs ?? 0));
+}
+
+/** Start of the destination pill's fixed-anchor hold (FV-41b): the ordinary lead, whatever the focus. */
+export function arrivalHoldStartMs(seg: RevealSegment): number {
+  return seg.startMs + seg.durationMs - LABEL_LEAD_FRACTION * flightMs(seg);
+}
+
+/**
+ * Label focus: the origin pill's opacity at `timeMs` (see `LabelReveal`). It
+ * fades across the buffer the timeline already has between touchdown and the
+ * next flight moving; no buffer, it is gone at touchdown.
+ */
+export function previousPillOpacity(segments: readonly RevealSegment[], timeMs: number): number {
+  let landed = -1;
+  for (let k = 0; k < segments.length; k++) {
+    const s = segments[k];
+    if (s.startMs > timeMs) break;
+    if (s.kind === 'travel' && s.startMs + s.durationMs <= timeMs + 1e-9) landed = k;
+  }
+  if (landed < 0) return 1;
+  const touch = segments[landed].startMs + segments[landed].durationMs;
+  let end = touch;
+  for (let k = landed + 1; k < segments.length; k++) {
+    const s = segments[k];
+    if (s.kind === 'travel') {
+      end = s.startMs + Math.max(0, s.holdMs ?? 0);
+      break;
+    }
+    end = s.startMs + s.durationMs;
+  }
+  if (!(end > touch)) return 0;
+  const u = Math.min(1, Math.max(0, (timeMs - touch) / (end - touch)));
+  return 1 - u * u * (3 - 2 * u);
 }
 
 /** When the destination's pill of travel segment `seg` starts to appear, timeline ms. */
@@ -756,6 +806,20 @@ export function labelRevealAt(
     if (segments[k].startMs <= timeMs) i = k;
     else break;
   }
+  const r = labelRevealBase(segments, i, timeMs, reachedStops, arrivalAgeMs);
+  // Mid-flight with the destination already revealed, the pill before it is
+  // this leg's origin: fully shown until touchdown.
+  const inFlight = r.visibleCount > reachedStops;
+  return { ...r, previousOpacity: inFlight ? 1 : previousPillOpacity(segments, timeMs) };
+}
+
+function labelRevealBase(
+  segments: readonly RevealSegment[],
+  i: number,
+  timeMs: number,
+  reachedStops: number,
+  arrivalAgeMs: number | null,
+): LabelReveal {
   const seg = segments[i];
   if (!seg) return { visibleCount: reachedStops, ageMs: arrivalAgeMs };
   const end = seg.startMs + seg.durationMs;
@@ -822,7 +886,7 @@ export function arrivalLabelWindows(segments: readonly RevealSegment[]): Arrival
     const departFlightMs = next ? Math.max(0, next.durationMs - hold) : 0;
     out.push({
       stopIndex,
-      revealMs: labelRevealStartMs(seg),
+      revealMs: arrivalHoldStartMs(seg),
       landMs,
       departMs,
       departFlightMs,

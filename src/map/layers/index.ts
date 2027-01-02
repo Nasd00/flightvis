@@ -64,6 +64,8 @@ import {
   arrivalLabelWindows,
   labelRevealAt,
   labelRevealStartMs,
+  arrivalHoldStartMs,
+  labelFocusOn,
   type ArrivalLabelWindow,
   type PlacementClock,
   type RevealSegment,
@@ -251,6 +253,7 @@ export class RouteLayers {
       ...scene.stops,
       visibleCount: reveal.visibleCount,
       arrivalAgeMs: reveal.ageMs,
+      previousOpacity: reveal.previousOpacity,
       clock: scene.labels ? this.placementClock(scene.labels, scene.stops.stops, segments, scene.paths) : undefined,
     });
     if (this.vehicle) this.manager.update(this.vehicle, scene.vehicle);
@@ -300,10 +303,12 @@ export class RouteLayers {
 
   /** Segment boundaries plus every pill's reveal instant, sorted; memoised per timeline. */
   private revealKnots(boundaries: readonly number[], segments: readonly RevealSegment[]): readonly number[] {
-    if (this.knots.segments === segments && this.knots.count === boundaries.length) return this.knots.to;
-    const extra = segments.filter((s) => s.kind === 'travel').map(labelRevealStartMs);
+    const focus = labelFocusOn();
+    if (this.knots.segments === segments && this.knots.count === boundaries.length && this.knots.focus === focus) return this.knots.to;
+    const travel = segments.filter((s) => s.kind === 'travel');
+    const extra = [...travel.map(labelRevealStartMs), ...(focus ? travel.map(arrivalHoldStartMs) : [])];
     const to = [...boundaries, ...extra].sort((a, b) => a - b);
-    this.knots = { segments, count: boundaries.length, to };
+    this.knots = { segments, count: boundaries.length, focus, to };
     return to;
   }
 
@@ -315,7 +320,7 @@ export class RouteLayers {
 
   private holds: { segments: readonly RevealSegment[] | null; to: readonly ArrivalLabelWindow[] } = { segments: null, to: [] };
 
-  private knots: { segments: readonly RevealSegment[] | null; count: number; to: readonly number[] } = {
+  private knots: { segments: readonly RevealSegment[] | null; count: number; focus?: boolean; to: readonly number[] } = {
     segments: null,
     count: 0,
     to: [],
