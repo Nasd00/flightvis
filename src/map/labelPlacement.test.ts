@@ -32,6 +32,9 @@ import {
   rectAround,
   recencyOpacity,
   focusOpacity,
+  publishLabelFocus,
+  previousPillOpacity,
+  FOCUS_LEAD_FRACTION,
   safeArea,
   spriteAnchor,
   type LabelInput,
@@ -218,6 +221,10 @@ test('projection: the camera centre lands mid-frame; the far side is hidden', ()
 
 /* ───────────────────────── FV-41 · arrival choreography ───────────────────────── */
 
+// The FV-41 lead and hold below are the ordinary (label focus off) behaviour;
+// focus-mode timing has its own tests at the end of the file.
+publishLabelFocus(false);
+
 
 const fv41Stop = (name: string, coord: [number, number]): Stop => ({ id: name, name, context: '', coord, mode: 'plane' });
 // Short → short → short: Paris, Versailles, Saint-Germain, Chantilly, Senlis.
@@ -266,7 +273,7 @@ for (const pacing of ['auto', 'manual'] as const) {
   });
 
   test(`FV-41 ${pacing}: before the first reveal every pill is opaque, as before`, () => {
-    assert.deepEqual(revealAt(0), { visibleCount: 1, ageMs: null });
+    assert.deepEqual(revealAt(0), { visibleCount: 1, ageMs: null, previousOpacity: 1 });
   });
 
   test(`FV-41 ${pacing}: scrub = play`, () => {
@@ -373,5 +380,32 @@ test('focusOpacity: reveal returns every pill to its ordinary recency opacity', 
     assert.ok(Math.abs(focusOpacity(rank, 1, 1) - recencyOpacity(rank, 1)) < 1e-12);
     const mid = focusOpacity(rank, 1, 0.5);
     assert.ok(mid >= Math.min(focusOpacity(rank, 1, 0), recencyOpacity(rank, 1)) - 1e-12);
+  }
+});
+
+test('label focus: destination revealed with the vehicle fade-in, origin fades over the existing buffer', () => {
+  const segs = [
+    { kind: 'dwell', stopIndex: 0, startMs: 0, durationMs: 1000 },
+    { kind: 'travel', stopIndex: 0, startMs: 1000, durationMs: 2000 },
+    { kind: 'dwell', stopIndex: 1, startMs: 3000, durationMs: 800 },
+    { kind: 'travel', stopIndex: 1, startMs: 3800, durationMs: 2000, holdMs: 200 },
+  ];
+  publishLabelFocus(true);
+  try {
+    // Before 5 % of the flight only the origin; from it, both ends.
+    assert.equal(labelRevealAt(segs, 1000 + 0.04 * 2000, 1, null).visibleCount, 1);
+    assert.equal(labelRevealAt(segs, 1000 + (1 - FOCUS_LEAD_FRACTION) * 2000 + 1, 1, null).visibleCount, 2);
+    // Origin fully shown through the flight, fading from touchdown (3000)
+    // to the next flight moving after its hold (4000), never adding time.
+    assert.equal(previousPillOpacity(segs, 2500), 1);
+    assert.equal(previousPillOpacity(segs, 3000), 1);
+    const mid = previousPillOpacity(segs, 3500);
+    assert.ok(mid > 0 && mid < 1);
+    assert.equal(previousPillOpacity(segs, 4000), 0);
+    assert.equal(labelRevealAt(segs, 3500, 2, 500).previousOpacity, mid);
+    // Flying the next leg with its destination revealed: the origin is whole again.
+    assert.equal(labelRevealAt(segs, 5000, 2, 2000).previousOpacity, 1);
+  } finally {
+    publishLabelFocus(false);
   }
 });

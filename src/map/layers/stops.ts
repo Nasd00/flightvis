@@ -106,6 +106,8 @@ export interface StopPayload {
    * preview), pills are placed for the camera as it stands.
    */
   clock?: PlacementClock;
+  /** Label focus: the leg origin's opacity (`LabelReveal.previousOpacity`). */
+  previousOpacity?: number;
 }
 
 /**
@@ -575,7 +577,7 @@ export class StopLayer implements MapLayer<StopPayload> {
       anchors: d.anchors,
       opacity:
         d.opacity *
-        (focus ? focusOpacity(shown.length - 1 - i, arrival, reveal) : recencyOpacity(shown.length - 1 - i, arrival)),
+        (focus ? focusOpacity(shown.length - 1 - i, arrival, reveal, payload.previousOpacity) : recencyOpacity(shown.length - 1 - i, arrival)),
     });
 
     const clock = payload.clock;
