@@ -639,6 +639,11 @@ export interface PlacementClock {
   vehicleSizePx(heightPx: number, zoom: number): number;
   /** FV-41b: the arrival whose destination pill is held at `timeMs`, if any. Omitted: no hold. */
   arrivalWindow?(timeMs: number): ArrivalLabelWindow | null;
+  /**
+   * Label focus: stop `stopIndex`'s arrival (for the first stop, a window with
+   * no approach, at its first frame), so its pill can be pinned for its life.
+   */
+  arrivalOf?(stopIndex: number): ArrivalLabelWindow | null;
 }
 
 /**
@@ -908,6 +913,16 @@ export const ARRIVAL_APPROACH_SAMPLES = [0, 0.25, 0.5, 0.75, 0.95] as const;
 export const ARRIVAL_DEPART_SAMPLES = [0.06, 0.09, 0.12, 0.15] as const;
 
 /** The instants whose vehicle the held anchor keeps clear of. */
+/** Label focus: the origin pill also weighs the rest of its outbound flight. */
+export const PIN_DEPART_SAMPLES = [0.3, 0.5, 0.7, 0.9] as const;
+
+/** Instants a focus-mode pill's one anchor is weighed at: its arrival, then its whole outbound flight. */
+export function pinVehicleTimes(w: ArrivalLabelWindow): number[] {
+  const out = arrivalVehicleTimes(w);
+  if (w.departFlightMs > 0) for (const f of PIN_DEPART_SAMPLES) out.push(w.departMs + f * w.departFlightMs);
+  return out;
+}
+
 export function arrivalVehicleTimes(w: ArrivalLabelWindow): number[] {
   const out = ARRIVAL_APPROACH_SAMPLES.map((f) => w.revealMs + f * (w.landMs - w.revealMs));
   if (w.departFlightMs > 0) for (const f of ARRIVAL_DEPART_SAMPLES) out.push(w.departMs + f * w.departFlightMs);

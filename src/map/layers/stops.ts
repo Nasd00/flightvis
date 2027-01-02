@@ -61,6 +61,7 @@ import {
   knotEase,
   placeLabelsOver,
   holdAnchor,
+  pinVehicleTimes,
   arrivalVehicleTimes,
   type AnchorName,
   type ArrivalLabelWindow,
@@ -337,6 +338,7 @@ export class StopLayer implements MapLayer<StopPayload> {
     at: Map<number, Map<number, LabelPlacement>>;
     /** FV-41b: each arrival's held anchor, by its reveal instant. */
     held: Map<number, AnchorName | null>;
+    closing?: Map<number, AnchorName>;
   } = {
     epoch: null,
     stops: undefined,
@@ -672,10 +674,28 @@ export class StopLayer implements MapLayer<StopPayload> {
       // picked once for the whole approach and early departure.
       // A knot just past the hold keeps it too, so the crossfade to the
       // free anchor runs wholly after the hold, never during it.
-      const w = clock.arrivalWindow?.(k) ?? clock.arrivalWindow?.(knotsAround(k - 1e-6, clock.boundaries)[0]);
-      const fixed = w ? this.heldAnchor(clock, w, W, H) : null;
-      if (w && fixed && views[0]) {
-        views[0] = { ...views[0], labels: views[0].labels.map((l) => (l.id === w.stopIndex ? { ...l, fixed } : l)) };
+      const stops = this.last?.stops ?? [];
+      if (labelFocusOn() && clock.arrivalOf && views[0]) {
+        // Label focus: each pill keeps one anchor from its reveal until it is
+        // hidden, picked once against its approach, stay and outbound flight.
+        // From the final touchdown the others return, each on the one anchor
+        // the closing frame gives it; the last pill stays put.
+        const last = stops.length - 1;
+        const landed = k >= (clock.arrivalOf(last)?.landMs ?? Infinity);
+        const closing = landed ? this.closingAnchors(clock, W, H) : null;
+        views[0] = {
+          ...views[0],
+          labels: views[0].labels.map((l) => {
+            const fixed = closing && l.id !== last ? closing.get(l.id) ?? null : this.pinnedAnchor(clock, l.id, W, H);
+            return fixed ? { ...l, fixed } : l;
+          }),
+        };
+      } else {
+        const w = clock.arrivalWindow?.(k) ?? clock.arrivalWindow?.(knotsAround(k - 1e-6, clock.boundaries)[0]);
+        const fixed = w ? this.heldAnchor(clock, w, W, H) : null;
+        if (w && fixed && views[0]) {
+          views[0] = { ...views[0], labels: views[0].labels.map((l) => (l.id === w.stopIndex ? { ...l, fixed } : l)) };
+        }
       }
       for (const pl of placeLabelsOver(views, { width: W, height: H })) d.set(pl.id, pl);
     }
@@ -711,6 +731,51 @@ export class StopLayer implements MapLayer<StopPayload> {
     }
     const a = holdAnchor(views, w.stopIndex, { width: W, height: H }, approach);
     this.memo.held.set(w.revealMs, a);
+    return a;
+  }
+
+  /**
+   * Label focus: the anchors the returning pills take for the whole ending,
+   * decided once on the final frame with the last pill on its pinned anchor.
+   */
+  private closingAnchors(clock: PlacementClock, W: number, H: number): Map<number, AnchorName> {
+    this.validateMemo(clock, W, H);
+    if (this.memo.closing) return this.memo.closing;
+    const out = new Map<number, AnchorName>();
+    const T = clock.boundaries[clock.boundaries.length - 1];
+    const scene = T === undefined ? null : clock.sceneAt(T);
+    if (scene) {
+      const last = (this.last?.stops.length ?? 0) - 1;
+      const fixedLast = this.pinnedAnchor(clock, last, W, H);
+      const view = this.viewOf(scene, [], W, H, clock);
+      const labels = view.labels.map((l) => (l.id === last && fixedLast ? { ...l, fixed: fixedLast } : l));
+      for (const pl of placeLabelsOver([{ ...view, labels }], { width: W, height: H })) out.set(pl.id, pl.anchor);
+    }
+    this.memo.closing = out;
+    return out;
+  }
+
+  /** Label focus: stop `i`'s one anchor for its whole visible life; memoised like knots. */
+  private pinnedAnchor(clock: PlacementClock, i: number, W: number, H: number): AnchorName | null {
+    this.validateMemo(clock, W, H);
+    const key = -1 - i; // never a reveal time, which is ≥ 0
+    if (this.memo.held.has(key)) return this.memo.held.get(key) ?? null;
+    const w = clock.arrivalOf?.(i) ?? null;
+    let a: AnchorName | null = null;
+    if (w) {
+      const views: PlacementView[] = [];
+      let approach = 0;
+      for (const t of pinVehicleTimes(w)) {
+        const scene = clock.sceneAt(t);
+        if (!scene) continue;
+        const vehicle: Array<[VehicleSample, number]> = scene.vehicle ? [[scene.vehicle, 1]] : [];
+        // Weigh the pill whether or not it is revealed yet at `t`.
+        views.push(this.viewOf({ ...scene, visibleCount: Math.max(scene.visibleCount, i + 1) }, vehicle, W, H, clock));
+        if (t <= w.landMs) approach = views.length;
+      }
+      a = holdAnchor(views, i, { width: W, height: H }, Math.max(1, approach));
+    }
+    this.memo.held.set(key, a);
     return a;
   }
 
