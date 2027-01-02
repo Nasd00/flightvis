@@ -275,6 +275,7 @@ export class RouteLayers {
       vehicleSizePx,
       // FV-41b: the destination pill holds one anchor through its arrival.
       arrivalWindow: segments ? (t) => arrivalLabelWindowAt(this.arrivalWindows(segments), t) : undefined,
+      arrivalOf: segments ? (i) => this.arrivalOf(segments, i) : undefined,
       sceneAt: (t) => {
         const r = clock.at(t);
         if (!r) return null;
@@ -313,6 +314,17 @@ export class RouteLayers {
   }
 
   /** Every arrival's label hold (FV-41b); memoised per timeline. */
+  /** Stop `i`'s arrival window; for the first stop, one with no approach that departs with the first flight. */
+  private arrivalOf(segments: readonly RevealSegment[], i: number): ArrivalLabelWindow | null {
+    if (i > 0) return this.arrivalWindows(segments).find((w) => w.stopIndex === i) ?? null;
+    const first = segments.find((s) => s.kind === 'travel' && s.stopIndex === 0);
+    const start = segments[0]?.startMs ?? 0;
+    if (!first) return null;
+    const hold = Math.max(0, first.holdMs ?? 0);
+    const departMs = first.startMs + hold;
+    return { stopIndex: 0, revealMs: start, landMs: start, departMs, departFlightMs: Math.max(0, first.durationMs - hold), endMs: departMs };
+  }
+
   private arrivalWindows(segments: readonly RevealSegment[]): readonly ArrivalLabelWindow[] {
     if (this.holds.segments !== segments) this.holds = { segments, to: arrivalLabelWindows(segments) };
     return this.holds.to;
