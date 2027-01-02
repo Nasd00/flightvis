@@ -90,21 +90,28 @@ export interface TimelineOptions {
 }
 
 /**
- * The four phases of the closing window (FV-40), in order: the destination
- * settles, the camera pulls back to reveal the completed journey, the trip
- * statistics fade in and count up, and the finished composition holds still.
+ * The phases of the closing window (FV-40), in order: the destination
+ * settles, the camera pulls back to reveal the completed journey, the most
+ * visited places are listed down the left and fade away (requested by the
+ * product owner 2027-01-01), the trip statistics fade in and count up, and
+ * the finished composition holds still.
  * `docs/SPEC.md` §4 "Closing screen (FV-35, FV-40)".
  */
 export const OUTRO_ARRIVAL_MS = 500;
 export const OUTRO_PULLBACK_MS = 1800;
-export const OUTRO_REVEAL_MS = 700;
+export const OUTRO_PLACES_MS = 2400;
+/** The places start this long before the pull-back ends, as the camera settles. */
+export const OUTRO_PLACES_OVERLAP_MS = 900;
+/** The count-up; 700 before 2027-01-01, lengthened so the counting reads. */
+export const OUTRO_REVEAL_MS = 1100;
 export const OUTRO_HOLD_MS = 1500;
 
 /**
- * Closing window appended to the final dwell (FV-35): the sum of the four
+ * Closing window appended to the final dwell (FV-35): the sum of the
  * phases (FV-40), in both pacing modes.
  */
-export const OUTRO_MS = OUTRO_ARRIVAL_MS + OUTRO_PULLBACK_MS + OUTRO_REVEAL_MS + OUTRO_HOLD_MS;
+export const OUTRO_MS =
+  OUTRO_ARRIVAL_MS + OUTRO_PULLBACK_MS - OUTRO_PLACES_OVERLAP_MS + OUTRO_PLACES_MS + OUTRO_REVEAL_MS + OUTRO_HOLD_MS;
 
 export const DEFAULT_TIMELINE: TimelineOptions = {
   totalMs: 30_000,
@@ -799,7 +806,9 @@ export interface OutroPhases {
   startMs: number;
   /** The camera starts pulling back. */
   pullbackMs: number;
-  /** The camera is at rest; the statistics start to appear. */
+  /** The most visited places start to appear, as the camera settles. */
+  placesMs: number;
+  /** The places have gone; the statistics start to appear. */
   revealMs: number;
   /** Every counter has finished; the composition holds still. */
   holdMs: number;
@@ -815,19 +824,20 @@ export function outroPhases(timeline: Timeline): OutroPhases | null {
   const k = timeline.outroMs / OUTRO_MS;
   const holdMs = endMs - OUTRO_HOLD_MS * k;
   const revealMs = holdMs - OUTRO_REVEAL_MS * k;
-  const pullbackMs = revealMs - OUTRO_PULLBACK_MS * k;
-  return { startMs: endMs - timeline.outroMs, pullbackMs, revealMs, holdMs, endMs };
+  const placesMs = revealMs - OUTRO_PLACES_MS * k;
+  const pullbackMs = placesMs - (OUTRO_PULLBACK_MS - OUTRO_PLACES_OVERLAP_MS) * k;
+  return { startMs: endMs - timeline.outroMs, pullbackMs, placesMs, revealMs, holdMs, endMs };
 }
 
 /**
  * Linear progress through the pull-back phase at `timeMs`: 0 before it, 1
- * from the reveal on. `null` when the timeline has no closing window, so a
+ * once the pull-back has run. `null` when the timeline has no closing window, so a
  * caller can fall back to the whole final dwell.
  */
 export function outroPullbackT(timeline: Timeline, timeMs: number): number | null {
   const p = outroPhases(timeline);
   if (!p) return null;
-  const span = p.revealMs - p.pullbackMs;
-  if (!(span > 0)) return timeMs >= p.revealMs ? 1 : 0;
+  const span = (OUTRO_PULLBACK_MS * timeline.outroMs) / OUTRO_MS;
+  if (!(span > 0)) return timeMs >= p.pullbackMs ? 1 : 0;
   return Math.min(1, Math.max(0, (timeMs - p.pullbackMs) / span));
 }

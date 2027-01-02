@@ -68,6 +68,8 @@ import {
   OUTRO_HOLD_MS,
   OUTRO_MS,
   OUTRO_PULLBACK_MS,
+  OUTRO_PLACES_MS,
+  OUTRO_PLACES_OVERLAP_MS,
   OUTRO_REVEAL_MS,
   outroPhases,
   outroPullbackT,
@@ -971,11 +973,15 @@ test('closing: scrubbing to the end equals playing to it', () => {
 
 /* ------------------------------------------- closing phases (FV-40) */
 
-test('FV-40: four closing phases sum to OUTRO_MS (≈ 4.5 s) and fall in order at the end, both pacings', () => {
-  assert.equal(OUTRO_MS, OUTRO_ARRIVAL_MS + OUTRO_PULLBACK_MS + OUTRO_REVEAL_MS + OUTRO_HOLD_MS);
-  assert.ok(OUTRO_MS >= 4000 && OUTRO_MS <= 5000);
+test('FV-40: closing phases sum to OUTRO_MS and fall in order at the end, both pacings', () => {
+  assert.equal(
+    OUTRO_MS,
+    OUTRO_ARRIVAL_MS + OUTRO_PULLBACK_MS - OUTRO_PLACES_OVERLAP_MS + OUTRO_PLACES_MS + OUTRO_REVEAL_MS + OUTRO_HOLD_MS,
+  );
+  assert.ok(OUTRO_MS >= 6000 && OUTRO_MS <= 7000);
   assert.ok(OUTRO_PULLBACK_MS >= 1200 && OUTRO_PULLBACK_MS <= 1800);
-  assert.ok(OUTRO_REVEAL_MS >= 600 && OUTRO_REVEAL_MS <= 800);
+  assert.ok(OUTRO_PLACES_OVERLAP_MS < OUTRO_PULLBACK_MS);
+  assert.ok(OUTRO_REVEAL_MS >= 900 && OUTRO_REVEAL_MS <= 1300);
   assert.ok(OUTRO_HOLD_MS >= 1500 && OUTRO_HOLD_MS <= 2000);
   for (const pacing of BOTH) {
     const tl = outroTimeline(MIXED, pacing);
@@ -985,11 +991,12 @@ test('FV-40: four closing phases sum to OUTRO_MS (≈ 4.5 s) and fall in order a
     assert.ok(Math.abs(p.startMs - (tl.totalMs - OUTRO_MS)) < 1e-9);
     assert.ok(p.startMs >= last.startMs, 'inside the final dwell');
     assert.ok(Math.abs(p.pullbackMs - p.startMs - OUTRO_ARRIVAL_MS) < 1e-9);
-    assert.ok(Math.abs(p.revealMs - p.pullbackMs - OUTRO_PULLBACK_MS) < 1e-9);
+    assert.ok(Math.abs(p.placesMs - p.pullbackMs - (OUTRO_PULLBACK_MS - OUTRO_PLACES_OVERLAP_MS)) < 1e-9);
+    assert.ok(Math.abs(p.revealMs - p.placesMs - OUTRO_PLACES_MS) < 1e-9);
     assert.ok(Math.abs(p.holdMs - p.revealMs - OUTRO_REVEAL_MS) < 1e-9);
     assert.ok(Math.abs(p.endMs - p.holdMs - OUTRO_HOLD_MS) < 1e-9);
     assert.equal(outroPullbackT(tl, p.pullbackMs), 0);
-    assert.equal(outroPullbackT(tl, p.revealMs), 1);
+    assert.equal(outroPullbackT(tl, p.pullbackMs + OUTRO_PULLBACK_MS), 1);
   }
   // A different outroMs keeps the proportions; none, no phases.
   const half = buildTimeline(MIXED, buildLegs(MIXED), { ...OPTS, pacing: 'auto', outroMs: OUTRO_MS / 2 });
@@ -1740,8 +1747,10 @@ const WALK_TRIPS = {
   zermatt: [stop('ZRH', [8.5492, 47.4582]), stop('Zermatt', [7.7491, 46.0207]), walkStop('Gornergrat', [7.7845, 45.9833]), stop('GVA', [6.1432, 46.2044])],
   twoWalks: [stop('SFO', [-122.379, 37.6213]), stop('Valley', [-119.5877, 37.7485]), walkStop('Glacier', [-119.5738, 37.7306]), walkStop('Sentinel', [-119.5837, 37.7126]), stop('LAX', [-118.4085, 33.9416])],
 };
+// Manual pacing fits the outro inside `totalMs`; the closing list (2027-01-01)
+// lengthened it, so keep the walks' travel budget as it was (4.5 s outro).
 const walkTl = (stops: Stop[], pacing: 'auto' | 'manual' = 'auto') =>
-  buildTimeline(stops, buildLegs(stops), { ...OPTS, outroMs: OUTRO_MS, pacing });
+  buildTimeline(stops, buildLegs(stops), { ...OPTS, totalMs: OPTS.totalMs + OUTRO_MS - 4500, outroMs: OUTRO_MS, pacing });
 const pitchAt = (tl: Timeline, t: number, opts: CameraOptions = DEFAULT_CAMERA) => poseAt(tl, t, opts).pitch;
 const flyAt = (seg: Segment, d: number) => {
   const hold = seg.holdMs ?? 0;
