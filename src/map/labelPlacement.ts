@@ -943,6 +943,8 @@ export function holdAnchor(
   id: number,
   frame: Frame,
   edgeViews = views.length,
+  /** `max`: the worst edge instant (FV-41b). `mean`: the average, for a pill pinned through a long life. */
+  edgeMode: 'max' | 'mean' = 'max',
 ): AnchorName | null {
   const safe = safeArea(frame);
   const seen = views
@@ -964,11 +966,16 @@ export function holdAnchor(
   for (const a of LABEL_ANCHORS) {
     let hit = 0;
     let edge = 0;
+    let edgeN = 0;
     for (const { l, all, edge: weighEdge } of seen) {
       const rect = capsuleRect(l, a.name);
       hit += obstacleCost(rect, all, l.h)[0];
-      if (weighEdge) edge = Math.max(edge, edgeCost(rect, safe));
+      if (!weighEdge) continue;
+      const e = edgeCost(rect, safe);
+      edge = edgeMode === 'mean' ? edge + e : Math.max(edge, e);
+      edgeN++;
     }
+    if (edgeMode === 'mean' && edgeN > 0) edge /= edgeN;
     const cost = a.pref + hit / seen.length + edge;
     if (cost < bestCost) {
       bestCost = cost;

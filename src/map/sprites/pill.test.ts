@@ -125,9 +125,9 @@ test('zoom scale stays inside the 0.030–0.041 H font bounds', () => {
   assert.equal(Math.round(PILL.fontSize * 1080), 44);
 });
 
-test('width cap is 28 % of map width, at 16:9 and 9:16', () => {
-  assert.equal(pillMetrics(1080, 1920).maxWidth, Math.round(0.28 * 1920));
-  assert.equal(pillMetrics(1920, 1080).maxWidth, Math.round(0.28 * 1080));
+test('width cap is PILL.maxWidthOfMap of map width, at 16:9 and 9:16', () => {
+  assert.equal(pillMetrics(1080, 1920).maxWidth, Math.round(PILL.maxWidthOfMap * 1920));
+  assert.equal(pillMetrics(1920, 1080).maxWidth, Math.round(PILL.maxWidthOfMap * 1080));
 });
 
 test('crossfade steps of one stop share a family and are kept while it is shown', () => {

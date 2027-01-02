@@ -30,13 +30,18 @@ export const PILL = {
   /** Smallest font, at `PILL_ZOOM.from` and wider: ≈ 32 px at 1080. */
   fontSizeMin: 0.03,
   padX: 0.03,
-  radius: 0.5,
+  /** Corner radius, share of height: the site's buttons (6 px on 32 px), not a capsule. */
+  radius: 0.19,
   /** Clear space under the pill (shadow included) so the anchor sits above the dot. */
   dotGap: 0.02,
   shadowBlur: 0.012,
   shadowOffsetY: 0.004,
-  /** Widest a pill may grow, as a fraction of map width, before the name is cut. */
-  maxWidthOfMap: 0.28,
+  /**
+   * Widest a pill may grow, as a fraction of map width, before the name is cut.
+   * Wide enough that a real place name always shows in full; the cut is only a
+   * guard against a name longer than the frame.
+   */
+  maxWidthOfMap: 0.9,
   /** Flag ink height as a multiple of the name's cap height (same as the country title). */
   flagCap: 1,
   /** Gap between flag and name, in ems of the pill font. */
