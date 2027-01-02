@@ -69,6 +69,8 @@ import {
   OUTRO_PULLBACK_MS,
   OUTRO_PLACES_MS,
   OUTRO_PAUSE_MS,
+  OUTRO_HOLD_MS,
+  OUTRO_BASE_MS,
   OUTRO_REVEAL_MS,
   outroPhases,
   outroPullbackT,
@@ -978,7 +980,7 @@ test('FV-40: closing phases sum to OUTRO_MS and fall in order at the end, both p
   assert.ok(OUTRO_PULLBACK_MS >= 1200 && OUTRO_PULLBACK_MS <= 1800);
   assert.ok(OUTRO_REVEAL_MS >= 900 && OUTRO_REVEAL_MS <= 1300);
   for (const pacing of BOTH) {
-    const tl = outroTimeline(MIXED, pacing);
+    const tl = buildTimeline(MIXED, buildLegs(MIXED), { ...OPTS, pacing, outroMs: OUTRO_MS, closingPlaces: true });
     const p = outroPhases(tl)!;
     const last = tl.segments.at(-1)!;
     assert.ok(Math.abs(p.endMs - tl.totalMs) < 1e-9);
@@ -993,11 +995,23 @@ test('FV-40: closing phases sum to OUTRO_MS and fall in order at the end, both p
     assert.equal(outroPullbackT(tl, p.revealMs), 1);
   }
   // A different outroMs keeps the proportions; none, no phases.
-  const half = buildTimeline(MIXED, buildLegs(MIXED), { ...OPTS, pacing: 'auto', outroMs: OUTRO_MS / 2 });
+  const half = buildTimeline(MIXED, buildLegs(MIXED), { ...OPTS, pacing: 'auto', outroMs: OUTRO_MS / 2, closingPlaces: true });
   const h = outroPhases(half)!;
   assert.ok(Math.abs(h.endMs - h.placesMs - OUTRO_PLACES_MS / 2) < 1e-9);
   assert.equal(outroPhases(paced(MIXED, 'auto')), null);
   assert.equal(outroPullbackT(paced(MIXED, 'auto'), 0), null);
+});
+
+test('closing rankings off (default): reveal then hold, no places phase', () => {
+  assert.equal(OUTRO_BASE_MS, OUTRO_ARRIVAL_MS + OUTRO_PULLBACK_MS + OUTRO_REVEAL_MS + OUTRO_HOLD_MS);
+  for (const pacing of BOTH) {
+    const tl = buildTimeline(MIXED, buildLegs(MIXED), { ...OPTS, pacing, outroMs: OUTRO_BASE_MS });
+    const p = outroPhases(tl)!;
+    assert.ok(Math.abs(p.revealMs - p.pullbackMs - OUTRO_PULLBACK_MS) < 1e-9);
+    assert.ok(Math.abs(p.holdMs - p.revealMs - OUTRO_REVEAL_MS) < 1e-9);
+    assert.ok(Math.abs(p.endMs - p.holdMs - OUTRO_HOLD_MS) < 1e-9);
+    assert.equal(p.placesMs, p.endMs);
+  }
 });
 
 test('outro: the camera pulls back across the whole final dwell and comes to rest on the last frame', () => {

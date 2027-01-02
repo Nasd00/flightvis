@@ -66,6 +66,8 @@ export interface StyleState {
    * the ending. Off keeps all visited places labelled. Default on.
    */
   labelFocus: boolean;
+  /** The closing "most visited" rankings under the statistics. Default off. */
+  showClosingPlaces: boolean;
   /**
    * 3D terrain: `off`, on around `walk`ing legs (default — hikes read in relief
    * at close zoom, every other leg stays flat), or `always`. `VITE_TERRAIN=on`
@@ -80,6 +82,7 @@ export interface StyleState {
   setShowCountryTitles: (show: boolean) => void;
   setShowLabelFlags: (show: boolean) => void;
   setLabelFocus: (on: boolean) => void;
+  setShowClosingPlaces: (show: boolean) => void;
   setTerrainMode: (mode: TerrainMode) => void;
 }
 
@@ -93,6 +96,7 @@ export const useStyleStore = create<StyleState>()((set) => ({
   showCountryTitles: true,
   showLabelFlags: true,
   labelFocus: true,
+  showClosingPlaces: false,
   terrainMode: DEFAULT_TERRAIN_MODE,
 
   setBasemap: (basemapId) => set({ basemapId }),
@@ -105,6 +109,7 @@ export const useStyleStore = create<StyleState>()((set) => ({
   setShowCountryTitles: (showCountryTitles) => set({ showCountryTitles }),
   setShowLabelFlags: (showLabelFlags) => set({ showLabelFlags }),
   setLabelFocus: (labelFocus) => set({ labelFocus }),
+  setShowClosingPlaces: (showClosingPlaces) => set({ showClosingPlaces }),
   setTerrainMode: (terrainMode) => set({ terrainMode }),
 }));
 

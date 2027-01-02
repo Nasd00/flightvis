@@ -2,8 +2,8 @@
  * The closing "most visited" rankings: up to five places, most visits first,
  * with each place's visit count. They own the places phase of the outro
  * (`outroPhases().placesMs` → end), after the statistics have counted up and
- * paused: stacked above the statistics, which stay, and left-aligned with
- * the statistics' leftmost edge. Each row types in with a short run of
+ * paused: one line under the statistics, which stay, spanning their width
+ * from their leftmost edge (two lines when one would be too small, 9:16). Each row types in with a short run of
  * scrambled glyphs ahead of the cursor while its count runs up, the
  * statistics' count-up in letters. Timeline-driven (the scramble is a hash
  * of position and timeline time), so preview and export agree.
@@ -11,30 +11,33 @@
 
 import { distanceKm } from '../../geo/greatCircle';
 import { outroPhases, type Timeline } from '../../anim/timeline';
-import { ellipsize } from '../../map/labelText';
 import { pillFlagCode } from '../../map/sprites/pill';
 import type { Stop } from '../../trip';
 import { easeOut, progress } from '../easing';
 import { flagEmoji } from '../flag';
 import { drawHudText, measureHudText, type TextStyle } from '../text';
 import type { HudElement, HudFrameState, HudSurface } from '../types';
-import { countShown, statsLeftEdge, statsTopFor, tripStatsAt } from './TripStats';
+import { countShown, statsBottom, statsLeftEdge, tripStatsAt } from './TripStats';
 
 export const TOP_PLACES = {
   max: 5,
-  headerSize: 0.024,
-  nameSize: 0.046,
-  /** The visit count beside the name, in ems of the name. */
-  countScale: 0.55,
-  /** Gap between name and count, in ems of the name. */
-  countGap: 0.45,
-  /** Row pitch, fraction of height (shrinks to fit above the statistics). */
-  rowPitch: 0.085,
-  /** Last row's baseline sits this far above the statistics' band top. */
-  gapAboveStats: 0.07,
-  /** Nothing higher than this, fraction of height. */
-  topLimit: 0.1,
-  /** Each row's typing, and the delay between rows starting. */
+  /** Name size, fraction of height, before fitting the line to the statistics' width. */
+  nameSize: 0.032,
+  /** Never smaller than this: below it the entries wrap onto a second line. */
+  minNameSize: 0.022,
+  /** The `×n` count and the leading header, in ems of the name. */
+  countScale: 0.72,
+  headerScale: 0.62,
+  /** Gap between name and count, and between entries, in ems of the name. */
+  countGap: 0.3,
+  entryGap: 1.3,
+  /** First line's baseline below the statistics' lowest label, fraction of height. */
+  gapBelowStats: 0.072,
+  /** Between the lines when wrapped. */
+  linePitch: 0.036,
+  /** The last line's baseline stays above this, fraction of height: clear of the watermark. */
+  bottomLimit: 0.94,
+  /** Each entry's typing, and the delay between entries starting. */
   typeMs: 650,
   staggerMs: 160,
   fadeInMs: 160,
@@ -42,8 +45,6 @@ export const TOP_PLACES = {
   scrambleRun: 3,
   /** The scramble changes glyph this often, timeline ms. */
   scrambleStepMs: 45,
-  /** Backdrop: black at `alpha` on the left edge, clear by `width` of the frame. */
-  backdrop: { alpha: 0.32, width: 0.5 },
 } as const;
 
 /** Two stops closer than this are the same place. */
@@ -136,7 +137,7 @@ export function typedText(name: string, t: number, row: number, timeMs: number):
 /** What to show at this moment, or `null` before the places phase. Exported for tests. */
 export function topPlacesAt(state: HudFrameState): TopPlacesState | null {
   const { timeline } = state;
-  if (!timeline) return null;
+  if (!timeline?.closingPlaces) return null;
   const phases = outroPhases(timeline);
   if (!phases || state.timeMs < phases.placesMs) return null;
   const T = TOP_PLACES;
@@ -160,62 +161,91 @@ export function topPlacesAt(state: HudFrameState): TopPlacesState | null {
 
 const SHADOW = { color: 'rgba(0, 0, 0, 0.4)', blur: 0.25 } as const;
 
+interface Entry {
+  flag: string;
+  full: string;
+  typed: string;
+  count: string;
+  finalCount: string;
+  opacity: number;
+  started: boolean;
+}
+
 export const topPlacesElement: HudElement = {
   id: 'top-places',
   order: 115,
   draw(surface: HudSurface, state: HudFrameState): void {
     const shown = topPlacesAt(state);
     const columns = tripStatsAt(state);
-    if (!shown || !state.timeline) return;
+    if (!shown || !columns) return;
     const T = TOP_PLACES;
-    const { ctx } = surface;
 
-    // Left edge of the statistics, so both blocks start on one line.
-    const x = columns ? statsLeftEdge(surface, columns) : surface.h(0.065);
-    // Stack upward from just above the statistics.
-    const lastY = statsTopFor(surface, state.timeline) - T.gapAboveStats;
-    const slots = shown.rows.length + 1; // header + rows
-    const pitch = Math.min(T.rowPitch, (lastY - T.topLimit) / Math.max(1, slots - 1));
-    const headerY = lastY - (slots - 1) * pitch;
+    // Same span as the statistics: from their leftmost edge to its mirror.
+    const left = statsLeftEdge(surface, columns);
+    const span = Math.max(1, surface.width - 2 * left);
+    const entries: Entry[] = shown.rows.map((r) => {
+      const code = pillFlagCode(r.countryCode);
+      return {
+        flag: code ? `${flagEmoji(code)} ` : '',
+        full: r.name,
+        typed: r.typed >= 1 ? r.name : r.text,
+        count: `×${r.shown}`,
+        finalCount: `×${r.visits}`,
+        opacity: r.opacity,
+        started: r.typed > 0,
+      };
+    });
 
-    const w = surface.width * T.backdrop.width;
-    const g = ctx.createLinearGradient(0, 0, w, 0) as CanvasGradient | undefined;
-    g?.addColorStop(0, `rgba(0, 0, 0, ${T.backdrop.alpha})`);
-    g?.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.save();
-    ctx.globalAlpha *= shown.opacity;
-    if (g) ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, surface.h(lastY + 0.02));
-    ctx.restore();
-
-    const header: TextStyle = {
-      size: T.headerSize,
-      weight: 600,
-      color: '#ffffff',
-      opacity: shown.opacity * 0.85,
-      tracking: 0.16,
-      shadow: SHADOW,
+    const styleAt = (size: number, opacity = 1): [TextStyle, TextStyle, TextStyle] => {
+      const name: TextStyle = { size, weight: 600, color: '#ffffff', opacity, tracking: -0.01, shadow: SHADOW };
+      return [
+        name,
+        { ...name, size: size * T.countScale, weight: 500, opacity: opacity * 0.8, tabular: true },
+        { ...name, size: size * T.headerScale, opacity: opacity * 0.85, tracking: 0.16 },
+      ];
     };
-    drawHudText(surface, 'MOST VISITED', x, surface.h(headerY), header);
+    // Widths at a reference size, final text: the layout never moves while typing.
+    const [n0, c0, h0] = styleAt(T.nameSize);
+    const gap0 = surface.h(T.nameSize * T.countGap);
+    const sep0 = surface.h(T.nameSize * T.entryGap);
+    const entryW = entries.map((e) => measureHudText(surface, e.flag + e.full, n0) + gap0 + measureHudText(surface, e.finalCount, c0));
+    const headerW = measureHudText(surface, 'MOST VISITED', h0);
+    const lineW = (from: number, to: number, header: boolean) =>
+      (header ? headerW + sep0 : 0) + entryW.slice(from, to).reduce((a, b) => a + b, 0) + sep0 * Math.max(0, to - from - 1);
 
-    const maxName = surface.width * 0.6 - x;
-    shown.rows.forEach((row, i) => {
-      if (row.opacity <= 0) return;
-      const y = surface.h(headerY + (i + 1) * pitch);
-      const name: TextStyle = { size: T.nameSize, weight: 600, color: '#ffffff', opacity: row.opacity, tracking: -0.01, shadow: SHADOW };
-      const count: TextStyle = { ...name, size: T.nameSize * T.countScale, weight: 500, opacity: row.opacity * 0.85, tracking: 0.04, tabular: true };
-      const code = pillFlagCode(row.countryCode);
-      const full = ellipsize(row.name, maxName, (s) => measureHudText(surface, s, name));
-      const flag = code ? `${flagEmoji(code)} ` : '';
-      // The count sits after the finished name from the start, so it never
-      // slides; the scramble is trimmed so it never runs into it.
-      const fullW = measureHudText(surface, flag + full, name);
-      let typed = row.typed >= 1 ? full : row.text.slice(0, full.length);
-      while (typed.length > 0 && measureHudText(surface, flag + typed, name) > fullW) typed = typed.slice(0, -1);
-      drawHudText(surface, flag + typed, x, y, name);
-      if (row.typed <= 0) return;
-      const visits = `${row.shown} ${row.shown === 1 ? 'VISIT' : 'VISITS'}`;
-      drawHudText(surface, visits, x + fullW + surface.h(T.nameSize * T.countGap), y, count);
+    // One line if it fits at a readable size, else two.
+    const one = Math.min(1, span / lineW(0, entries.length, true));
+    const split = Math.ceil(entries.length / 2);
+    const two = Math.min(1, span / Math.max(lineW(0, split, true), lineW(split, entries.length, false)));
+    const wrap = T.nameSize * one < T.minNameSize && two > one;
+    const k = wrap ? two : one;
+    const lines = wrap ? [[0, split], [split, entries.length]] : [[0, entries.length]];
+
+    const [name, count, header] = styleAt(T.nameSize * k);
+    const gap = gap0 * k;
+    const sep = sep0 * k;
+    const y0 = Math.min(statsBottom(surface, columns) + T.gapBelowStats, T.bottomLimit - (lines.length - 1) * T.linePitch);
+    lines.forEach(([from, to], li) => {
+      const y = surface.h(y0 + li * T.linePitch);
+      let x = left;
+      if (li === 0) {
+        drawHudText(surface, 'MOST VISITED', x, y, { ...header, opacity: (header.opacity ?? 1) * shown.opacity });
+        x += headerW * k + sep;
+      }
+      for (let i = from; i < to; i++) {
+        const e = entries[i];
+        const w = entryW[i] * k;
+        if (e.opacity > 0) {
+          const nm = { ...name, opacity: e.opacity };
+          const fullW = measureHudText(surface, e.flag + e.full, nm);
+          // The scramble is trimmed so it never runs into the count.
+          let typed = e.typed;
+          while (typed.length > 0 && measureHudText(surface, e.flag + typed, nm) > fullW) typed = typed.slice(0, -1);
+          drawHudText(surface, e.flag + typed, x, y, nm);
+          if (e.started) drawHudText(surface, e.count, x + fullW + gap, y, { ...count, opacity: (count.opacity ?? 1) * e.opacity });
+        }
+        x += w + sep;
+      }
     });
   },
 };

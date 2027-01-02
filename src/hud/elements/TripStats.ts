@@ -184,6 +184,13 @@ export function statsLeftEdge(surface: HudSurface, columns: ReadonlyArray<Pick<S
   return Number.isFinite(left) ? left : 0;
 }
 
+/** Baseline of the lowest statistics label, fraction of height. */
+export function statsBottom(surface: HudSurface, columns: ReadonlyArray<Pick<StatsColumn, 'value' | 'label'>>): number {
+  const { slots, numeralSize } = statsLayout(surface, columns);
+  const y = Math.max(...slots.map((s) => s.y));
+  return y + STATS_LAYOUT.labelDrop * numeralSize;
+}
+
 /** The statistics' band top for `timeline` at this surface's aspect, fraction of height. */
 export function statsTopFor(surface: HudSurface, timeline: Timeline): number {
   return statsBandTop(statsFor(timeline), surface.width / surface.height);
