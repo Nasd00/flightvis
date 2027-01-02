@@ -773,16 +773,16 @@ export class StopLayer implements MapLayer<StopPayload> {
     let a: AnchorName | null = null;
     if (w) {
       const views: PlacementView[] = [];
-      let approach = 0;
       for (const t of pinVehicleTimes(w)) {
         const scene = clock.sceneAt(t);
         if (!scene) continue;
         const vehicle: Array<[VehicleSample, number]> = scene.vehicle ? [[scene.vehicle, 1]] : [];
         // Weigh the pill whether or not it is revealed yet at `t`.
         views.push(this.viewOf({ ...scene, visibleCount: Math.max(scene.visibleCount, i + 1) }, vehicle, W, H, clock));
-        if (t <= w.landMs) approach = views.length;
       }
-      a = holdAnchor(views, i, { width: W, height: H }, Math.max(1, approach));
+      // The frame edge is weighed at every sampled instant: a pill pinned for
+      // its whole life must fit the frame through all of it, zoomed in or out.
+      a = holdAnchor(views, i, { width: W, height: H }, views.length, 'mean');
     }
     this.memo.held.set(key, a);
     return a;
