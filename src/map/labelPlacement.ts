@@ -129,6 +129,43 @@ export function recencyOpacity(rank: number, arrival: number): number {
   return Math.max(RECENCY_FADE.min, 1 - RECENCY_FADE.step * dim);
 }
 
+/* ───────────────────────────── focus ───────────────────────────── */
+
+let focusOn = true;
+const focusListeners = new Set<() => void>();
+
+/**
+ * "Only label the current leg": pushed from the style slice (the map cannot
+ * import the store). Default on.
+ */
+export function publishLabelFocus(on: boolean): void {
+  if (on === focusOn) return;
+  focusOn = on;
+  for (const fn of focusListeners) fn();
+}
+
+export function onLabelFocusChange(fn: () => void): () => void {
+  focusListeners.add(fn);
+  return () => focusListeners.delete(fn);
+}
+
+export function labelFocusOn(): boolean {
+  return focusOn;
+}
+
+/**
+ * Opacity for a pill `rank` arrivals old with label focus on. The newest
+ * place stays; the one before it fades out as the newest fades in (`arrival`);
+ * older ones are hidden. `reveal` (0 → 1, the closing pull-back) brings every
+ * pill back to its ordinary recency opacity. Continuous in both inputs.
+ */
+export function focusOpacity(rank: number, arrival: number, reveal: number): number {
+  const p = Math.min(1, Math.max(0, arrival));
+  const r = Math.min(1, Math.max(0, reveal));
+  const hidden = rank <= 0 ? 1 : rank === 1 ? 1 - p : 0;
+  return hidden + (recencyOpacity(rank, arrival) - hidden) * r;
+}
+
 /* ───────────────────────────── projection ───────────────────────────── */
 
 export interface CameraPose {

@@ -31,6 +31,7 @@ import {
   projectGlobe,
   rectAround,
   recencyOpacity,
+  focusOpacity,
   safeArea,
   spriteAnchor,
   type LabelInput,
@@ -355,4 +356,22 @@ test('FV-41b: the held anchor clears the vehicle across every sampled instant', 
   // Pure: same views, same anchor; absent label, null.
   assert.equal(holdAnchor(views, 0, FRAME), a);
   assert.equal(holdAnchor(views, 7, FRAME), null);
+});
+
+test('focusOpacity: newest stays, previous fades out with the arrival, older hidden', () => {
+  assert.equal(focusOpacity(0, 0, 0), 1);
+  assert.equal(focusOpacity(0, 1, 0), 1);
+  assert.equal(focusOpacity(1, 0, 0), 1);
+  assert.equal(focusOpacity(1, 0.5, 0), 0.5);
+  assert.equal(focusOpacity(1, 1, 0), 0);
+  assert.equal(focusOpacity(2, 0, 0), 0);
+  assert.equal(focusOpacity(5, 1, 0), 0);
+});
+
+test('focusOpacity: reveal returns every pill to its ordinary recency opacity', () => {
+  for (const rank of [0, 1, 2, 4, 9]) {
+    assert.ok(Math.abs(focusOpacity(rank, 1, 1) - recencyOpacity(rank, 1)) < 1e-12);
+    const mid = focusOpacity(rank, 1, 0.5);
+    assert.ok(mid >= Math.min(focusOpacity(rank, 1, 0), recencyOpacity(rank, 1)) - 1e-12);
+  }
 });
