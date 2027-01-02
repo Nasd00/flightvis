@@ -16,6 +16,8 @@
 import {
   buildTimeline,
   DEFAULT_TIMELINE,
+  OUTRO_BASE_MS,
+  OUTRO_MS,
   sampleFrame,
   type FrameState,
   type Pacing,
@@ -26,6 +28,7 @@ import { buildLegs, type Leg, type Stop } from '../trip';
 import { getPlayer, usePlaybackStore } from './playback';
 import { legPathsFor, legRouteKey, useRoutesStore, type RouteEntries, type RouteEntry } from './routes';
 import { useTripStore } from './trip';
+import { useStyleStore } from './style';
 
 /**
  * A/B switch for FV-51's adaptive arrival dwell: `?adaptiveZoom=0` turns it
@@ -88,6 +91,7 @@ let timelineStops: Stop[] | null = null;
 let timelinePaths: LegPath[] | null = null;
 let timelineDuration = -1;
 let timelinePacing: Pacing | null = null;
+let timelinePlaces: boolean | null = null;
 let timelineValue: Timeline | null = null;
 
 /** `durationSec` is ignored in auto pacing: the total is the sum of the flights. */
@@ -96,13 +100,15 @@ export function selectTimeline(
   durationSec: number,
   pacing: Pacing = 'manual',
   paths?: LegPath[],
+  closingPlaces = false,
 ): Timeline | null {
   const legPaths = paths ?? null;
   if (
     stops === timelineStops &&
     durationSec === timelineDuration &&
     pacing === timelinePacing &&
-    legPaths === timelinePaths
+    legPaths === timelinePaths &&
+    closingPlaces === timelinePlaces
   ) {
     return timelineValue;
   }
@@ -110,6 +116,7 @@ export function selectTimeline(
   timelinePaths = legPaths;
   timelineDuration = durationSec;
   timelinePacing = pacing;
+  timelinePlaces = closingPlaces;
   timelineValue =
     stops.length === 0
       ? null
@@ -119,6 +126,8 @@ export function selectTimeline(
           pacing,
           adaptiveZoom: ADAPTIVE_ZOOM,
           zoomOutDwell: ZOOM_OUT_DWELL,
+          outroMs: closingPlaces ? OUTRO_MS : OUTRO_BASE_MS,
+          closingPlaces,
         }, paths);
   return timelineValue;
 }
@@ -155,7 +164,8 @@ export function useTimeline(): Timeline | null {
   const pacing = usePlaybackStore((s) => s.pacing);
   const entries = useRoutesStore((s) => s.entries);
   const providerId = useRoutesStore((s) => s.providerId);
-  return selectTimeline(stops, durationSec, pacing, selectLegPaths(stops, entries, providerId));
+  const closingPlaces = useStyleStore((s) => s.showClosingPlaces);
+  return selectTimeline(stops, durationSec, pacing, selectLegPaths(stops, entries, providerId), closingPlaces);
 }
 
 /** The current timeline for callers outside React. */
@@ -163,7 +173,8 @@ export function getTimeline(): Timeline | null {
   const { durationSec, pacing } = usePlaybackStore.getState();
   const { entries, providerId } = useRoutesStore.getState();
   const stops = useTripStore.getState().stops;
-  return selectTimeline(stops, durationSec, pacing, selectLegPaths(stops, entries, providerId));
+  const closingPlaces = useStyleStore.getState().showClosingPlaces;
+  return selectTimeline(stops, durationSec, pacing, selectLegPaths(stops, entries, providerId), closingPlaces);
 }
 
 /** Whether there is anything to play: two stops, a timeline and a live map. */

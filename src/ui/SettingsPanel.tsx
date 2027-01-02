@@ -66,6 +66,8 @@ export function SettingsPanel() {
   const setShowLabelFlags = useStyleStore((s) => s.setShowLabelFlags);
   const labelFocus = useStyleStore((s) => s.labelFocus);
   const setLabelFocus = useStyleStore((s) => s.setLabelFocus);
+  const showClosingPlaces = useStyleStore((s) => s.showClosingPlaces);
+  const setShowClosingPlaces = useStyleStore((s) => s.setShowClosingPlaces);
   const previewFps = usePlaybackStore((s) => s.previewFps);
   const setPreviewFps = usePlaybackStore((s) => s.setPreviewFps);
 
@@ -122,6 +124,10 @@ export function SettingsPanel() {
         <label className="fv-check">
           <input type="checkbox" checked={labelFocus} onChange={(e) => setLabelFocus(e.target.checked)} />
           <span>Label only the current leg: other places return for the ending</span>
+        </label>
+        <label className="fv-check">
+          <input type="checkbox" checked={showClosingPlaces} onChange={(e) => setShowClosingPlaces(e.target.checked)} />
+          <span>Most visited: rank your top places under the closing stats</span>
         </label>
       </fieldset>
 

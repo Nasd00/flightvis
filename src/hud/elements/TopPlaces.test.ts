@@ -33,7 +33,7 @@ test('typedText: typed prefix, a short scrambled run, deterministic in time', ()
 });
 
 for (const pacing of ['auto', 'manual'] as const) {
-  const tl = buildTimeline(STOPS, buildLegs(STOPS), { totalMs: 40_000, dwellMs: 900, pacing, outroMs: OUTRO_MS });
+  const tl = buildTimeline(STOPS, buildLegs(STOPS), { totalMs: 40_000, dwellMs: 900, pacing, outroMs: OUTRO_MS, closingPlaces: true });
   const p = outroPhases(tl)!;
 
   test(`${pacing}: stats count up, pause, then the rankings type in and stay with them`, () => {
@@ -51,3 +51,8 @@ for (const pacing of ['auto', 'manual'] as const) {
     assert.ok(tripStatsAt(stateAt(tl, p.endMs)), 'statistics stay');
   });
 }
+
+test('rankings off: nothing drawn, even at the end', () => {
+  const tl = buildTimeline(STOPS, buildLegs(STOPS), { totalMs: 40_000, dwellMs: 900, pacing: 'auto', outroMs: OUTRO_MS });
+  assert.equal(topPlacesAt(stateAt(tl, tl.totalMs)), null);
+});

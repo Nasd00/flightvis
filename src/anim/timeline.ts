@@ -75,6 +75,13 @@ export interface TimelineOptions {
    */
   outroMs?: number;
   /**
+   * The closing "most visited" rankings (2027-01-01): `true` splits the
+   * closing window into reveal · pause · places; otherwise reveal · hold
+   * (`OUTRO_HOLD_MS`), and the caller passes the shorter `OUTRO_BASE_MS`.
+   * Defaults to `false`.
+   */
+  closingPlaces?: boolean;
+  /**
    * Auto pacing only: extend an arrival's hold where the next leg changes
    * distance band (FV-51, `adaptiveDwellMs`). Defaults to `true`; `false` reproduces the
    * pre-FV-51 timeline exactly. The app reads `?adaptiveZoom=0` for an A/B.
@@ -112,6 +119,11 @@ export const OUTRO_PLACES_MS = 3000;
  */
 export const OUTRO_MS = OUTRO_ARRIVAL_MS + OUTRO_PULLBACK_MS + OUTRO_REVEAL_MS + OUTRO_PAUSE_MS + OUTRO_PLACES_MS;
 
+/** Without the rankings, the statistics hold this long to the final frame. */
+export const OUTRO_HOLD_MS = 1500;
+/** The closing window without the rankings (`closingPlaces` off, the default). */
+export const OUTRO_BASE_MS = OUTRO_ARRIVAL_MS + OUTRO_PULLBACK_MS + OUTRO_REVEAL_MS + OUTRO_HOLD_MS;
+
 export const DEFAULT_TIMELINE: TimelineOptions = {
   totalMs: 30_000,
   dwellMs: 900,
@@ -144,6 +156,8 @@ export interface Timeline {
    * ordinary arrival dwell.
    */
   outroMs: number;
+  /** Whether the closing window has the rankings phase (`TimelineOptions.closingPlaces`). */
+  closingPlaces?: boolean;
 }
 
 /** Shortest and longest flight in auto pacing, in ms. `docs/SPEC.md` §4. */
@@ -531,7 +545,7 @@ export function buildTimeline(
       stopIndex: legs.length,
       durationMs: options.dwellMs + hold + outroMs,
     });
-    return { segments, totalMs: cursor, legs, stops, ...geometry, pacing, outroMs };
+    return { segments, totalMs: cursor, legs, stops, ...geometry, pacing, outroMs, closingPlaces: options.closingPlaces === true };
   }
 
   // Dwell at every stop, including the first and last.
@@ -563,7 +577,7 @@ export function buildTimeline(
     });
   });
 
-  return { segments, totalMs: cursor, legs, stops, ...geometry, pacing, outroMs };
+  return { segments, totalMs: cursor, legs, stops, ...geometry, pacing, outroMs, closingPlaces: options.closingPlaces === true };
 }
 
 export interface FrameState {
@@ -820,6 +834,14 @@ export function outroPhases(timeline: Timeline): OutroPhases | null {
   const last = timeline.segments[timeline.segments.length - 1];
   if (!last || last.kind !== 'dwell' || timeline.segments.length < 2) return null;
   const endMs = last.startMs + last.durationMs;
+  if (!timeline.closingPlaces) {
+    const k = timeline.outroMs / OUTRO_BASE_MS;
+    const holdMs = endMs - OUTRO_HOLD_MS * k;
+    const revealMs = holdMs - OUTRO_REVEAL_MS * k;
+    const pullbackMs = revealMs - OUTRO_PULLBACK_MS * k;
+    // No rankings: their phase starts at the final frame.
+    return { startMs: endMs - timeline.outroMs, pullbackMs, placesMs: endMs, revealMs, holdMs, endMs };
+  }
   const k = timeline.outroMs / OUTRO_MS;
   const placesMs = endMs - OUTRO_PLACES_MS * k;
   const holdMs = placesMs - OUTRO_PAUSE_MS * k;
