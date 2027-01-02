@@ -165,6 +165,30 @@ export function statsLayout(
   return { slots, numeralSize: S.numeralSize * k, labelSize: S.labelSize * k };
 }
 
+/**
+ * Left edge, px, of the statistics as drawn at their final values: the
+ * leftmost numeral or label of any column. The closing rankings align to it.
+ */
+export function statsLeftEdge(surface: HudSurface, columns: ReadonlyArray<Pick<StatsColumn, 'value' | 'label'>>): number {
+  const { slots, numeralSize, labelSize } = statsLayout(surface, columns);
+  const [numeral, label] = styles(numeralSize, labelSize, 1);
+  let left = Infinity;
+  columns.forEach((c, i) => {
+    const x = slots[i].x * surface.width;
+    left = Math.min(
+      left,
+      x - measureHudText(surface, formatGrouped(c.value), numeral) / 2,
+      x - measureHudText(surface, c.label, label) / 2,
+    );
+  });
+  return Number.isFinite(left) ? left : 0;
+}
+
+/** The statistics' band top for `timeline` at this surface's aspect, fraction of height. */
+export function statsTopFor(surface: HudSurface, timeline: Timeline): number {
+  return statsBandTop(statsFor(timeline), surface.width / surface.height);
+}
+
 export const tripStatsElement: HudElement = {
   id: 'trip-stats',
   order: 110,

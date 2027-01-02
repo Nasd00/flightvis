@@ -1,9 +1,12 @@
 /**
- * The closing "most visited" list: up to five places, most visits first,
- * down the left of the frame with each place's visit count. It owns the
- * places phase of the outro (`outroPhases().placesMs` → `revealMs`): rows fade
- * in top to bottom, hold, and the whole list fades away before the trip
- * statistics appear. Timeline-driven, so preview and export agree.
+ * The closing "most visited" rankings: up to five places, most visits first,
+ * with each place's visit count. They own the places phase of the outro
+ * (`outroPhases().placesMs` → end), after the statistics have counted up and
+ * paused: stacked above the statistics, which stay, and left-aligned with
+ * the statistics' leftmost edge. Each row types in with a short run of
+ * scrambled glyphs ahead of the cursor while its count runs up, the
+ * statistics' count-up in letters. Timeline-driven (the scramble is a hash
+ * of position and timeline time), so preview and export agree.
  */
 
 import { distanceKm } from '../../geo/greatCircle';
@@ -15,31 +18,32 @@ import { easeOut, progress } from '../easing';
 import { flagEmoji } from '../flag';
 import { drawHudText, measureHudText, type TextStyle } from '../text';
 import type { HudElement, HudFrameState, HudSurface } from '../types';
+import { countShown, statsLeftEdge, statsTopFor, tripStatsAt } from './TripStats';
 
 export const TOP_PLACES = {
   max: 5,
-  /** Left edge, fraction of output height (the date's corner inset). */
-  inset: 0.065,
-  /** Header baseline, fraction of output height. */
-  headerY: 0.16,
   headerSize: 0.024,
-  /** First row's baseline and the pitch between rows, fractions of height. */
-  firstRowY: 0.27,
-  rowPitch: 0.13,
-  nameSize: 0.054,
+  nameSize: 0.046,
   /** The visit count beside the name, in ems of the name. */
   countScale: 0.55,
   /** Gap between name and count, in ems of the name. */
   countGap: 0.45,
-  /** Row fade-in and the delay between rows. */
-  fadeInMs: 420,
-  staggerMs: 110,
-  /** The whole list fades away over this, ending as the statistics begin. */
-  fadeOutMs: 450,
-  /** Rise into place, fraction of height. */
-  rise: 0.012,
+  /** Row pitch, fraction of height (shrinks to fit above the statistics). */
+  rowPitch: 0.085,
+  /** Last row's baseline sits this far above the statistics' band top. */
+  gapAboveStats: 0.07,
+  /** Nothing higher than this, fraction of height. */
+  topLimit: 0.1,
+  /** Each row's typing, and the delay between rows starting. */
+  typeMs: 650,
+  staggerMs: 160,
+  fadeInMs: 160,
+  /** Scrambled glyphs running ahead of the typed text. */
+  scrambleRun: 3,
+  /** The scramble changes glyph this often, timeline ms. */
+  scrambleStepMs: 45,
   /** Backdrop: black at `alpha` on the left edge, clear by `width` of the frame. */
-  backdrop: { alpha: 0.42, width: 0.55 },
+  backdrop: { alpha: 0.32, width: 0.5 },
 } as const;
 
 /** Two stops closer than this are the same place. */
@@ -80,28 +84,77 @@ function topFor(timeline: Timeline): PlaceVisits[] {
   return v;
 }
 
+export interface TopPlacesRow extends PlaceVisits {
+  /** 0..1, the row's fade. */
+  opacity: number;
+  /** 0..1, linear typing progress. */
+  typed: number;
+  /** What is drawn of the name now. */
+  text: string;
+  /** The visit count shown now. */
+  shown: number;
+}
+
 export interface TopPlacesState {
-  rows: Array<PlaceVisits & { opacity: number; p: number }>;
-  /** The list as a whole (header, backdrop). */
+  rows: TopPlacesRow[];
+  /** Header and backdrop. */
   opacity: number;
 }
 
-/** What to show at this moment, or `null` outside the places phase. Exported for tests. */
+const GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+/**
+ * A deterministic scramble glyph for position `pos` of row `row` at step
+ * `step`, in the case of the letter it stands in for (`like`), so the run is
+ * about as wide as the real text.
+ */
+function scrambleGlyph(row: number, pos: number, step: number, like: string): string {
+  let h = (row * 73856093) ^ (pos * 19349663) ^ (step * 83492791);
+  h = Math.imul(h ^ (h >>> 13), 0x5bd1e995);
+  h ^= h >>> 15;
+  const g = GLYPHS[Math.abs(h) % GLYPHS.length];
+  return like === like.toLowerCase() ? g.toLowerCase() : g;
+}
+
+/**
+ * `name` typed to progress `t` (0..1): the typed prefix, then up to
+ * `scrambleRun` scrambled glyphs (spaces kept), nothing after. Exported for tests.
+ */
+export function typedText(name: string, t: number, row: number, timeMs: number): string {
+  const chars = [...name];
+  if (t >= 1) return name;
+  if (t <= 0) return '';
+  const n = Math.floor(t * chars.length);
+  const step = Math.floor(timeMs / TOP_PLACES.scrambleStepMs);
+  let out = chars.slice(0, n).join('');
+  for (let k = n; k < Math.min(chars.length, n + TOP_PLACES.scrambleRun); k++) {
+    out += chars[k] === ' ' ? ' ' : scrambleGlyph(row, k, step, chars[k]);
+  }
+  return out;
+}
+
+/** What to show at this moment, or `null` before the places phase. Exported for tests. */
 export function topPlacesAt(state: HudFrameState): TopPlacesState | null {
   const { timeline } = state;
   if (!timeline) return null;
   const phases = outroPhases(timeline);
-  if (!phases || state.timeMs < phases.placesMs || state.timeMs >= phases.revealMs) return null;
+  if (!phases || state.timeMs < phases.placesMs) return null;
   const T = TOP_PLACES;
-  const span = phases.revealMs - phases.placesMs;
-  const out = Math.min(T.fadeOutMs, span / 3);
-  const away = 1 - easeOut(progress(state.timeMs, phases.revealMs - out, out));
-  const top = topFor(timeline);
-  const rows = top.map((r, i) => {
-    const p = progress(state.timeMs, phases.placesMs + i * T.staggerMs, T.fadeInMs);
-    return { ...r, p, opacity: easeOut(p) * away };
+  // Scaled like the phases, for a timeline built with another `outroMs`.
+  const k = Math.min(1, (phases.endMs - phases.placesMs) / 3000);
+  const rows = topFor(timeline).map((r, i) => {
+    const start = phases.placesMs + i * T.staggerMs * k;
+    const typed = progress(state.timeMs, start, T.typeMs * k);
+    const opacity = easeOut(progress(state.timeMs, start, T.fadeInMs * k));
+    return {
+      ...r,
+      opacity,
+      typed,
+      text: typedText(r.name, typed, i, state.timeMs),
+      shown: countShown(r.visits, easeOut(typed)),
+    };
   });
-  const opacity = easeOut(progress(state.timeMs, phases.placesMs, T.fadeInMs)) * away;
+  const opacity = easeOut(progress(state.timeMs, phases.placesMs, T.fadeInMs * k));
   return opacity > 0 ? { rows, opacity } : null;
 }
 
@@ -109,14 +162,22 @@ const SHADOW = { color: 'rgba(0, 0, 0, 0.4)', blur: 0.25 } as const;
 
 export const topPlacesElement: HudElement = {
   id: 'top-places',
-  order: 105,
+  order: 115,
   draw(surface: HudSurface, state: HudFrameState): void {
     const shown = topPlacesAt(state);
-    if (!shown) return;
+    const columns = tripStatsAt(state);
+    if (!shown || !state.timeline) return;
     const T = TOP_PLACES;
     const { ctx } = surface;
 
-    // A soft dark wash from the left edge so white type reads on any basemap.
+    // Left edge of the statistics, so both blocks start on one line.
+    const x = columns ? statsLeftEdge(surface, columns) : surface.h(0.065);
+    // Stack upward from just above the statistics.
+    const lastY = statsTopFor(surface, state.timeline) - T.gapAboveStats;
+    const slots = shown.rows.length + 1; // header + rows
+    const pitch = Math.min(T.rowPitch, (lastY - T.topLimit) / Math.max(1, slots - 1));
+    const headerY = lastY - (slots - 1) * pitch;
+
     const w = surface.width * T.backdrop.width;
     const g = ctx.createLinearGradient(0, 0, w, 0) as CanvasGradient | undefined;
     g?.addColorStop(0, `rgba(0, 0, 0, ${T.backdrop.alpha})`);
@@ -124,10 +185,9 @@ export const topPlacesElement: HudElement = {
     ctx.save();
     ctx.globalAlpha *= shown.opacity;
     if (g) ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, surface.height);
+    ctx.fillRect(0, 0, w, surface.h(lastY + 0.02));
     ctx.restore();
 
-    const x = surface.h(T.inset);
     const header: TextStyle = {
       size: T.headerSize,
       weight: 600,
@@ -136,20 +196,26 @@ export const topPlacesElement: HudElement = {
       tracking: 0.16,
       shadow: SHADOW,
     };
-    drawHudText(surface, 'MOST VISITED', x, surface.h(T.headerY), header);
+    drawHudText(surface, 'MOST VISITED', x, surface.h(headerY), header);
 
-    const maxName = surface.width * 0.62 - x;
+    const maxName = surface.width * 0.6 - x;
     shown.rows.forEach((row, i) => {
       if (row.opacity <= 0) return;
-      const y = surface.h(T.firstRowY + i * T.rowPitch + T.rise * (1 - easeOut(row.p)));
+      const y = surface.h(headerY + (i + 1) * pitch);
       const name: TextStyle = { size: T.nameSize, weight: 600, color: '#ffffff', opacity: row.opacity, tracking: -0.01, shadow: SHADOW };
-      const count: TextStyle = { ...name, size: T.nameSize * T.countScale, weight: 500, opacity: row.opacity * 0.85, tracking: 0.04 };
+      const count: TextStyle = { ...name, size: T.nameSize * T.countScale, weight: 500, opacity: row.opacity * 0.85, tracking: 0.04, tabular: true };
       const code = pillFlagCode(row.countryCode);
-      const label = ellipsize(row.name, maxName, (s) => measureHudText(surface, s, name));
-      const text = code ? `${flagEmoji(code)} ${label}` : label;
-      const nameW = drawHudText(surface, text, x, y, name);
-      const visits = `${row.visits} ${row.visits === 1 ? 'VISIT' : 'VISITS'}`;
-      drawHudText(surface, visits, x + nameW + surface.h(T.nameSize * T.countGap), y, count);
+      const full = ellipsize(row.name, maxName, (s) => measureHudText(surface, s, name));
+      const flag = code ? `${flagEmoji(code)} ` : '';
+      // The count sits after the finished name from the start, so it never
+      // slides; the scramble is trimmed so it never runs into it.
+      const fullW = measureHudText(surface, flag + full, name);
+      let typed = row.typed >= 1 ? full : row.text.slice(0, full.length);
+      while (typed.length > 0 && measureHudText(surface, flag + typed, name) > fullW) typed = typed.slice(0, -1);
+      drawHudText(surface, flag + typed, x, y, name);
+      if (row.typed <= 0) return;
+      const visits = `${row.shown} ${row.shown === 1 ? 'VISIT' : 'VISITS'}`;
+      drawHudText(surface, visits, x + fullW + surface.h(T.nameSize * T.countGap), y, count);
     });
   },
 };
